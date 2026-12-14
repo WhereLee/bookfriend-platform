@@ -1,0 +1,127 @@
+name: bookfriend-platform
+
+services:
+  mysql:
+    image: mysql:8.4.13
+    mem_limit: 768m
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+    environment:
+      MYSQL_DATABASE: foundation
+      MYSQL_USER: bookfriend
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-bookfriend_dev}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_dev}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+
+  redis:
+    image: redis:8.12.2
+    mem_limit: 192m
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  kafka:
+    profiles: ["mq"]
+    image: apache/kafka:4.4.0
+    mem_limit: 1152m
+    restart: unless-stopped
+    environment:
+      KAFKA_HEAP_OPTS: "-Xmx512m"
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  commerce-core:
+    profiles: ["apps"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        APP_JAR: foundation-app-core/target/foundation-app-core-0.1.0-SNAPSHOT.jar
+    mem_limit: 896m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8081/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    stop_grace_period: 40s
+    environment:
+      TZ: Asia/Shanghai
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/foundation?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+      SPRING_DATASOURCE_USERNAME: bookfriend
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:-bookfriend_dev}
+      BOOKFRIEND_INTERNAL_AUTH_SECRET: ${BOOKFRIEND_INTERNAL_AUTH_SECRET:-dev-secret}
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  quota-gateway:
+    profiles: ["apps"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        APP_JAR: foundation-app-gateway/target/foundation-app-gateway-0.1.0-SNAPSHOT.jar
+    mem_limit: 640m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 40s
+    stop_grace_period: 40s
+    ports:
+      - "8080:8080"
+    environment:
+      TZ: Asia/Shanghai
+      BOOKFRIEND_INTERNAL_AUTH_SECRET: ${BOOKFRIEND_INTERNAL_AUTH_SECRET:-dev-secret}
+      PYTHON_AI_BASE_URL: ${PYTHON_AI_BASE_URL:-http://python-ai:8000}
+      COMMERCE_CORE_BASE_URL: http://commerce-core:8081
+    depends_on:
+      commerce-core:
+        condition: service_healthy
+
+volumes:
+  mysql-data:
+  redis-data:
+  kafka-data:
+  uploads:

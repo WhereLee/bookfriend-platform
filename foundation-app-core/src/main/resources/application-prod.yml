@@ -1,0 +1,5 @@
+bookfriend:
+  security:
+    jwt-secret: ${BOOKFRIEND_JWT_SECRET:}
+  internal:
+    secret: ${BOOKFRIEND_INTERNAL_AUTH_SECRET:}

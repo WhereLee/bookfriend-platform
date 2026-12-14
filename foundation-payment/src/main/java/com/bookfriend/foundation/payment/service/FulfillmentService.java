@@ -1,0 +1,140 @@
+package com.bookfriend.foundation.payment.service;
+
+import com.bookfriend.foundation.common.audit.AuditService;
+import com.bookfriend.foundation.common.outbox.OutboxEvent;
+import com.bookfriend.foundation.common.outbox.OutboxMapper;
+import com.bookfriend.foundation.order.domain.Order;
+import com.bookfriend.foundation.order.domain.OrderItem;
+import com.bookfriend.foundation.order.domain.OrderStatus;
+import com.bookfriend.foundation.order.service.OrderService;
+import com.bookfriend.foundation.payment.domain.Payment;
+import com.bookfriend.foundation.payment.persistence.PaymentMapper;
+import com.bookfriend.foundation.wallet.service.WalletService;
+import io.micrometer.core.instrument.MeterRegistry;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+@Service
+public class FulfillmentService {
+
+    private static final Logger log = LoggerFactory.getLogger(FulfillmentService.class);
+    private static final int MAX_ATTEMPTS = 10;
+
+    private final OutboxMapper outbox;
+    private final OrderService orders;
+    private final WalletService wallet;
+    private final TransactionTemplate transaction;
+    private final MeterRegistry metrics;
+    private final Clock clock;
+    private final AuditService audit;
+    private final PaymentMapper payments;
+
+    public FulfillmentService(OutboxMapper outbox, OrderService orders, WalletService wallet,
+                              PlatformTransactionManager transactionManager, MeterRegistry metrics,
+                              Clock clock, AuditService audit, PaymentMapper payments) {
+        this.outbox = outbox;
+        this.orders = orders;
+        this.wallet = wallet;
+        this.transaction = new TransactionTemplate(transactionManager);
+        this.metrics = metrics;
+        this.clock = clock;
+        this.audit = audit;
+        this.payments = payments;
+    }
+
+    @Scheduled(fixedDelayString = "${bookfriend.outbox.poll-ms:2000}")
+    public void poll() {
+        try {
+            runOnce();
+        } catch (RuntimeException error) {
+            log.warn("outbox poll failed", error);
+        }
+    }
+
+    public int runOnce() {
+        LocalDateTime now = LocalDateTime.now(clock);
+        List<OutboxEvent> due = outbox.findDueByType("order.paid", now, 100);
+        int processed = 0;
+        for (OutboxEvent event : due) {
+            try {
+                transaction.executeWithoutResult(status -> apply(event));
+                processed++;
+            } catch (RuntimeException error) {
+                recordFailure(event, error);
+            }
+        }
+        return processed;
+    }
+
+    private void apply(OutboxEvent event) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        Order snapshot = orders.get(event.aggregateId());
+        if (snapshot == null) {
+            skip(event, "MISSING");
+            outbox.markPublished(event.id(), now);
+            return;
+        }
+        if (snapshot.status() != OrderStatus.PAID) {
+            skip(event, snapshot.status().name());
+            outbox.markPublished(event.id(), now);
+            return;
+        }
+        Payment payment = payments.findSucceededByOrder(snapshot.id());
+        if (payment == null) {
+            skip(event, "NO_PAYMENT");
+            outbox.markPublished(event.id(), now);
+            return;
+        }
+
+
+        Payment lockedPayment = payments.lockById(payment.id());
+        Order order = orders.lockById(snapshot.id());
+        if (order == null || order.status() != OrderStatus.PAID) {
+            skip(event, order == null ? "MISSING" : order.status().name());
+        } else if (lockedPayment != null && lockedPayment.refundedCents() > 0) {
+
+
+            skip(event, "REFUND_STARTED");
+        } else if (!orders.markFulfilled(order.id())) {
+
+            skip(event, "CLAIM_LOST");
+        } else {
+            OrderItem item = orders.item(order.id());
+            long credits = item.tokenAmount() * order.quantity();
+            wallet.issueOrderCredits(order.userId(), order.id(), credits, now);
+            metrics.counter("order_fulfilled_total").increment();
+        }
+        outbox.markPublished(event.id(), now);
+    }
+
+    private void skip(OutboxEvent event, String reason) {
+        metrics.counter("fulfillment_skipped_total").increment();
+        log.warn("fulfillment skipped: orderId={} reason={}", event.aggregateId(), reason);
+
+        audit.append("SYSTEM", 0, "FULFILLMENT_SKIPPED", "order", event.aggregateId(),
+                "{\"reason\":\"" + reason + "\"}");
+    }
+
+    private void recordFailure(OutboxEvent event, RuntimeException error) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        String message = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+        if (message.length() > 500) {
+            message = message.substring(0, 500);
+        }
+        if (event.attempts() + 1 >= MAX_ATTEMPTS) {
+            outbox.markDead(event.id(), message);
+            metrics.counter("outbox_dead_total").increment();
+            log.error("outbox event dead id={} type={}", event.id(), event.eventType());
+        } else {
+            long delaySeconds = Math.min(300, 1L << Math.min(event.attempts() + 1, 9));
+            outbox.markRetry(event.id(), now.plusSeconds(delaySeconds), message);
+        }
+    }
+}

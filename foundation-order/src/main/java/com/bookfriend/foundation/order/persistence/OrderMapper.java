@@ -1,0 +1,102 @@
+package com.bookfriend.foundation.order.persistence;
+
+import com.bookfriend.foundation.order.domain.Order;
+import com.bookfriend.foundation.order.domain.OrderItem;
+import java.time.LocalDateTime;
+import java.util.List;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+@Mapper
+public interface OrderMapper {
+
+    String COLUMNS = """
+            id, order_no AS orderNo, user_id AS userId, product_id AS productId,
+            product_snapshot_json AS productSnapshotJson, quantity, amount_cents AS amountCents,
+            status, idempotency_key AS idempotencyKey, paid_at AS paidAt, closed_at AS closedAt,
+            refunded_at AS refundedAt, version, created_at AS createdAt
+            """;
+
+    @Insert("""
+            INSERT INTO ord_orders
+                (order_no, user_id, product_id, product_snapshot_json, quantity, amount_cents,
+                 status, idempotency_key, version, created_at, updated_at)
+            VALUES
+                (#{orderNo}, #{userId}, #{productId}, #{snapshotJson}, #{quantity}, #{amountCents},
+                 #{status}, #{idempotencyKey}, 0, #{now}, #{now})
+            """)
+    void insert(@Param("orderNo") String orderNo, @Param("userId") long userId,
+                @Param("productId") long productId, @Param("snapshotJson") String snapshotJson,
+                @Param("quantity") int quantity, @Param("amountCents") long amountCents,
+                @Param("status") String status, @Param("idempotencyKey") String idempotencyKey,
+                @Param("now") LocalDateTime now);
+
+    @Select("SELECT LAST_INSERT_ID()")
+    long lastInsertId();
+
+    @Insert("""
+            INSERT INTO ord_order_items
+                (order_id, product_id, sku, name, token_amount, quantity, unit_price_cents)
+            VALUES
+                (#{orderId}, #{productId}, #{sku}, #{name}, #{tokenAmount}, #{quantity}, #{unitPriceCents})
+            """)
+    void insertItem(@Param("orderId") long orderId, @Param("productId") long productId,
+                    @Param("sku") String sku, @Param("name") String name,
+                    @Param("tokenAmount") long tokenAmount, @Param("quantity") int quantity,
+                    @Param("unitPriceCents") long unitPriceCents);
+
+    @Select("SELECT " + COLUMNS + " FROM ord_orders WHERE id = #{id}")
+    Order findById(long id);
+
+    @Select("SELECT " + COLUMNS + " FROM ord_orders WHERE id = #{id} FOR UPDATE")
+    Order lockById(long id);
+
+    @Select("SELECT " + COLUMNS + " FROM ord_orders WHERE user_id = #{userId} AND idempotency_key = #{key}")
+    Order findByUserAndKey(@Param("userId") long userId, @Param("key") String key);
+
+    @Select("SELECT " + COLUMNS + " FROM ord_orders WHERE user_id = #{userId} ORDER BY id DESC")
+    List<Order> listByUser(long userId);
+
+    @Select("SELECT " + COLUMNS + """
+             FROM ord_orders
+            WHERE status = 'PENDING_PAYMENT' AND created_at < #{cutoff}
+            ORDER BY id LIMIT #{limit}
+            """)
+    List<Order> findExpired(@Param("cutoff") LocalDateTime cutoff, @Param("limit") int limit);
+
+    @Select("""
+            SELECT id, order_id AS orderId, product_id AS productId, sku, name,
+                   token_amount AS tokenAmount, quantity, unit_price_cents AS unitPriceCents
+            FROM ord_order_items WHERE order_id = #{orderId} LIMIT 1
+            """)
+    OrderItem findItem(long orderId);
+
+    @Update("""
+            UPDATE ord_orders SET status = 'PAID', paid_at = #{now}, version = version + 1, updated_at = #{now}
+            WHERE id = #{id} AND status = 'PENDING_PAYMENT'
+            """)
+    int markPaid(@Param("id") long id, @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE ord_orders SET status = 'FULFILLED', version = version + 1, updated_at = #{now}
+            WHERE id = #{id} AND status = 'PAID'
+            """)
+    int markFulfilled(@Param("id") long id, @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE ord_orders
+            SET status = 'REFUNDED', refunded_at = #{now}, version = version + 1, updated_at = #{now}
+            WHERE id = #{id} AND status IN ('PAID','FULFILLED')
+            """)
+    int markRefunded(@Param("id") long id, @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE ord_orders
+            SET status = 'CLOSED', closed_at = #{now}, version = version + 1, updated_at = #{now}
+            WHERE id = #{id} AND status IN ('CREATED','PENDING_PAYMENT')
+            """)
+    int close(@Param("id") long id, @Param("now") LocalDateTime now);
+}

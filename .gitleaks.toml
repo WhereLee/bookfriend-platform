@@ -1,0 +1,10 @@
+title = "bookfriend-platform"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow synthetic test fixtures only"
+paths = [
+  '''.*/src/test/.*''',
+]

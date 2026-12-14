@@ -1,0 +1,19 @@
+package com.bookfriend.foundation.quota.service;
+
+public final class QuotaExceptions {
+
+    private QuotaExceptions() {
+    }
+
+    public static class ReservationNotFoundException extends RuntimeException {
+        public ReservationNotFoundException(String message) {
+            super(message);
+        }
+    }
+
+    public static class QuotaValidationException extends RuntimeException {
+        public QuotaValidationException(String message) {
+            super(message);
+        }
+    }
+}

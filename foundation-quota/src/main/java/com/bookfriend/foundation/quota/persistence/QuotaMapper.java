@@ -1,0 +1,105 @@
+package com.bookfriend.foundation.quota.persistence;
+
+import com.bookfriend.foundation.quota.domain.Reservation;
+import java.time.LocalDateTime;
+import java.util.List;
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+@Mapper
+public interface QuotaMapper {
+
+    String COLUMNS = """
+            id, reservation_no AS reservationNo, user_id AS userId, session_id AS sessionId,
+            client_message_id AS clientMessageId, job_type AS jobType,
+            reserved_credits AS reservedCredits, actual_credits AS actualCredits,
+            unbilled_credits AS unbilledCredits, status, usage_json AS usageJson,
+            idempotency_key AS idempotencyKey, expires_at AS expiresAt,
+            settled_at AS settledAt, created_at AS createdAt
+            """;
+
+    @Insert("""
+            INSERT INTO qt_reservations
+                (reservation_no, user_id, session_id, client_message_id, job_type,
+                 reserved_credits, actual_credits, unbilled_credits, status,
+                 usage_json, idempotency_key, expires_at, created_at, updated_at)
+            VALUES
+                (#{reservationNo}, #{userId}, #{sessionId}, #{clientMessageId}, #{jobType},
+                 #{reservedCredits}, 0, 0, 'RESERVED', NULL, #{idempotencyKey}, #{expiresAt},
+                 #{now}, #{now})
+            """)
+    void insert(@Param("reservationNo") String reservationNo, @Param("userId") long userId,
+                @Param("sessionId") String sessionId,
+                @Param("clientMessageId") String clientMessageId,
+                @Param("jobType") String jobType, @Param("reservedCredits") long reservedCredits,
+                @Param("idempotencyKey") String idempotencyKey,
+                @Param("expiresAt") LocalDateTime expiresAt, @Param("now") LocalDateTime now);
+
+    @Select("SELECT " + COLUMNS + " FROM qt_reservations WHERE reservation_no = #{no}")
+    Reservation findByNo(String no);
+
+    @Select("SELECT " + COLUMNS + " FROM qt_reservations WHERE idempotency_key = #{key}")
+    Reservation findByKey(String key);
+
+    @Select("SELECT " + COLUMNS + """
+             FROM qt_reservations
+            WHERE status = 'RESERVED' AND expires_at <= #{now}
+            ORDER BY id LIMIT #{limit}
+            """)
+    List<Reservation> findExpired(@Param("now") LocalDateTime now, @Param("limit") int limit);
+
+    @Update("""
+            UPDATE qt_reservations
+            SET status = 'SETTLED', actual_credits = #{actual}, unbilled_credits = #{unbilled},
+                usage_json = #{usageJson}, settled_at = #{now}, updated_at = #{now}
+            WHERE reservation_no = #{no} AND status = 'RESERVED'
+            """)
+    int markSettled(@Param("no") String no, @Param("actual") long actual,
+                    @Param("unbilled") long unbilled, @Param("usageJson") String usageJson,
+                    @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE qt_reservations
+            SET status = #{status}, settled_at = #{now}, updated_at = #{now}
+            WHERE reservation_no = #{no} AND status = 'RESERVED'
+            """)
+    int markReleased(@Param("no") String no, @Param("status") String status,
+                     @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE qt_reservations
+            SET unbilled_credits = unbilled_credits + #{unbilled}, usage_json = #{usageJson},
+                updated_at = #{now}
+            WHERE reservation_no = #{no} AND status IN ('RELEASED','EXPIRED')
+            """)
+    int addLateUnbilled(@Param("no") String no, @Param("unbilled") long unbilled,
+                        @Param("usageJson") String usageJson, @Param("now") LocalDateTime now);
+
+    @Insert("""
+            INSERT INTO qt_usages
+                (reservation_no, outcome, prompt_tokens, completion_tokens, reasoning_tokens,
+                 cached_tokens, cache_miss_tokens, llm_calls, tool_calls, web_calls, job_type,
+                 reported_at, idempotency_key, created_at)
+            VALUES
+                (#{reservationNo}, #{outcome}, #{promptTokens}, #{completionTokens},
+                 #{reasoningTokens}, #{cachedTokens}, #{cacheMissTokens}, #{llmCalls},
+                 #{toolCalls}, #{webCalls}, #{jobType}, #{reportedAt}, #{idempotencyKey}, #{now})
+            """)
+    void insertUsage(@Param("reservationNo") String reservationNo, @Param("outcome") String outcome,
+                     @Param("promptTokens") long promptTokens,
+                     @Param("completionTokens") long completionTokens,
+                     @Param("reasoningTokens") long reasoningTokens,
+                     @Param("cachedTokens") long cachedTokens,
+                     @Param("cacheMissTokens") long cacheMissTokens,
+                     @Param("llmCalls") int llmCalls, @Param("toolCalls") int toolCalls,
+                     @Param("webCalls") int webCalls, @Param("jobType") String jobType,
+                     @Param("reportedAt") LocalDateTime reportedAt,
+                     @Param("idempotencyKey") String idempotencyKey,
+                     @Param("now") LocalDateTime now);
+
+    @Select("SELECT COUNT(*) FROM qt_usages WHERE idempotency_key = #{key}")
+    int countUsageByKey(String key);
+}

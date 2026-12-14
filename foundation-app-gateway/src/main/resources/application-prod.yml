@@ -1,0 +1,7 @@
+bookfriend:
+  security:
+    jwt-secret: ${BOOKFRIEND_JWT_SECRET:}
+  gateway:
+    context-secret: ${BOOKFRIEND_INTERNAL_AUTH_SECRET:}
+    cors:
+      allowed-origins: ${BOOKFRIEND_GATEWAY_CORS_ALLOWED_ORIGINS:}

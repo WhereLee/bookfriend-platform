@@ -1,0 +1,92 @@
+package com.bookfriend.foundation.flashsale.service;
+
+import com.bookfriend.foundation.common.outbox.OutboxEvent;
+import com.bookfriend.foundation.common.outbox.OutboxMapper;
+import com.bookfriend.foundation.flashsale.domain.Allocation;
+import com.bookfriend.foundation.flashsale.persistence.ActivityMapper;
+import com.bookfriend.foundation.flashsale.persistence.AllocationMapper;
+import com.bookfriend.foundation.flashsale.persistence.UserQuotaMapper;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+@Service
+public class FlashSaleReleaseService {
+
+    private static final Logger log = LoggerFactory.getLogger(FlashSaleReleaseService.class);
+    private static final int MAX_ATTEMPTS = 10;
+
+    private final OutboxMapper outbox;
+    private final AllocationMapper allocations;
+    private final ActivityMapper activities;
+    private final UserQuotaMapper userQuotas;
+    private final TransactionTemplate transaction;
+    private final Clock clock;
+
+    public FlashSaleReleaseService(OutboxMapper outbox, AllocationMapper allocations,
+                                   ActivityMapper activities, UserQuotaMapper userQuotas,
+                                   PlatformTransactionManager transactionManager, Clock clock) {
+        this.outbox = outbox;
+        this.allocations = allocations;
+        this.activities = activities;
+        this.userQuotas = userQuotas;
+        this.transaction = new TransactionTemplate(transactionManager);
+        this.clock = clock;
+    }
+
+    @Scheduled(fixedDelayString = "${bookfriend.outbox.poll-ms:2000}")
+    public void poll() {
+        try {
+            runOnce();
+        } catch (RuntimeException error) {
+            log.warn("flashsale release poll failed", error);
+        }
+    }
+
+    public int runOnce() {
+        LocalDateTime now = LocalDateTime.now(clock);
+        List<OutboxEvent> due = outbox.findDueByType("order.closed", now, 100);
+        int processed = 0;
+        for (OutboxEvent event : due) {
+            try {
+                transaction.executeWithoutResult(status -> apply(event));
+                processed++;
+            } catch (RuntimeException error) {
+                recordFailure(event, error);
+            }
+        }
+        return processed;
+    }
+
+    private void apply(OutboxEvent event) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        long orderId = event.aggregateId();
+        Allocation allocation = allocations.findByOrderId(orderId);
+        if (allocation != null && allocations.markReleased(orderId, now) > 0) {
+            activities.releaseSold(allocation.activityId(), now);
+            userQuotas.releaseUsed(allocation.activityId(), allocation.userId(), now);
+        }
+        outbox.markPublished(event.id(), now);
+    }
+
+    private void recordFailure(OutboxEvent event, RuntimeException error) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        String message = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+        if (message.length() > 500) {
+            message = message.substring(0, 500);
+        }
+        if (event.attempts() + 1 >= MAX_ATTEMPTS) {
+            outbox.markDead(event.id(), message);
+            log.error("order.closed event dead id={}", event.id());
+        } else {
+            long delaySeconds = Math.min(300, 1L << Math.min(event.attempts() + 1, 9));
+            outbox.markRetry(event.id(), now.plusSeconds(delaySeconds), message);
+        }
+    }
+}

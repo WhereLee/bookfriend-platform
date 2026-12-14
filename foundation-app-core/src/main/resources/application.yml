@@ -1,0 +1,72 @@
+spring:
+  application:
+    name: commerce-core
+  jackson:
+    time-zone: Asia/Shanghai
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  data:
+    redis:
+      host: ${REDIS_HOST:redis}
+      port: ${REDIS_PORT:6379}
+      connect-timeout: 2s
+      timeout: 2s
+  servlet:
+    multipart:
+      max-file-size: 80MB
+      max-request-size: 81MB
+
+server:
+  port: 8081
+  shutdown: graceful
+  forward-headers-strategy: framework
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,db,redis
+
+mybatis:
+  configuration:
+    arg-name-based-constructor-auto-mapping: true
+
+bookfriend:
+  security:
+    jwt-secret: ${BOOKFRIEND_JWT_SECRET:dev-only-jwt-secret-change-me-0123456789abcdef}
+    access-ttl-seconds: 900
+  internal:
+    secret: ${BOOKFRIEND_INTERNAL_AUTH_SECRET:}
+  python:
+    base-url: ${BOOKFRIEND_PYTHON_BASE_URL:}
+  auth:
+    registration-enabled: ${BOOKFRIEND_REGISTRATION_ENABLED:true}
+    bootstrap-admin:
+      username: ${BOOKFRIEND_ADMIN_USERNAME:}
+      password: ${BOOKFRIEND_ADMIN_PASSWORD:}
+  uploads:
+    dir: ${BOOKFRIEND_UPLOADS_DIR:/data/uploads}
+  order:
+    timeout-minutes: ${BOOKFRIEND_ORDER_TIMEOUT_MINUTES:15}
+    timeout-poll-ms: 60000
+  payment:
+    refund-window-hours: ${BOOKFRIEND_REFUND_WINDOW_HOURS:168}
+  outbox:
+    poll-ms: 2000
+  quota:
+    reserve-estimate: ${BOOKFRIEND_QUOTA_RESERVE_ESTIMATE:500}
+    reservation-ttl-minutes: ${BOOKFRIEND_QUOTA_RESERVATION_TTL_MINUTES:30}
+    expiry-poll-ms: 60000
+  flashsale:
+    poll-ms: 30000
+  recon:
+    cron: "${BOOKFRIEND_RECON_CRON:0 0 2 * * *}"

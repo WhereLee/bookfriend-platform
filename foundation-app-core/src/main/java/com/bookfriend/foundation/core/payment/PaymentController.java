@@ -1,0 +1,71 @@
+package com.bookfriend.foundation.core.payment;
+
+import com.bookfriend.foundation.core.auth.CurrentUser;
+import com.bookfriend.foundation.payment.domain.Payment;
+import com.bookfriend.foundation.payment.domain.Refund;
+import com.bookfriend.foundation.payment.service.PaymentService;
+import com.bookfriend.foundation.payment.service.RefundService;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Size;
+import java.time.LocalDateTime;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/orders/{orderId}")
+public class PaymentController {
+
+    private final PaymentService payments;
+    private final RefundService refunds;
+
+    public PaymentController(PaymentService payments, RefundService refunds) {
+        this.payments = payments;
+        this.refunds = refunds;
+    }
+
+    @PostMapping("/payments")
+    public ResponseEntity<PaymentView> pay(@PathVariable long orderId,
+                                           @RequestHeader("Idempotency-Key") String idempotencyKey,
+                                           Authentication authentication) {
+        Payment payment = payments.pay(CurrentUser.id(authentication), orderId, idempotencyKey);
+        return ResponseEntity.status(HttpStatus.CREATED).body(PaymentView.from(payment));
+    }
+
+    @PostMapping("/refunds")
+    public ResponseEntity<RefundView> refund(@PathVariable long orderId,
+                                             @Valid @RequestBody(required = false) RefundRequest body,
+                                             @RequestHeader("Idempotency-Key") String idempotencyKey,
+                                             Authentication authentication) {
+        Refund refund = refunds.refund(CurrentUser.id(authentication), orderId,
+                body == null ? null : body.amountCents(),
+                body == null ? null : body.reason(), idempotencyKey);
+        return ResponseEntity.status(HttpStatus.CREATED).body(RefundView.from(refund));
+    }
+
+    public record RefundRequest(@Size(max = 500) String reason, Long amountCents) {
+    }
+
+    public record PaymentView(long id, String paymentNo, long orderId, long amountCents,
+                              String status, String externalTxnId, LocalDateTime succeededAt) {
+        static PaymentView from(Payment payment) {
+            return new PaymentView(payment.id(), payment.paymentNo(), payment.orderId(),
+                    payment.amountCents(), payment.status().name(), payment.externalTxnId(),
+                    payment.succeededAt());
+        }
+    }
+
+    public record RefundView(long id, String refundNo, long orderId, long amountCents, String status,
+                             LocalDateTime succeededAt) {
+        static RefundView from(Refund refund) {
+            return new RefundView(refund.id(), refund.refundNo(), refund.orderId(),
+                    refund.amountCents(), refund.status().name(), refund.succeededAt());
+        }
+    }
+}

@@ -1,0 +1,8 @@
+CREATE TABLE recon_reports (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    run_at DATETIME(3) NOT NULL,
+    scope VARCHAR(32) NOT NULL,
+    diff_json VARCHAR(4000) NOT NULL,
+    status ENUM('OK','MISMATCH') NOT NULL,
+    created_at DATETIME(3) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -1,0 +1,259 @@
+package com.bookfriend.foundation.core;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.bookfriend.foundation.account.persistence.UserMapper;
+import com.bookfriend.foundation.catalog.domain.Product;
+import com.bookfriend.foundation.catalog.service.ProductService;
+import com.bookfriend.foundation.flashsale.domain.Activity;
+import com.bookfriend.foundation.flashsale.service.FlashSaleReleaseService;
+import com.bookfriend.foundation.flashsale.service.FlashSaleService;
+import com.bookfriend.foundation.flashsale.service.FlashSaleExceptions;
+import com.bookfriend.foundation.order.service.OrderService;
+import com.bookfriend.foundation.quota.service.QuotaService;
+import com.bookfriend.foundation.wallet.domain.WalletAccount;
+import com.bookfriend.foundation.wallet.persistence.TokenLedgerMapper;
+import com.bookfriend.foundation.wallet.service.WalletExceptions;
+import com.bookfriend.foundation.wallet.service.WalletService;
+import com.jayway.jsonpath.JsonPath;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@Testcontainers
+class QuotaFlashSaleFlowIT {
+
+    static final Path UPLOAD_DIR;
+
+    static {
+        try {
+            UPLOAD_DIR = Files.createTempDirectory("bookfriend-uploads-");
+        } catch (IOException error) {
+            throw new ExceptionInInitializerError(error);
+        }
+    }
+
+    @Container
+    static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13");
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
+        registry.add("spring.datasource.username", MYSQL::getUsername);
+        registry.add("spring.datasource.password", MYSQL::getPassword);
+        registry.add("bookfriend.uploads.dir", UPLOAD_DIR::toString);
+    }
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private UserMapper users;
+
+    @Autowired
+    private ProductService products;
+
+    @Autowired
+    private WalletService wallet;
+
+    @Autowired
+    private QuotaService quota;
+
+    @Autowired
+    private FlashSaleService flashSales;
+
+    @Autowired
+    private FlashSaleReleaseService releaseService;
+
+    @Autowired
+    private OrderService orders;
+
+    @Autowired
+    private TokenLedgerMapper tokenLedger;
+
+    @Autowired
+    private Clock clock;
+
+    @Test
+    void quotaAndFlashSaleLifecycle() throws Exception {
+        String alice = register("alice");
+        String bob = register("bob");
+        String carol = register("carol");
+        long aliceId = users.findByUsername("alice").id();
+        long bobId = users.findByUsername("bob").id();
+
+        LocalDateTime now = LocalDateTime.now(clock);
+        assertTrue(wallet.issueOrderCredits(aliceId, 9001, 1000, now));
+
+        var reservation = quota.reserve(aliceId, "s1", "m1", "chat", 500);
+        assertEquals(500, reservation.reservedCredits());
+        assertEquals("RESERVED", reservation.status());
+        assertEquals(reservation.reservationNo(),
+                quota.reserve(aliceId, "s1", "m1", "chat", 500).reservationNo());
+        WalletAccount frozen = wallet.account(aliceId);
+        assertEquals(500, frozen.availableCredits());
+        assertEquals(500, frozen.frozenCredits());
+
+        var settled = quota.settle(aliceId, usage(reservation.reservationNo(), 2000, 1000));
+        assertEquals("SETTLED", settled.status());
+        assertEquals(4, settled.actualCredits());
+        assertEquals(0, settled.unbilledCredits());
+        assertEquals(996, wallet.account(aliceId).availableCredits());
+        assertEquals(0, wallet.account(aliceId).frozenCredits());
+        var settledAgain = quota.settle(aliceId, usage(reservation.reservationNo(), 2000, 1000));
+        assertTrue(settledAgain.charged());
+        assertEquals(996, wallet.account(aliceId).availableCredits());
+
+        var released = quota.reserve(aliceId, "s1", "m2", "chat", 100);
+        quota.release(released.reservationNo());
+        assertEquals(996, wallet.account(aliceId).availableCredits());
+        assertEquals("RELEASED", quota.get(released.reservationNo()).status());
+        var late = quota.settle(aliceId, usage(released.reservationNo(), 1000, 0));
+        assertTrue(late.charged());
+        assertEquals(0, late.unbilledCredits());
+        assertEquals(995, wallet.account(aliceId).availableCredits());
+
+        var expiring = quota.reserve(aliceId, "s1", "m3", "chat", 100);
+        assertEquals(1, quota.expireExpired(now.plusMinutes(31)));
+        assertEquals("EXPIRED", quota.get(expiring.reservationNo()).status());
+        assertEquals(995, wallet.account(aliceId).availableCredits());
+        assertEquals(0, wallet.account(aliceId).frozenCredits());
+
+        assertThrows(WalletExceptions.InsufficientCreditsException.class,
+                () -> quota.reserve(bobId, "s2", "m1", "chat", 100));
+
+        Product pack = products.create("flash-pack", "秒杀包", 100, 100);
+        Activity activity = flashSales.create(pack.id(), "限时秒杀", 5000, 3, 1,
+                now.minusMinutes(1), now.plusHours(1));
+        assertEquals("ACTIVE", activity.status());
+
+        String first = purchase("/api/flashsales/" + activity.id() + "/orders", alice, "f-1");
+        long aliceOrder = number(first, "$.id");
+        assertEquals(50, number(first, "$.amountCents"));
+        String repeated = purchase("/api/flashsales/" + activity.id() + "/orders", alice, "f-1");
+        assertEquals(aliceOrder, number(repeated, "$.id"));
+
+        mvc.perform(post("/api/flashsales/" + activity.id() + "/orders")
+                        .header("Authorization", "Bearer " + alice)
+                        .header("Idempotency-Key", "f-4"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("LIMIT_REACHED"));
+
+        purchase("/api/flashsales/" + activity.id() + "/orders", bob, "f-2");
+        purchase("/api/flashsales/" + activity.id() + "/orders", carol, "f-3");
+        mvc.perform(post("/api/flashsales/" + activity.id() + "/orders")
+                        .header("Authorization", "Bearer " + register("dave"))
+                        .header("Idempotency-Key", "f-5"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("SOLD_OUT"));
+        assertEquals(3, flashSales.get(activity.id()).sold());
+
+        orders.closeExpired(0, 100);
+        releaseService.runOnce();
+        assertEquals(0, flashSales.get(activity.id()).sold());
+        assertNotEquals(0, aliceOrder);
+
+        String repurchased = purchase("/api/flashsales/" + activity.id() + "/orders", alice, "f-6");
+        assertTrue(number(repurchased, "$.id") > 0);
+        assertEquals(1, flashSales.get(activity.id()).sold());
+        assertEquals(0L, tokenLedger.imbalance());
+    }
+
+    @Test
+    void flashSaleNoOversellUnderConcurrency() throws Exception {
+        LocalDateTime now = LocalDateTime.now(clock);
+        Product pack = products.create("conc-pack", "并发包", 300, 300);
+        Activity activity = flashSales.create(pack.id(), "并发秒杀", 0, 5, 1,
+                now.minusMinutes(1), now.plusHours(1));
+        List<Long> userIds = new ArrayList<>();
+        for (int index = 0; index < 200; index++) {
+            String username = "cuser" + index;
+            users.insert(username, "not-a-real-hash", username, "USER", "ACTIVE", false, now);
+            userIds.add(users.findByUsername(username).id());
+        }
+        ExecutorService pool = Executors.newFixedThreadPool(32);
+        CountDownLatch ready = new CountDownLatch(32);
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicInteger success = new AtomicInteger();
+        List<Exception> unexpected = Collections.synchronizedList(new ArrayList<>());
+        for (long userId : userIds) {
+            pool.submit(() -> {
+                ready.countDown();
+                try {
+                    start.await();
+                    flashSales.purchase(userId, activity.id(), "conc-" + userId);
+                    success.incrementAndGet();
+                } catch (FlashSaleExceptions.SoldOutException
+                         | FlashSaleExceptions.LimitReachedException expected) {
+
+                } catch (Exception error) {
+                    unexpected.add(error);
+                }
+            });
+        }
+        assertTrue(ready.await(30, TimeUnit.SECONDS));
+        start.countDown();
+        pool.shutdown();
+        assertTrue(pool.awaitTermination(120, TimeUnit.SECONDS));
+        assertEquals(5, success.get());
+        assertEquals(5, flashSales.get(activity.id()).sold());
+        assertTrue(unexpected.isEmpty(), () -> "unexpected errors: " + unexpected);
+    }
+
+    private QuotaService.UsageCommand usage(String reservationNo, long prompt, long completion) {
+        return new QuotaService.UsageCommand(reservationNo, "SUCCESS", prompt, completion,
+                0, 0, 0, 1, 0, 0, "chat", LocalDateTime.now(clock), null, null);
+    }
+
+    private String purchase(String path, String token, String idempotencyKey) throws Exception {
+        return mvc.perform(post(path)
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", idempotencyKey))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+    }
+
+    private String register(String username) throws Exception {
+        String body = "{\"username\":\"" + username + "\",\"password\":\"Password123\","
+                + "\"displayName\":\"" + username + "\"}";
+        String response = mvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        return JsonPath.read(response, "$.accessToken");
+    }
+
+    private static long number(String json, String path) {
+        return ((Number) JsonPath.read(json, path)).longValue();
+    }
+}
