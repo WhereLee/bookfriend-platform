@@ -33,8 +33,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -279,6 +278,50 @@ class P0HardeningFlowIT {
                 () -> quota.renewLease(expiredMax.reservationNo()));
         assertEquals("RESERVED", quota.get(expiredMax.reservationNo()).status());
         quota.release(expiredMax.reservationNo());
+    }
+
+    @Test
+    void lateSuccessClosesNewerActiveIntentAndRejectsDuplicateExternalTxn() {
+        User user = accounts.register("p0lateuser", "Password123", "p0lateuser");
+        Product pack = products.create("p0-late-pack", "P0 迟到支付包", 100, 1000);
+        Order order = orders.create(user.id(), pack.id(), 1, "p0-late-order");
+        Payment first = paymentService.createIntent(user.id(), order.id(), "p0-late-intent-a");
+        LocalDateTime now = LocalDateTime.now(clock);
+        jdbc.update("UPDATE pay_payments SET created_at = ? WHERE payment_no = ?",
+                now.minusMinutes(30), first.paymentNo());
+        assertTrue(paymentService.closeStalePayments(15) >= 1);
+        assertEquals("EXPIRED", paymentService.get(first.paymentNo()).status().name());
+        Payment second = paymentService.createIntent(user.id(), order.id(), "p0-late-intent-b");
+        assertEquals("INITIATED", second.status().name());
+
+        String externalA = "MOCK-LATE-A-" + UUID.randomUUID();
+        var firstNameResult = paymentService.applyCallback(new PaymentService.CallbackCommand(
+                first.paymentNo(), externalA, 1000, "SUCCESS", null), "a".repeat(64), "sig");
+        assertFalse(firstNameResult.lateRefund());
+        assertEquals(OrderStatus.PAID, orders.get(order.id()).status());
+        assertEquals("SUCCEEDED", paymentService.get(first.paymentNo()).status().name());
+        assertEquals("CLOSED", paymentService.get(second.paymentNo()).status().name());
+        assertThrows(PaymentExceptions.PaymentConflictException.class,
+                () -> paymentService.confirmMock(user.id(), second.paymentNo()));
+
+        String externalB = "MOCK-LATE-B-" + UUID.randomUUID();
+        var secondResult = paymentService.applyCallback(new PaymentService.CallbackCommand(
+                second.paymentNo(), externalB, 1000, "SUCCESS", null), "b".repeat(64), "sig");
+        assertTrue(secondResult.lateRefund());
+        Payment refundedSecond = paymentService.get(second.paymentNo());
+        assertEquals("SUCCEEDED", refundedSecond.status().name());
+        assertEquals(1000L, refundedSecond.refundedCents());
+        assertEquals(0L, paymentService.get(first.paymentNo()).refundedCents());
+        assertEquals(0L, payLedger.imbalance());
+
+        Product otherPack = products.create("p0-callback-pack", "P0 回调流水包", 10, 100);
+        Order otherOrder = orders.create(user.id(), otherPack.id(), 1, "p0-callback-order");
+        Payment otherPayment = paymentService.createIntent(user.id(), otherOrder.id(),
+                "p0-callback-intent");
+        assertThrows(PaymentExceptions.PaymentConflictException.class,
+                () -> paymentService.applyCallback(new PaymentService.CallbackCommand(
+                        otherPayment.paymentNo(), externalA, 100, "FAILED", "duplicate"),
+                        "c".repeat(64), "sig2"));
     }
 
     private void awaitFulfilled(long orderId) {

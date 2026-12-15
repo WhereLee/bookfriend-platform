@@ -224,6 +224,72 @@ class ReconFlowIT {
     }
 
     @Test
+    void reconDetectsZeroEntryTransaction() {
+        User user = accounts.register("reconzero", "Password123", "reconzero");
+        LocalDateTime now = LocalDateTime.now(clock);
+        String txnNo = "RECON-ZERO-" + System.nanoTime();
+        try {
+            jdbc.update("""
+                    INSERT INTO wlt_token_txns
+                        (txn_no, type, ref_type, ref_id, user_id, idempotency_key, status, created_at)
+                    VALUES (?, 'TEST', 'order', 0, ?, ?, 'POSTED', ?)
+                    """, txnNo, user.id(), "recon-zero:" + txnNo, now);
+            ReconService.Report report = recon.run("test");
+            assertTrue(report.diffJson().contains("\"name\":\"tokenTxnsBalanced\",\"ok\":false"));
+        } finally {
+            jdbc.update("DELETE FROM wlt_token_txns WHERE txn_no = ?", txnNo);
+        }
+    }
+
+    @Test
+    void reconDetectsNonActiveLotWithRemainingCredits() {
+        User user = accounts.register("reconlot", "Password123", "reconlot");
+        LocalDateTime now = LocalDateTime.now(clock);
+        wallet.issueOrderCredits(user.id(), 8840, 100, now);
+        try {
+            jdbc.update("UPDATE wlt_credit_lots SET status = 'DEPLETED' WHERE source_order_id = ?",
+                    8840L);
+            ReconService.Report report = recon.run("test");
+            assertTrue(report.diffJson().contains(
+                    "\"name\":\"creditLotStatusConsistency\",\"ok\":false"));
+        } finally {
+            jdbc.update("UPDATE wlt_credit_lots SET status = 'ACTIVE' WHERE source_order_id = ?",
+                    8840L);
+        }
+    }
+
+    @Test
+    void reconDetectsReservationPricingSnapshotMismatch() {
+        User user = accounts.register("reconprice", "Password123", "reconprice");
+        LocalDateTime now = LocalDateTime.now(clock);
+        wallet.issueOrderCredits(user.id(), 8841, 100, now);
+        jdbc.update("""
+                INSERT INTO qt_pricing_rules
+                    (provider, model, input_credits_per_k, output_credits_per_k,
+                     reasoning_credits_per_k, cached_credits_per_k, effective_from, active, created_at)
+                VALUES ('recp', 'm1', 10, 0, 0, 0, '2026-01-01 00:00:00', TRUE, ?)
+                """, now);
+        var reservation = quota.reserve(user.id(), "s-recon-price", "m-1", "chat", 0,
+                "recp", "m1", 1000, 0);
+        quota.settle(user.id(), new QuotaService.UsageCommand(reservation.reservationNo(),
+                "SUCCESS", 2000, 0, 0, 0, 0, 1, 0, 0, "chat", now, "recp", "m1"));
+        try {
+            jdbc.update("""
+                    UPDATE qt_reservations SET input_credits_per_k = input_credits_per_k + 1
+                    WHERE reservation_no = ?
+                    """, reservation.reservationNo());
+            ReconService.Report report = recon.run("test");
+            assertTrue(report.diffJson().contains(
+                    "\"name\":\"reservationUsagePricingConsistency\",\"ok\":false"));
+        } finally {
+            jdbc.update("""
+                    UPDATE qt_reservations SET input_credits_per_k = input_credits_per_k - 1
+                    WHERE reservation_no = ?
+                    """, reservation.reservationNo());
+        }
+    }
+
+    @Test
     void reconDetectsUsageDetailMismatch() {
         User user = accounts.register("reconusage", "Password123", "reconusage");
         LocalDateTime now = LocalDateTime.now(clock);

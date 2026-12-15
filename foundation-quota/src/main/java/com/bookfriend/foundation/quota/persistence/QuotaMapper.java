@@ -20,6 +20,10 @@ public interface QuotaMapper {
             unbilled_credits AS unbilledCredits, status, usage_json AS usageJson,
             idempotency_key AS idempotencyKey, request_hash AS requestHash,
             pricing_rule_id AS pricingRuleId,
+            input_credits_per_k AS inputCreditsPerK,
+            output_credits_per_k AS outputCreditsPerK,
+            reasoning_credits_per_k AS reasoningCreditsPerK,
+            cached_credits_per_k AS cachedCreditsPerK,
             lease_started_at AS leaseStartedAt, max_lease_at AS maxLeaseAt,
             renew_count AS renewCount,
             expires_at AS expiresAt, settled_at AS settledAt, created_at AS createdAt
@@ -30,12 +34,16 @@ public interface QuotaMapper {
                 (reservation_no, user_id, session_id, client_message_id, job_type,
                  reserved_credits, actual_credits, unbilled_credits, status,
                  usage_json, idempotency_key, request_hash, pricing_rule_id,
+                 input_credits_per_k, output_credits_per_k, reasoning_credits_per_k,
+                 cached_credits_per_k,
                  lease_started_at, max_lease_at, renew_count, expires_at,
                  created_at, updated_at)
             VALUES
                 (#{reservationNo}, #{userId}, #{sessionId}, #{clientMessageId}, #{jobType},
                  #{reservedCredits}, 0, 0, 'RESERVED', NULL, #{idempotencyKey}, #{requestHash},
-                 #{pricingRuleId}, #{now}, #{maxLeaseAt}, 0, #{expiresAt}, #{now}, #{now})
+                 #{pricingRuleId}, #{inputCreditsPerK}, #{outputCreditsPerK},
+                 #{reasoningCreditsPerK}, #{cachedCreditsPerK},
+                 #{now}, #{maxLeaseAt}, 0, #{expiresAt}, #{now}, #{now})
             """)
     void insert(@Param("reservationNo") String reservationNo, @Param("userId") long userId,
                 @Param("sessionId") String sessionId,
@@ -44,6 +52,10 @@ public interface QuotaMapper {
                 @Param("idempotencyKey") String idempotencyKey,
                 @Param("requestHash") String requestHash,
                 @Param("pricingRuleId") Long pricingRuleId,
+                @Param("inputCreditsPerK") Long inputCreditsPerK,
+                @Param("outputCreditsPerK") Long outputCreditsPerK,
+                @Param("reasoningCreditsPerK") Long reasoningCreditsPerK,
+                @Param("cachedCreditsPerK") Long cachedCreditsPerK,
                 @Param("maxLeaseAt") LocalDateTime maxLeaseAt,
                 @Param("expiresAt") LocalDateTime expiresAt, @Param("now") LocalDateTime now);
 

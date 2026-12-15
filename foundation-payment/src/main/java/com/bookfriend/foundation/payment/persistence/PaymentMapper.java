@@ -181,6 +181,17 @@ public interface PaymentMapper {
 
     @Update("""
             UPDATE pay_payments
+            SET status = 'CLOSED', failed_reason = 'ORDER_PAID_BY_OTHER',
+                version = version + 1, updated_at = #{now}
+            WHERE order_id = #{orderId} AND id <> #{exceptId}
+              AND status IN ('INITIATED','PAYING')
+            """)
+    int closeOtherActiveForOrder(@Param("orderId") long orderId,
+                                 @Param("exceptId") long exceptId,
+                                 @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE pay_payments
             SET refunded_cents = refunded_cents + #{amount}, version = version + 1, updated_at = #{now}
             WHERE id = #{id} AND status = 'SUCCEEDED'
               AND refunded_cents + #{amount} <= amount_cents

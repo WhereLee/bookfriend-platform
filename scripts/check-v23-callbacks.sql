@@ -15,8 +15,13 @@ WHERE c.amount_cents IS NULL
    OR (c.applied = FALSE AND p.status = 'SUCCEEDED')
 ORDER BY c.id;
 
--- Duplicate callback keys that would make the V23 unique key unsafe (must be empty).
+-- Duplicate callback keys that would make the V23/V25 unique keys unsafe (must be empty).
 SELECT payment_no, external_txn_id, COUNT(*) AS copies
 FROM pay_callbacks
 GROUP BY payment_no, external_txn_id
+HAVING COUNT(*) > 1;
+
+SELECT external_txn_id, COUNT(*) AS copies
+FROM pay_callbacks
+GROUP BY external_txn_id
 HAVING COUNT(*) > 1;

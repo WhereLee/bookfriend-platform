@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 
 import com.bookfriend.foundation.common.audit.AuditService;
 import com.bookfriend.foundation.common.idempotency.LegacyHashPolicy;
+import com.bookfriend.foundation.common.idempotency.RequestFingerprint;
 import com.bookfriend.foundation.common.quota.QuotaSettlementGuard;
 import com.bookfriend.foundation.order.domain.Order;
 import com.bookfriend.foundation.order.domain.OrderItem;
@@ -149,6 +150,19 @@ class RefundServiceTest {
                 () -> expiredPolicy.refund(USER, ORDER_ID, null, "重放", "k-legacy"));
 
         verify(payments, never()).lockById(anyLong());
+    }
+
+    @Test
+    void nullAndExplicitSameAmountReplayUseCanonicalHash() {
+        Refund existing = new Refund(21L, "REF-1", USER, ORDER_ID, PAYMENT_ID, 1000L,
+                "reason", RefundStatus.SUCCEEDED, "k-canon", NOW, null, NOW,
+                RequestFingerprint.of("refund", ORDER_ID, 1000L, "reason"));
+        when(refunds.findByUserAndKey(USER, "k-canon")).thenReturn(existing);
+
+        assertEquals(existing, service.refund(USER, ORDER_ID, null, "reason", "k-canon"));
+        assertEquals(existing, service.refund(USER, ORDER_ID, 1000L, "reason", "k-canon"));
+        assertThrows(PaymentExceptions.RefundNotAllowedException.class,
+                () -> service.refund(USER, ORDER_ID, 900L, "reason", "k-canon"));
     }
 
     @Test

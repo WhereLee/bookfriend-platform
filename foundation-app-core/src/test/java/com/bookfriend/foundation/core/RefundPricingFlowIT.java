@@ -881,6 +881,10 @@ class RefundPricingFlowIT {
         var reservation = quota.reserve(uid, "ss-snap", "sm-snap", "chat", 0,
                 "mimo", "t-snap", 1000, 0);
         assertEquals(ruleId, reservation.pricingRuleId());
+        assertEquals(10L, reservation.inputCreditsPerK());
+        assertEquals(20L, reservation.outputCreditsPerK());
+        assertEquals(30L, reservation.reasoningCreditsPerK());
+        assertEquals(40L, reservation.cachedCreditsPerK());
         var settled = quota.settle(uid, usage(reservation.reservationNo(), 2000, 1000,
                 "mimo", "t-snap"));
         assertEquals(40L, settled.actualCredits());
@@ -895,6 +899,35 @@ class RefundPricingFlowIT {
         assertEquals(30L, ((Number) row.get("reasoning_credits_per_k")).longValue());
         assertEquals(40L, ((Number) row.get("cached_credits_per_k")).longValue());
         assertEquals(40L, ((Number) row.get("actual_credits")).longValue());
+    }
+
+    @Test
+    void reservationPricingSnapshotWinsAfterPricingRuleChange() {
+        long uid = uid("snap2");
+        wallet.issueOrderCredits(uid, LOT_SEQ.incrementAndGet(), 1000, LocalDateTime.now(clock));
+        insertRule("mimo", "t-lock", 10, 0, 0, 0, "2026-01-01 00:00:00");
+        Long ruleId = jdbc.queryForObject("""
+                SELECT id FROM qt_pricing_rules WHERE provider = 'mimo' AND model = 't-lock'
+                ORDER BY id DESC LIMIT 1
+                """, Long.class);
+        var reservation = quota.reserve(uid, "ss-lock", "sm-lock", "chat", 0,
+                "mimo", "t-lock", 1000, 0);
+        assertEquals(10, reservation.reservedCredits());
+        assertEquals(ruleId, reservation.pricingRuleId());
+        assertEquals(10L, reservation.inputCreditsPerK());
+
+        insertRule("mimo", "t-lock", 40, 0, 0, 0, "2026-01-02 00:00:00");
+        var settled = quota.settle(uid, usage(reservation.reservationNo(), 2000, 0,
+                "mimo", "t-lock"));
+        assertEquals(20, settled.actualCredits());
+        var usageRow = jdbc.queryForMap("""
+                SELECT pricing_rule_id, input_credits_per_k, actual_credits
+                FROM qt_usages WHERE reservation_no = ?
+                """, reservation.reservationNo());
+        assertEquals(ruleId.longValue(),
+                ((Number) usageRow.get("pricing_rule_id")).longValue());
+        assertEquals(10L, ((Number) usageRow.get("input_credits_per_k")).longValue());
+        assertEquals(20L, ((Number) usageRow.get("actual_credits")).longValue());
     }
 
     @Test

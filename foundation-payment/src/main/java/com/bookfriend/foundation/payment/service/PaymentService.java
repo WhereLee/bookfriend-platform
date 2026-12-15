@@ -472,6 +472,10 @@ public class PaymentService {
             } catch (OrderExceptions.OrderStateConflictException error) {
                 throw new PaymentExceptions.PaymentConflictException("订单已被关闭或已支付");
             }
+            int closedOthers = payments.closeOtherActiveForOrder(order.id(), lockedPayment.id(), now);
+            if (closedOthers > 0) {
+                metrics.counter("payment_closed_total").increment(closedOthers);
+            }
             wallet.postPaymentSuccess(order.userId(), lockedPayment.paymentNo(), order.id(),
                     lockedPayment.amountCents(), "pay:" + lockedPayment.paymentNo(), now);
             outbox.append("order", order.id(), "order.paid",

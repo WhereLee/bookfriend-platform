@@ -70,7 +70,8 @@ public interface ReconMapper {
                 FROM wlt_token_txns t
                 LEFT JOIN wlt_token_entries e ON e.txn_id = t.id
                 GROUP BY t.id
-                HAVING COALESCE(SUM(CASE WHEN e.direction = 'D' THEN e.amount_credits ELSE 0 END), 0)
+                HAVING COUNT(e.id) = 0
+                    OR COALESCE(SUM(CASE WHEN e.direction = 'D' THEN e.amount_credits ELSE 0 END), 0)
                     <> COALESCE(SUM(CASE WHEN e.direction = 'C' THEN e.amount_credits ELSE 0 END), 0)
             ) broken
             """)
@@ -82,11 +83,86 @@ public interface ReconMapper {
                 FROM wlt_pay_txns t
                 LEFT JOIN wlt_pay_entries e ON e.txn_id = t.id
                 GROUP BY t.id
-                HAVING COALESCE(SUM(CASE WHEN e.direction = 'D' THEN e.amount_cents ELSE 0 END), 0)
+                HAVING COUNT(e.id) = 0
+                    OR COALESCE(SUM(CASE WHEN e.direction = 'D' THEN e.amount_cents ELSE 0 END), 0)
                     <> COALESCE(SUM(CASE WHEN e.direction = 'C' THEN e.amount_cents ELSE 0 END), 0)
             ) broken
             """)
     long payTxnImbalanceCount();
+
+    @Select("""
+            SELECT (SELECT COUNT(*) FROM wlt_token_txns WHERE user_id IS NULL)
+                 + (SELECT COUNT(*) FROM wlt_pay_txns WHERE user_id IS NULL)
+            """)
+    long unscopedLedgerTxnCount();
+
+    @Select("""
+            SELECT COUNT(*) FROM (
+                SELECT a.user_id
+                FROM wlt_accounts a
+                LEFT JOIN (
+                    SELECT user_id,
+                           SUM(granted_credits - consumed_credits - refunded_credits) AS remaining
+                    FROM wlt_credit_lots
+                    GROUP BY user_id
+                ) l ON l.user_id = a.user_id
+                WHERE a.available_credits + a.frozen_credits <> COALESCE(l.remaining, 0)
+                UNION ALL
+                SELECT l.user_id
+                FROM wlt_credit_lots l
+                LEFT JOIN wlt_accounts a ON a.user_id = l.user_id
+                WHERE a.user_id IS NULL
+            ) broken
+            """)
+    long userLotMismatchCount();
+
+    @Select("""
+            SELECT COUNT(*) FROM wlt_credit_lots
+            WHERE granted_credits < 0 OR consumed_credits < 0 OR refunded_credits < 0
+               OR granted_credits - consumed_credits - refunded_credits < 0
+               OR (status = 'ACTIVE'
+                   AND granted_credits - consumed_credits - refunded_credits <= 0)
+               OR (status <> 'ACTIVE'
+                   AND granted_credits - consumed_credits - refunded_credits <> 0)
+            """)
+    long lotStatusMismatchCount();
+
+    @Select("""
+            SELECT COUNT(*) FROM (
+                SELECT o.id,
+                       COALESCE((
+                           SELECT SUM(e.amount_cents)
+                           FROM wlt_pay_txns t
+                           JOIN wlt_pay_entries e ON e.txn_id = t.id
+                           WHERE t.ref_type = 'order' AND t.ref_id = o.id
+                             AND t.type = 'PAYMENT'
+                             AND e.account_code = 'PAY_CLEARING' AND e.direction = 'D'
+                       ), 0) - COALESCE((
+                           SELECT SUM(e.amount_cents)
+                           FROM wlt_pay_txns t
+                           JOIN wlt_pay_entries e ON e.txn_id = t.id
+                           WHERE t.ref_type = 'order' AND t.ref_id = o.id
+                             AND t.type = 'REFUND'
+                             AND e.account_code = 'PAY_CLEARING' AND e.direction = 'C'
+                       ), 0) AS ledger_net,
+                       COALESCE((
+                           SELECT SUM(p.amount_cents) FROM pay_payments p
+                           WHERE p.order_id = o.id AND p.status = 'SUCCEEDED'
+                       ), 0) - COALESCE((
+                           SELECT SUM(r.amount_cents) FROM pay_refunds r
+                           WHERE r.order_id = o.id AND r.status = 'SUCCEEDED'
+                       ), 0) AS business_net,
+                       (SELECT COUNT(*) FROM wlt_pay_txns t
+                        WHERE t.ref_type = 'order' AND t.ref_id = o.id) AS txn_count,
+                       (SELECT COUNT(*) FROM pay_payments p
+                        WHERE p.order_id = o.id AND p.status = 'SUCCEEDED')
+                       + (SELECT COUNT(*) FROM pay_refunds r
+                          WHERE r.order_id = o.id AND r.status = 'SUCCEEDED') AS business_count
+                FROM ord_orders o
+            ) broken
+            WHERE ledger_net <> business_net OR txn_count <> business_count
+            """)
+    long orderPaymentLedgerMismatchCount();
 
     @Select("""
             SELECT COUNT(*) FROM (
@@ -125,18 +201,6 @@ public interface ReconMapper {
     long userFrozenLedgerMismatchCount();
 
     @Select("""
-            SELECT COUNT(*) FROM (
-                SELECT a.user_id
-                FROM wlt_accounts a
-                LEFT JOIN wlt_credit_lots l ON l.user_id = a.user_id AND l.status = 'ACTIVE'
-                GROUP BY a.user_id, a.available_credits, a.frozen_credits
-                HAVING a.available_credits + a.frozen_credits
-                       <> COALESCE(SUM(l.granted_credits - l.consumed_credits - l.refunded_credits), 0)
-            ) broken
-            """)
-    long userLotMismatchCount();
-
-    @Select("""
             SELECT COUNT(*) FROM qt_reservations r
             LEFT JOIN qt_usages u ON u.reservation_no = r.reservation_no
             WHERE (r.status = 'SETTLED' AND u.id IS NULL)
@@ -154,6 +218,47 @@ public interface ReconMapper {
             """)
     long expiredUnreportedReservationCount(
             @Param("cutoff") java.time.LocalDateTime cutoff);
+
+    @Select("""
+            SELECT COUNT(*) FROM qt_usages u
+            WHERE (u.pricing_rule_id IS NOT NULL
+                   OR u.input_credits_per_k IS NOT NULL
+                   OR u.output_credits_per_k IS NOT NULL
+                   OR u.reasoning_credits_per_k IS NOT NULL
+                   OR u.cached_credits_per_k IS NOT NULL)
+              AND (u.pricing_rule_id IS NULL
+                   OR u.input_credits_per_k IS NULL
+                   OR u.output_credits_per_k IS NULL
+                   OR u.reasoning_credits_per_k IS NULL
+                   OR u.cached_credits_per_k IS NULL
+                   OR u.actual_credits + u.unbilled_credits <>
+                      CEIL((u.prompt_tokens * u.input_credits_per_k
+                          + u.completion_tokens * u.output_credits_per_k
+                          + u.reasoning_tokens * u.reasoning_credits_per_k
+                          + u.cached_tokens * u.cached_credits_per_k) / 1000))
+            """)
+    long usagePriceMismatchCount();
+
+    @Select("""
+            SELECT COUNT(*) FROM qt_usages u
+            JOIN qt_reservations r ON r.reservation_no = u.reservation_no
+            WHERE r.pricing_rule_id IS NOT NULL
+              AND (u.pricing_rule_id IS NULL
+                   OR u.pricing_rule_id <> r.pricing_rule_id
+                   OR r.input_credits_per_k IS NULL
+                   OR r.output_credits_per_k IS NULL
+                   OR r.reasoning_credits_per_k IS NULL
+                   OR r.cached_credits_per_k IS NULL
+                   OR u.input_credits_per_k IS NULL
+                   OR u.output_credits_per_k IS NULL
+                   OR u.reasoning_credits_per_k IS NULL
+                   OR u.cached_credits_per_k IS NULL
+                   OR u.input_credits_per_k <> r.input_credits_per_k
+                   OR u.output_credits_per_k <> r.output_credits_per_k
+                   OR u.reasoning_credits_per_k <> r.reasoning_credits_per_k
+                   OR u.cached_credits_per_k <> r.cached_credits_per_k)
+            """)
+    long reservationUsagePricingMismatchCount();
 
     @Select("""
             SELECT COUNT(*) FROM (

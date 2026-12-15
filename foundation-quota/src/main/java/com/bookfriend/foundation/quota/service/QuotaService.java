@@ -135,9 +135,16 @@ public class QuotaService implements QuotaSettlementGuard {
         if (expiresAt.isAfter(maxLeaseAt)) {
             expiresAt = maxLeaseAt;
         }
+        PricingRule estimateRule = estimate.rule();
         try {
             reservations.insert(reservationNo, userId, sessionId, clientMessageId, jobType,
-                    amount, key, requestHash, estimate.pricingRuleId(), maxLeaseAt, expiresAt, now);
+                    amount, key, requestHash,
+                    estimateRule == null ? null : estimateRule.id(),
+                    estimateRule == null ? null : estimateRule.inputCreditsPerK(),
+                    estimateRule == null ? null : estimateRule.outputCreditsPerK(),
+                    estimateRule == null ? null : estimateRule.reasoningCreditsPerK(),
+                    estimateRule == null ? null : estimateRule.cachedCreditsPerK(),
+                    maxLeaseAt, expiresAt, now);
         } catch (DuplicateKeyException error) {
             Reservation winner = reservations.findForShareByKey(key);
             if (winner != null) {
@@ -206,7 +213,7 @@ public class QuotaService implements QuotaSettlementGuard {
         if (concurrent != null) {
             return replayUsage(concurrent, requestHash, now);
         }
-        PricingCharge pricingCharge = actualCredits(command, now);
+        PricingCharge pricingCharge = pricingChargeForReservation(command, reservation, now);
         long actual = pricingCharge.credits();
         PricingRule pricingRule = pricingCharge.rule();
         String usageJson = usageJson(command);
@@ -445,10 +452,26 @@ public class QuotaService implements QuotaSettlementGuard {
                 rule == null ? null : rule.cachedCreditsPerK(), now);
     }
 
-    private record PricingEstimate(long credits, Long pricingRuleId) {
+    private record PricingEstimate(long credits, PricingRule rule) {
     }
 
     private record PricingCharge(long credits, PricingRule rule) {
+    }
+
+    private PricingCharge pricingChargeForReservation(UsageCommand command, Reservation reservation,
+                                                       LocalDateTime now) {
+        if (reservation.pricingRuleId() != null
+                && reservation.inputCreditsPerK() != null
+                && reservation.outputCreditsPerK() != null
+                && reservation.reasoningCreditsPerK() != null
+                && reservation.cachedCreditsPerK() != null) {
+            PricingRule locked = new PricingRule(reservation.pricingRuleId(), "", "",
+                    reservation.inputCreditsPerK(), reservation.outputCreditsPerK(),
+                    reservation.reasoningCreditsPerK(), reservation.cachedCreditsPerK());
+            return charge(command, locked);
+        }
+        metrics.counter("quota_pricing_fallback_total").increment();
+        return actualCredits(command, now);
     }
 
     private PricingCharge actualCredits(UsageCommand command, LocalDateTime now) {
@@ -463,6 +486,10 @@ public class QuotaService implements QuotaSettlementGuard {
         if (rule == null) {
             return new PricingCharge(0, null);
         }
+        return charge(command, rule);
+    }
+
+    private PricingCharge charge(UsageCommand command, PricingRule rule) {
         long numerator = command.promptTokens() * rule.inputCreditsPerK()
                 + command.completionTokens() * rule.outputCreditsPerK()
                 + command.reasoningTokens() * rule.reasoningCreditsPerK()
@@ -487,7 +514,7 @@ public class QuotaService implements QuotaSettlementGuard {
                 long numerator = promptTokens * rule.inputCreditsPerK()
                         + maxOutputTokens * (rule.outputCreditsPerK() + rule.reasoningCreditsPerK());
                 return new PricingEstimate(Math.min((numerator + 999) / 1000, reserveMax),
-                        rule.id());
+                        rule);
             }
             return new PricingEstimate(reserveEstimate, null);
         }

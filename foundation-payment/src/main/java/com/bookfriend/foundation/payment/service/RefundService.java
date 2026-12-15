@@ -82,12 +82,10 @@ public class RefundService {
                             String idempotencyKey) {
         String key = requireKey(idempotencyKey);
         String normalizedReason = truncate(reason);
-        String requestHash = RequestFingerprint.of("refund", orderId, amountCents,
-                normalizedReason == null ? "" : normalizedReason);
         LocalDateTime now = LocalDateTime.now(clock);
         Refund existing = refunds.findByUserAndKey(userId, key);
         if (existing != null) {
-            return verifyIdempotentReplay(existing, orderId, requestHash, now);
+            return verifyIdempotentReplay(existing, orderId, amountCents, normalizedReason, now);
         }
         Order order = orders.lockById(orderId);
         if (order == null || order.userId() != userId) {
@@ -104,7 +102,7 @@ public class RefundService {
         if (order.status() != OrderStatus.PAID && order.status() != OrderStatus.FULFILLED) {
             Refund raced = refunds.findForShareByUserAndKey(userId, key);
             if (raced != null) {
-                return verifyIdempotentReplay(raced, orderId, requestHash, now);
+                return verifyIdempotentReplay(raced, orderId, amountCents, normalizedReason, now);
             }
             throw new PaymentExceptions.RefundNotAllowedException("订单状态不允许退款");
         }
@@ -160,8 +158,10 @@ public class RefundService {
             }
         }
         String refundNo = "REF-" + UUID.randomUUID();
+        String requestHash = RequestFingerprint.of("refund", orderId, amount,
+                normalizedReason == null ? "" : normalizedReason);
         RefundClaim claim = claimRefund(refundNo, userId, orderId, payment.id(), amount,
-                normalizedReason, key, requestHash, now);
+                normalizedReason, key, requestHash, amountCents, now);
         if (!claim.inserted()) {
             return claim.existing();
         }
@@ -191,39 +191,45 @@ public class RefundService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public Refund refundLatePayment(Order order, Payment payment, LocalDateTime now) {
-        String key = "late-refund:" + payment.paymentNo();
+        Order lockedOrder = orders.lockById(order.id());
+        Payment lockedPayment = payments.lockById(payment.id());
+        if (lockedOrder == null || lockedPayment == null
+                || lockedPayment.orderId() != lockedOrder.id()) {
+            throw new PaymentExceptions.RefundNotAllowedException("迟到支付单状态异常");
+        }
+        String key = "late-refund:" + lockedPayment.paymentNo();
         String reason = "LATE_PAYMENT_AUTO_REFUND";
-        long amount = payment.amountCents();
-        String requestHash = RequestFingerprint.of("late-refund", payment.paymentNo(), amount);
-        Refund existing = refunds.findByUserAndKey(payment.userId(), key);
+        long amount = lockedPayment.amountCents();
+        String requestHash = RequestFingerprint.of("late-refund", lockedPayment.paymentNo(), amount);
+        Refund existing = refunds.findByUserAndKey(lockedPayment.userId(), key);
         if (existing != null) {
-            return verifyIdempotentReplay(existing, order.id(), requestHash, now);
+            return verifyLateRefundReplay(existing, lockedOrder.id(), requestHash, now);
         }
         String refundNo = "REF-" + UUID.randomUUID();
-        RefundClaim claim = claimRefund(refundNo, payment.userId(), order.id(), payment.id(),
-                amount, reason, key, requestHash, now);
+        RefundClaim claim = claimLateRefund(refundNo, lockedPayment.userId(), lockedOrder.id(),
+                lockedPayment.id(), amount, reason, key, requestHash, now);
         if (!claim.inserted()) {
             return claim.existing();
         }
-        if (payments.addRefunded(payment.id(), amount, now) == 0) {
+        if (payments.addRefunded(lockedPayment.id(), amount, now) == 0) {
             throw new PaymentExceptions.RefundNotAllowedException("超过可退上限");
         }
-        wallet.postPaymentRefund(payment.userId(), refundNo, order.id(), amount,
+        wallet.postPaymentRefund(lockedPayment.userId(), refundNo, lockedOrder.id(), amount,
                 "refund:" + refundNo, now);
         if (refunds.markSucceeded(claim.refundId(), now) == 0) {
             throw new PaymentExceptions.RefundNotAllowedException("退款状态异常");
         }
         if (outbox != null) {
             outbox.append("refund", claim.refundId(), "refund.succeeded",
-                    "{\"refundNo\":\"" + refundNo + "\",\"orderId\":" + order.id()
+                    "{\"refundNo\":\"" + refundNo + "\",\"orderId\":" + lockedOrder.id()
                             + ",\"amountCents\":" + amount + "}", now);
         }
-        return refunds.findByUserAndKey(payment.userId(), key);
+        return refunds.findByUserAndKey(lockedPayment.userId(), key);
     }
 
     private RefundClaim claimRefund(String refundNo, long userId, long orderId, long paymentId,
                                     long amount, String reason, String key, String requestHash,
-                                    LocalDateTime now) {
+                                    Long requestedAmount, LocalDateTime now) {
         try {
             refunds.insert(refundNo, userId, orderId, paymentId, amount, reason, key,
                     requestHash, now);
@@ -232,13 +238,64 @@ public class RefundService {
             Refund winner = refunds.findForShareByUserAndKey(userId, key);
             if (winner != null) {
                 return new RefundClaim(false,
-                        verifyIdempotentReplay(winner, orderId, requestHash, now), 0L);
+                        verifyRefundReplay(winner, orderId, requestedAmount, reason, now), 0L);
             }
             throw racedKey;
         }
     }
 
-    private Refund verifyIdempotentReplay(Refund existing, long orderId, String requestHash,
+    private RefundClaim claimLateRefund(String refundNo, long userId, long orderId, long paymentId,
+                                        long amount, String reason, String key, String requestHash,
+                                        LocalDateTime now) {
+        try {
+            refunds.insert(refundNo, userId, orderId, paymentId, amount, reason, key,
+                    requestHash, now);
+            return new RefundClaim(true, null, refunds.lastInsertId());
+        } catch (DuplicateKeyException racedKey) {
+            Refund winner = refunds.findForShareByUserAndKey(userId, key);
+            if (winner != null) {
+                return new RefundClaim(false,
+                        verifyLateRefundReplay(winner, orderId, requestHash, now), 0L);
+            }
+            throw racedKey;
+        }
+    }
+
+    private Refund verifyIdempotentReplay(Refund existing, long orderId, Long requestedAmount,
+                                          String normalizedReason, LocalDateTime now) {
+        return verifyRefundReplay(existing, orderId, requestedAmount, normalizedReason, now);
+    }
+
+    private Refund verifyRefundReplay(Refund existing, long orderId, Long requestedAmount,
+                                      String normalizedReason, LocalDateTime now) {
+        if (existing.orderId() != orderId) {
+            throw new PaymentExceptions.RefundNotAllowedException("幂等键已用于其他订单");
+        }
+        if (existing.requestHash() != null) {
+            String reason = normalizedReason == null ? "" : normalizedReason;
+            String canonical = RequestFingerprint.of("refund", orderId,
+                    requestedAmount == null ? existing.amountCents() : requestedAmount, reason);
+            String raw = RequestFingerprint.of("refund", orderId, requestedAmount, reason);
+            String legacyNull = RequestFingerprint.of("refund", orderId, (Long) null, reason);
+            boolean matchesCanonical = existing.requestHash().equals(canonical)
+                    || existing.requestHash().equals(raw);
+            boolean matchesLegacyNull = requestedAmount != null
+                    && requestedAmount == existing.amountCents()
+                    && existing.requestHash().equals(legacyNull);
+            if (!matchesCanonical && !matchesLegacyNull) {
+                throw new PaymentExceptions.RefundNotAllowedException("幂等键请求参数不一致");
+            }
+            return existing;
+        }
+        if (!legacyHashPolicy.allowsNullHash(now)) {
+            throw new PaymentExceptions.RefundNotAllowedException(
+                    "旧幂等记录已超过兼容截止时间，请更换 Idempotency-Key");
+        }
+        metrics.counter("idempotency_legacy_null_replay_total", "resource", "refund").increment();
+        return existing;
+    }
+
+    private Refund verifyLateRefundReplay(Refund existing, long orderId, String requestHash,
                                           LocalDateTime now) {
         if (existing.orderId() != orderId) {
             throw new PaymentExceptions.RefundNotAllowedException("幂等键已用于其他订单");
@@ -253,7 +310,8 @@ public class RefundService {
             throw new PaymentExceptions.RefundNotAllowedException(
                     "旧幂等记录已超过兼容截止时间，请更换 Idempotency-Key");
         }
-        metrics.counter("idempotency_legacy_null_replay_total", "resource", "refund").increment();
+        metrics.counter("idempotency_legacy_null_replay_total", "resource", "late-refund")
+                .increment();
         return existing;
     }
 

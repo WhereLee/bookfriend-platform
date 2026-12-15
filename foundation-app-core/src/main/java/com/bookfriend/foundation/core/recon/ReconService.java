@@ -89,12 +89,19 @@ public class ReconService {
                 recon.settledReservations()));
         checks.add(new Check("tokenTxnsBalanced", recon.tokenTxnImbalanceCount(), 0));
         checks.add(new Check("payTxnsBalanced", recon.payTxnImbalanceCount(), 0));
+        checks.add(new Check("unscopedLedgerTransactions", recon.unscopedLedgerTxnCount(), 0));
         checks.add(new Check("userCreditLedgerConsistency",
                 recon.userCreditLedgerMismatchCount(), 0));
         checks.add(new Check("userFrozenLedgerConsistency",
                 recon.userFrozenLedgerMismatchCount(), 0));
         checks.add(new Check("userCreditLotConsistency", recon.userLotMismatchCount(), 0));
+        checks.add(new Check("creditLotStatusConsistency", recon.lotStatusMismatchCount(), 0));
+        checks.add(new Check("orderPaymentLedgerConsistency",
+                recon.orderPaymentLedgerMismatchCount(), 0));
         checks.add(new Check("usageDetailConsistency", recon.usageDetailMismatchCount(), 0));
+        checks.add(new Check("usagePriceConsistency", recon.usagePriceMismatchCount(), 0));
+        checks.add(new Check("reservationUsagePricingConsistency",
+                recon.reservationUsagePricingMismatchCount(), 0));
         checks.add(new Check("duplicateReservationUsage",
                 recon.duplicateReservationUsageCount(), 0));
         LocalDateTime unreportedCutoff = LocalDateTime.now(clock).minusMinutes(10);
