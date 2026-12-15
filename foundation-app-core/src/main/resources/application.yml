@@ -11,6 +11,20 @@ spring:
       port: ${REDIS_PORT:6379}
       connect-timeout: 2s
       timeout: 2s
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:kafka:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      retries: 3
+    consumer:
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+    listener:
+      ack-mode: record
   servlet:
     multipart:
       max-file-size: 80MB
@@ -71,6 +85,15 @@ bookfriend:
       max-skew-seconds: ${BOOKFRIEND_PAYMENT_CALLBACK_MAX_SKEW_SECONDS:300}
   outbox:
     poll-ms: 2000
+  mq:
+    enabled: ${BOOKFRIEND_MQ_ENABLED:true}
+    topic: ${BOOKFRIEND_MQ_TOPIC:bookfriend.events}
+    consumer-group: ${BOOKFRIEND_MQ_CONSUMER_GROUP:bookfriend-core}
+    relay-poll-ms: ${BOOKFRIEND_MQ_RELAY_POLL_MS:1000}
+    relay-batch-size: 100
+    relay-max-attempts: 10
+    fallback-age-seconds: ${BOOKFRIEND_MQ_FALLBACK_AGE_SECONDS:60}
+    send-timeout-seconds: 5
   quota:
     reserve-estimate: ${BOOKFRIEND_QUOTA_RESERVE_ESTIMATE:500}
     reservation-ttl-minutes: ${BOOKFRIEND_QUOTA_RESERVATION_TTL_MINUTES:30}

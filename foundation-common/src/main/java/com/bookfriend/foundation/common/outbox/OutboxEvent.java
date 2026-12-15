@@ -10,5 +10,6 @@ public record OutboxEvent(
         String payloadJson,
         String status,
         int attempts,
-        LocalDateTime nextAttemptAt) {
+        LocalDateTime nextAttemptAt,
+        LocalDateTime createdAt) {
 }

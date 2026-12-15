@@ -36,7 +36,6 @@ services:
       retries: 20
 
   kafka:
-    profiles: ["mq"]
     image: apache/kafka:4.4.0
     mem_limit: 1152m
     restart: unless-stopped
@@ -85,6 +84,8 @@ services:
       SPRING_DATASOURCE_USERNAME: bookfriend
       SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:-bookfriend_dev}
       BOOKFRIEND_INTERNAL_AUTH_SECRET: ${BOOKFRIEND_INTERNAL_AUTH_SECRET:-dev-secret}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
+      BOOKFRIEND_MQ_ENABLED: ${BOOKFRIEND_MQ_ENABLED:-true}
     volumes:
       - uploads:/data/uploads
     depends_on:

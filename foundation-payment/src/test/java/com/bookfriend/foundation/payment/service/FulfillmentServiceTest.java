@@ -94,7 +94,7 @@ class FulfillmentServiceTest {
     }
 
     private void stubEventAndRows(long ignored) {
-        OutboxEvent event = new OutboxEvent(1L, "order", ORDER_ID, "order.paid", "{}", "NEW", 0, NOW);
+        OutboxEvent event = new OutboxEvent(1L, "order", ORDER_ID, "order.paid", "{}", "NEW", 0, NOW, NOW);
         when(outbox.findDueByType(eq("order.paid"), any(), eq(100))).thenReturn(List.of(event));
         Order order = new Order(ORDER_ID, "ORD-1", USER, 1L, "{}", 1, 1000L, OrderStatus.PAID,
                 "o-1", NOW.minusMinutes(1), null, null, null, 0, NOW.minusMinutes(2), null);

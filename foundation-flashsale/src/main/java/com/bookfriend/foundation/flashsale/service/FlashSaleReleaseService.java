@@ -6,11 +6,14 @@ import com.bookfriend.foundation.flashsale.domain.Allocation;
 import com.bookfriend.foundation.flashsale.persistence.ActivityMapper;
 import com.bookfriend.foundation.flashsale.persistence.AllocationMapper;
 import com.bookfriend.foundation.flashsale.persistence.UserQuotaMapper;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -31,11 +34,18 @@ public class FlashSaleReleaseService {
     private final TransactionTemplate transaction;
     private final FlashSaleStockCache stockCache;
     private final Clock clock;
+    private final MeterRegistry metrics;
+    private final boolean mqEnabled;
+    private final long fallbackAgeSeconds;
 
+    @Autowired
     public FlashSaleReleaseService(OutboxMapper outbox, AllocationMapper allocations,
                                    ActivityMapper activities, UserQuotaMapper userQuotas,
                                    PlatformTransactionManager transactionManager,
-                                   FlashSaleStockCache stockCache, Clock clock) {
+                                   FlashSaleStockCache stockCache, Clock clock,
+                                   MeterRegistry metrics,
+                                   @Value("${bookfriend.mq.enabled:true}") boolean mqEnabled,
+                                   @Value("${bookfriend.mq.fallback-age-seconds:60}") long fallbackAgeSeconds) {
         this.outbox = outbox;
         this.allocations = allocations;
         this.activities = activities;
@@ -43,12 +53,27 @@ public class FlashSaleReleaseService {
         this.transaction = new TransactionTemplate(transactionManager);
         this.stockCache = stockCache;
         this.clock = clock;
+        this.metrics = metrics;
+        this.mqEnabled = mqEnabled;
+        this.fallbackAgeSeconds = Math.max(0L, fallbackAgeSeconds);
+    }
+
+    public FlashSaleReleaseService(OutboxMapper outbox, AllocationMapper allocations,
+                                   ActivityMapper activities, UserQuotaMapper userQuotas,
+                                   PlatformTransactionManager transactionManager,
+                                   FlashSaleStockCache stockCache, Clock clock) {
+        this(outbox, allocations, activities, userQuotas, transactionManager, stockCache, clock,
+                null, false, 60L);
     }
 
     @Scheduled(fixedDelayString = "${bookfriend.outbox.poll-ms:2000}")
     public void poll() {
         try {
-            runOnce();
+            if (mqEnabled) {
+                runFallbackOnce();
+            } else {
+                runOnce();
+            }
         } catch (RuntimeException error) {
             log.warn("flashsale release poll failed", error);
         }
@@ -57,6 +82,25 @@ public class FlashSaleReleaseService {
     public int runOnce() {
         LocalDateTime now = LocalDateTime.now(clock);
         List<OutboxEvent> due = outbox.findDueByType("order.closed", now, 100);
+        return processBatch(due);
+    }
+
+    public int runFallbackOnce() {
+        LocalDateTime now = LocalDateTime.now(clock);
+        List<OutboxEvent> due = outbox.findDueByTypeBefore("order.closed",
+                now.minusSeconds(fallbackAgeSeconds), now, 100);
+        if (!due.isEmpty() && metrics != null) {
+            metrics.counter("outbox_fallback_total", "event_type", "order.closed")
+                    .increment(due.size());
+        }
+        return processBatch(due);
+    }
+
+    public void processEvent(OutboxEvent event) {
+        transaction.executeWithoutResult(status -> apply(event));
+    }
+
+    private int processBatch(List<OutboxEvent> due) {
         int processed = 0;
         for (OutboxEvent event : due) {
             try {

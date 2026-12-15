@@ -16,6 +16,8 @@ import java.time.LocalDateTime;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -35,10 +37,15 @@ public class FulfillmentService {
     private final Clock clock;
     private final AuditService audit;
     private final PaymentMapper payments;
+    private final boolean mqEnabled;
+    private final long fallbackAgeSeconds;
 
+    @Autowired
     public FulfillmentService(OutboxMapper outbox, OrderService orders, WalletService wallet,
                               PlatformTransactionManager transactionManager, MeterRegistry metrics,
-                              Clock clock, AuditService audit, PaymentMapper payments) {
+                              Clock clock, AuditService audit, PaymentMapper payments,
+                              @Value("${bookfriend.mq.enabled:true}") boolean mqEnabled,
+                              @Value("${bookfriend.mq.fallback-age-seconds:60}") long fallbackAgeSeconds) {
         this.outbox = outbox;
         this.orders = orders;
         this.wallet = wallet;
@@ -47,12 +54,25 @@ public class FulfillmentService {
         this.clock = clock;
         this.audit = audit;
         this.payments = payments;
+        this.mqEnabled = mqEnabled;
+        this.fallbackAgeSeconds = Math.max(0L, fallbackAgeSeconds);
+    }
+
+    public FulfillmentService(OutboxMapper outbox, OrderService orders, WalletService wallet,
+                              PlatformTransactionManager transactionManager, MeterRegistry metrics,
+                              Clock clock, AuditService audit, PaymentMapper payments) {
+        this(outbox, orders, wallet, transactionManager, metrics, clock, audit, payments,
+                false, 60L);
     }
 
     @Scheduled(fixedDelayString = "${bookfriend.outbox.poll-ms:2000}")
     public void poll() {
         try {
-            runOnce();
+            if (mqEnabled) {
+                runFallbackOnce();
+            } else {
+                runOnce();
+            }
         } catch (RuntimeException error) {
             log.warn("outbox poll failed", error);
         }
@@ -61,6 +81,25 @@ public class FulfillmentService {
     public int runOnce() {
         LocalDateTime now = LocalDateTime.now(clock);
         List<OutboxEvent> due = outbox.findDueByType("order.paid", now, 100);
+        return processBatch(due);
+    }
+
+    public int runFallbackOnce() {
+        LocalDateTime now = LocalDateTime.now(clock);
+        List<OutboxEvent> due = outbox.findDueByTypeBefore("order.paid",
+                now.minusSeconds(fallbackAgeSeconds), now, 100);
+        if (!due.isEmpty()) {
+            metrics.counter("outbox_fallback_total", "event_type", "order.paid")
+                    .increment(due.size());
+        }
+        return processBatch(due);
+    }
+
+    public void processEvent(OutboxEvent event) {
+        transaction.executeWithoutResult(status -> apply(event));
+    }
+
+    private int processBatch(List<OutboxEvent> due) {
         int processed = 0;
         for (OutboxEvent event : due) {
             try {
@@ -93,17 +132,13 @@ public class FulfillmentService {
             return;
         }
 
-
         Payment lockedPayment = payments.lockById(payment.id());
         Order order = orders.lockById(snapshot.id());
         if (order == null || order.status() != OrderStatus.PAID) {
             skip(event, order == null ? "MISSING" : order.status().name());
         } else if (lockedPayment != null && lockedPayment.refundedCents() > 0) {
-
-
             skip(event, "REFUND_STARTED");
         } else if (!orders.markFulfilled(order.id())) {
-
             skip(event, "CLAIM_LOST");
         } else {
             OrderItem item = orders.item(order.id());
