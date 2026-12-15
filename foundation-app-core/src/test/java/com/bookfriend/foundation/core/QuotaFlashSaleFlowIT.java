@@ -401,7 +401,7 @@ class QuotaFlashSaleFlowIT {
                 .andExpect(jsonPath("$.status").value("ENDED"))
                 .andExpect(jsonPath("$.effectiveStatus").value("ENDED"));
         assertTrue(redis.opsForValue().get("bf:fs:{" + activity.id() + "}:stock") == null);
-        mvc.perform(post("/api/admin/flashsales/" + activity.id() + "/orders")
+        mvc.perform(post("/api/flashsales/" + activity.id() + "/orders")
                         .header("Authorization", "Bearer " + user)
                         .header("Idempotency-Key", "edit-f-2"))
                 .andExpect(status().isConflict());
