@@ -101,6 +101,7 @@ services:
       BOOKFRIEND_MQ_ENABLED: ${BOOKFRIEND_MQ_ENABLED:-true}
       BOOKFRIEND_ARCHIVE_DIR: /data/archive
       MANAGEMENT_OTLP_TRACING_ENDPOINT: ${OTEL_TRACES_ENDPOINT:-http://jaeger:4318/v1/traces}
+      BOOKFRIEND_TRACING_SAMPLING: ${BOOKFRIEND_TRACING_SAMPLING:-0.1}
     volumes:
       - uploads:/data/uploads
       - archive:/data/archive
@@ -135,6 +136,7 @@ services:
       PYTHON_AI_BASE_URL: ${PYTHON_AI_BASE_URL:-http://python-ai:8000}
       COMMERCE_CORE_BASE_URL: http://commerce-core:8081
       MANAGEMENT_OTLP_TRACING_ENDPOINT: ${OTEL_TRACES_ENDPOINT:-http://jaeger:4318/v1/traces}
+      BOOKFRIEND_TRACING_SAMPLING: ${BOOKFRIEND_TRACING_SAMPLING:-0.1}
     depends_on:
       commerce-core:
         condition: service_healthy
