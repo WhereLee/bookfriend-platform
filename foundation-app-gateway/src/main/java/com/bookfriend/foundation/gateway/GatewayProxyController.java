@@ -301,6 +301,8 @@ public class GatewayProxyController {
         result.headers().firstValue("Content-Type")
                 .ifPresent(value -> response.setContentType(value));
         response.setHeader("X-Request-Id", requestId);
+        result.headers().firstValue("Retry-After")
+                .ifPresent(value -> response.setHeader("Retry-After", value));
         if (result.statusCode() >= 400) {
             response.setContentType("application/json");
             response.setCharacterEncoding(StandardCharsets.UTF_8.name());
