@@ -40,6 +40,15 @@ logging:
     level: "%5p [%X{requestId:-}] [%X{traceId:-}/%X{spanId:-}]"
 
 management:
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
   tracing:
     sampling:
       probability: ${BOOKFRIEND_TRACING_SAMPLING:0.1}
