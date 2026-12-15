@@ -528,6 +528,53 @@ class PurchaseFlowIT {
                 .andExpect(status().isConflict());
     }
 
+    @Test
+    void concurrentCallbacksSettleOnce() throws Exception {
+        String user = register("cbraceuser");
+        Product pack = products.create("cbrace-pack", "并发回调包", 100, 100);
+        String created = postJson("/api/orders", user, "cbrace-order-1",
+                "{\"productId\":" + pack.id() + ",\"quantity\":1}");
+        long orderId = number(created, "$.id");
+        String intent = postJson("/api/orders/" + orderId + "/payment-intents", user,
+                "cbrace-intent-1", "");
+        String paymentNo = JsonPath.read(intent, "$.paymentNo");
+        String externalTxnId = "MOCK-CONC-" + paymentNo;
+        String payloadSha = "b".repeat(64);
+
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        CountDownLatch ready = new CountDownLatch(4);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Exception> unexpected = Collections.synchronizedList(new ArrayList<>());
+        List<PaymentService.CallbackResult> results = Collections.synchronizedList(new ArrayList<>());
+        for (int index = 0; index < 4; index++) {
+            pool.submit(() -> {
+                ready.countDown();
+                try {
+                    start.await();
+                    results.add(payments.applyCallback(new PaymentService.CallbackCommand(
+                            paymentNo, externalTxnId, 100, "SUCCESS", null), payloadSha, "sig"));
+                } catch (Exception error) {
+                    unexpected.add(error);
+                }
+            });
+        }
+        assertTrue(ready.await(10, TimeUnit.SECONDS));
+        start.countDown();
+        pool.shutdown();
+        assertTrue(pool.awaitTermination(30, TimeUnit.SECONDS));
+        assertTrue(unexpected.isEmpty(), () -> "unexpected errors: " + unexpected);
+        assertEquals(4, results.size());
+        long applied = results.stream().filter(result -> !result.duplicate()).count();
+        assertEquals(1, applied);
+        assertEquals(PaymentStatus.SUCCEEDED, payments.get(paymentNo).status());
+        awaitFulfilled(user, orderId);
+        mvc.perform(get("/api/wallet").header("Authorization", "Bearer " + user))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.availableCredits").value(100));
+        assertEquals(0L, payLedger.imbalance());
+        assertEquals(0L, tokenLedger.imbalance());
+    }
+
     private ResultActions callback(String body, String nonce, String secret) throws Exception {
         String timestamp = String.valueOf(Instant.now().getEpochSecond());
         String signature = HmacSigner.sign(secret, "POST", CALLBACK_TARGET, timestamp, nonce,

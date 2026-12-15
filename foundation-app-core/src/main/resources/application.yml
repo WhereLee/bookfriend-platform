@@ -35,6 +35,10 @@ server:
   shutdown: graceful
   forward-headers-strategy: framework
 
+logging:
+  pattern:
+    level: "%5p [%X{requestId:-}]"
+
 management:
   endpoints:
     web:

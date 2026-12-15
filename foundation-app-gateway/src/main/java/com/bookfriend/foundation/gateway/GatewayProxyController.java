@@ -241,8 +241,13 @@ public class GatewayProxyController {
             return null;
         }
         try {
+            Map<String, String> headers = new LinkedHashMap<>();
+            if (extraHeaders != null) {
+                headers.putAll(extraHeaders);
+            }
+            headers.put("X-Request-Id", requestId);
             return upstream.send(baseUrl, pathAndQuery, request.getMethod(),
-                    upstreamHeaders(request, body, extraHeaders), body);
+                    upstreamHeaders(request, body, headers), body);
         } catch (IllegalArgumentException invalidTarget) {
 
             writeError(response, HttpServletResponse.SC_BAD_REQUEST, "BAD_REQUEST",

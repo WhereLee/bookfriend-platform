@@ -210,7 +210,16 @@ public class GatewaySecurityConfig {
     }
 
     static String requestId(jakarta.servlet.http.HttpServletRequest request) {
+        Object cached = request.getAttribute(REQUEST_ID_ATTRIBUTE);
+        if (cached instanceof String value && !value.isBlank()) {
+            return value;
+        }
         String header = request.getHeader("X-Request-Id");
-        return header == null || header.isBlank() ? java.util.UUID.randomUUID().toString() : header;
+        String requestId = header == null || header.isBlank()
+                ? java.util.UUID.randomUUID().toString() : header.trim();
+        request.setAttribute(REQUEST_ID_ATTRIBUTE, requestId);
+        return requestId;
     }
+
+    private static final String REQUEST_ID_ATTRIBUTE = "bookfriend.requestId";
 }
