@@ -43,6 +43,7 @@ backup_files+=(metadata.txt)
   cd "$out"
   sha256sum "${backup_files[@]}" > SHA256SUMS
 )
+chmod 600 "$out"/*
 
 keep="${BOOKFRIEND_BACKUP_KEEP:-7}"
 mapfile -t existing < <(find "$backup_root" -mindepth 1 -maxdepth 1 -type d \
