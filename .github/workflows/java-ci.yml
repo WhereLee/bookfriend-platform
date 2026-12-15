@@ -23,6 +23,8 @@ jobs:
           cache: maven
       - name: Maven verify
         run: mvn -B -ntp verify
+      - name: Prometheus rule tests
+        run: docker run --rm -v "$PWD/monitoring:/etc/prometheus:ro" --entrypoint promtool prom/prometheus:v2.55.1 test rules /etc/prometheus/alerts.test.yml
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -281,6 +281,46 @@ class P0HardeningFlowIT {
     }
 
     @Test
+    void outstandingUnbilledBlocksReservationAndIsCollectedAfterTopUp() {
+        User user = accounts.register("p0unbilled", "Password123", "p0unbilled");
+        LocalDateTime now = LocalDateTime.now(clock);
+        assertTrue(wallet.issueOrderCredits(user.id(), 99201, 3, now));
+        Reservation first = quota.reserve(user.id(), "p0-unbilled", "m-1", "chat", 2);
+        assertEquals(2, first.reservedCredits());
+        var settled = quota.settle(user.id(), new QuotaService.UsageCommand(
+                first.reservationNo(), "SUCCESS", 30_000, 15_000, 0, 0, 0, 1, 0, 0,
+                "chat", now, null, null));
+        assertEquals(3, settled.actualCredits());
+        assertEquals(57, settled.unbilledCredits());
+        assertEquals(0, wallet.account(user.id()).availableCredits());
+        assertEquals(57, quota.get(first.reservationNo()).unbilledCredits());
+
+        QuotaExceptions.QuotaConflictException blocked = assertThrows(
+                QuotaExceptions.QuotaConflictException.class,
+                () -> quota.reserve(user.id(), "p0-unbilled", "m-2", "chat", 10));
+        assertTrue(blocked.getMessage().contains("超额用量"));
+        assertEquals(1L, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM qt_reservations WHERE user_id = ?", Long.class, user.id()));
+
+        assertTrue(wallet.issueOrderCredits(user.id(), 99202, 100, now));
+        Reservation second = quota.reserve(user.id(), "p0-unbilled", "m-3", "chat", 10);
+        assertEquals(10, second.reservedCredits());
+        Reservation cleared = quota.get(first.reservationNo());
+        assertEquals(60, cleared.actualCredits());
+        assertEquals(0, cleared.unbilledCredits());
+        var usageRow = jdbc.queryForMap("""
+                SELECT actual_credits, unbilled_credits FROM qt_usages
+                WHERE reservation_no = ?
+                """, first.reservationNo());
+        assertEquals(60L, ((Number) usageRow.get("actual_credits")).longValue());
+        assertEquals(0L, ((Number) usageRow.get("unbilled_credits")).longValue());
+        assertEquals(33, wallet.account(user.id()).availableCredits());
+        assertEquals(10, wallet.account(user.id()).frozenCredits());
+        assertEquals(0L, tokenLedger.imbalance());
+        quota.release(second.reservationNo());
+    }
+
+    @Test
     void lateSuccessClosesNewerActiveIntentAndRejectsDuplicateExternalTxn() {
         User user = accounts.register("p0lateuser", "Password123", "p0lateuser");
         Product pack = products.create("p0-late-pack", "P0 迟到支付包", 100, 1000);

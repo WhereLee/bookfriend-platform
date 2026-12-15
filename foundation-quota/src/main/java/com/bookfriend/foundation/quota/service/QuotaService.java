@@ -113,14 +113,16 @@ public class QuotaService implements QuotaSettlementGuard {
             return existing;
         }
         wallet.ensureAccount(userId, now);
-        WalletAccount account = wallet.lockAccount(userId);
-        if (account == null) {
-            throw new WalletExceptions.InsufficientCreditsException("账户 credits 不足，无法预留");
-        }
+        wallet.lockAccount(userId);
         Reservation raced = reservations.findForShareByKey(key);
         if (raced != null) {
             verifyReservationReplay(raced, requestHash, now);
             return raced;
+        }
+        collectOutstandingUnbilled(userId, now);
+        WalletAccount account = wallet.lockAccount(userId);
+        if (account == null) {
+            throw new WalletExceptions.InsufficientCreditsException("账户 credits 不足，无法预留");
         }
         PricingEstimate estimate = estimateFor(provider, model, promptTokens, maxOutputTokens,
                 estimateCredits);
@@ -352,6 +354,39 @@ public class QuotaService implements QuotaSettlementGuard {
     @Scheduled(fixedDelayString = "${bookfriend.quota.expiry-poll-ms:60000}")
     public void expiryPoll() {
         expireExpired(LocalDateTime.now(clock));
+    }
+
+    private void collectOutstandingUnbilled(long userId, LocalDateTime now) {
+        List<Reservation> pending = reservations.lockUnbilledByUser(userId);
+        if (pending.isEmpty()) {
+            return;
+        }
+        long total = pending.stream().mapToLong(Reservation::unbilledCredits).sum();
+        WalletAccount account = wallet.lockAccount(userId);
+        if (account == null || account.availableCredits() < total) {
+            throw new QuotaExceptions.QuotaConflictException(
+                    "存在未结清的超额用量，请先充值后再创建预留");
+        }
+        long collected = 0;
+        for (Reservation reservation : pending) {
+            long amount = reservation.unbilledCredits();
+            if (amount <= 0) {
+                continue;
+            }
+            long charged = wallet.chargeAvailable(userId,
+                    "unbilled:" + reservation.reservationNo(), amount, now);
+            if (charged != amount) {
+                throw new WalletExceptions.WalletInconsistencyException("未结清超额用量扣款异常");
+            }
+            if (reservations.collectUnbilled(reservation.reservationNo(), amount, now) != 1
+                    || reservations.collectUsageUnbilled(reservation.reservationNo(), amount) != 1) {
+                throw new WalletExceptions.WalletInconsistencyException("超额用量清账记录不一致");
+            }
+            collected += amount;
+        }
+        if (collected > 0) {
+            metrics.counter("quota_unbilled_collected_total").increment(collected);
+        }
     }
 
     @Override

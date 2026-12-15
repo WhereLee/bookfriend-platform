@@ -90,6 +90,32 @@ public interface QuotaMapper {
             """)
     List<Reservation> findExpired(@Param("now") LocalDateTime now, @Param("limit") int limit);
 
+    @Select("SELECT " + COLUMNS + """
+             FROM qt_reservations
+            WHERE user_id = #{userId} AND unbilled_credits > 0
+            ORDER BY id
+            FOR UPDATE
+            """)
+    List<Reservation> lockUnbilledByUser(long userId);
+
+    @Update("""
+            UPDATE qt_reservations
+            SET actual_credits = actual_credits + #{amount},
+                unbilled_credits = unbilled_credits - #{amount},
+                updated_at = #{now}
+            WHERE reservation_no = #{no} AND unbilled_credits >= #{amount}
+            """)
+    int collectUnbilled(@Param("no") String no, @Param("amount") long amount,
+                        @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE qt_usages
+            SET actual_credits = actual_credits + #{amount},
+                unbilled_credits = unbilled_credits - #{amount}
+            WHERE reservation_no = #{no} AND unbilled_credits >= #{amount}
+            """)
+    int collectUsageUnbilled(@Param("no") String no, @Param("amount") long amount);
+
     @Update("""
             UPDATE qt_reservations
             SET status = 'SETTLED', actual_credits = #{actual}, unbilled_credits = #{unbilled},

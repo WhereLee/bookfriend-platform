@@ -1,0 +1,47 @@
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: "bookfriend_recon_mismatch_24h"
+        values: "0 0 0 1 1 1 1 1 1 1 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: ReconciliationMismatchRecent
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Reconciliation mismatch recorded within the last 24 hours"
+      - eval_time: 14m
+        alertname: ReconciliationMismatchRecent
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: "bookfriend_recon_last_ok_timestamp_seconds"
+        values: "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: ReconciliationStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "No successful reconciliation report within 25 hours"
+
+  - interval: 1m
+    input_series:
+      - series: "quota_unbilled_total"
+        values: "0 0 0 0 0 0 0 0 0 10 10 10 10"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: QuotaUnbilledGrowing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Quota usage was recorded as unbilled in the last 10 minutes"

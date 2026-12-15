@@ -19,10 +19,18 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
@@ -81,6 +89,9 @@ class RedisUnavailableIT {
     @Autowired
     private Clock clock;
 
+    @Autowired
+    private JdbcTemplate jdbc;
+
     @Test
     void flashSaleAndQuotaFallBackToDatabaseWhenRedisIsUnavailable() {
         User first = accounts.register("redisdown1", "Password123", "redisdown1");
@@ -115,5 +126,67 @@ class RedisUnavailableIT {
                 .filter(counter -> "degraded".equals(counter.getId().getTag("result")))
                 .mapToDouble(counter -> counter.count()).sum();
         assertTrue(cacheDegraded >= 1.0);
+    }
+
+    @Test
+    void concurrentFlashSalePurchasesStayCorrectWhenRedisIsUnavailable() throws Exception {
+        User user = accounts.register("redisdown4", "Password123", "redisdown4");
+        LocalDateTime now = LocalDateTime.now(clock);
+        Product pack = products.create("redis-conc-pack", "并发降级商品", 100, 100);
+        Activity activity = flashSales.create(pack.id(), "并发降级秒杀", 0, 2, 1,
+                now.minusMinutes(1), now.plusHours(1));
+        int threads = 10;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CountDownLatch ready = new CountDownLatch(threads);
+        CountDownLatch go = new CountDownLatch(1);
+        List<Future<Object>> futures = new ArrayList<>();
+        try {
+            for (int index = 0; index < threads; index++) {
+                final String key = "redis-conc-" + index;
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    go.await();
+                    try {
+                        return flashSales.purchase(user.id(), activity.id(), key);
+                    } catch (FlashSaleExceptions.LimitReachedException
+                             | FlashSaleExceptions.SoldOutException expected) {
+                        return expected;
+                    } catch (RuntimeException error) {
+                        return error;
+                    }
+                }));
+            }
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            go.countDown();
+            int success = 0;
+            int rejected = 0;
+            List<Object> unexpected = new ArrayList<>();
+            for (Future<Object> future : futures) {
+                Object result = future.get(30, TimeUnit.SECONDS);
+                if (result instanceof com.bookfriend.foundation.order.domain.Order) {
+                    success++;
+                } else if (result instanceof FlashSaleExceptions.LimitReachedException
+                        || result instanceof FlashSaleExceptions.SoldOutException) {
+                    rejected++;
+                } else {
+                    unexpected.add(result);
+                }
+            }
+            assertTrue(unexpected.isEmpty(), () -> "unexpected: " + unexpected);
+            assertEquals(1, success);
+            assertEquals(threads - 1, rejected);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertEquals(1, flashSales.get(activity.id()).sold());
+        assertEquals(1L, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM ord_orders WHERE user_id = ?", Long.class, user.id()));
+        assertEquals(1L, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM fs_allocations
+                WHERE activity_id = ? AND user_id = ? AND status = 'ACTIVE'
+                """, Long.class, activity.id(), user.id()));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT used FROM fs_user_quotas WHERE activity_id = ? AND user_id = ?
+                """, Integer.class, activity.id(), user.id()));
     }
 }
