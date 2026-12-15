@@ -84,7 +84,8 @@ validate_value() {
     echo "密钥值不能包含换行" >&2
     exit 2
   fi
-  if [[ ! "$value" =~ ^[A-Za-z0-9_./:@+=,;!*()?&~%^-]+$ ]]; then
+  local pattern='^[A-Za-z0-9_./:@+=,;!*()?&~%^-]+$'
+  if [[ ! "$value" =~ $pattern ]]; then
     echo "密钥值包含不支持的空格、引号、反斜杠或 \$；请使用 generate 或先编码" >&2
     exit 2
   fi
