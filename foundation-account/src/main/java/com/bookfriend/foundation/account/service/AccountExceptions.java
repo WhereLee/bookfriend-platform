@@ -5,6 +5,12 @@ public final class AccountExceptions {
     private AccountExceptions() {
     }
 
+    public static class UserNotFoundException extends RuntimeException {
+        public UserNotFoundException() {
+            super("用户不存在");
+        }
+    }
+
     public static class AccountConflictException extends RuntimeException {
         public AccountConflictException(String message) {
             super(message);

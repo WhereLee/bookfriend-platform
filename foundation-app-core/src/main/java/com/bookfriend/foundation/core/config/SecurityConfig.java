@@ -12,6 +12,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -77,6 +78,12 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/health/**", "/actuator/prometheus",
                                 "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers("/internal/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/admin/users/**",
+                                "/api/admin/orders/**", "/api/admin/payments/**",
+                                "/api/admin/refunds/**", "/api/admin/usage/**",
+                                "/api/admin/audit/**", "/api/admin/products/**",
+                                "/api/admin/flashsales/**", "/api/admin/pricing-rules/**")
+                        .hasAnyRole("ADMIN", "SUPPORT")
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth -> oauth.jwt(jwt -> jwt.decoder(jwtDecoder)

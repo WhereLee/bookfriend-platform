@@ -3,7 +3,9 @@ package com.bookfriend.foundation.core;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.bookfriend.foundation.account.service.RefreshTokenService;
@@ -172,6 +174,99 @@ class AccountFlowIT {
                 .header("Authorization", "Bearer " + bobAccess), 204);
         mvc.perform(get("/api/orders").header("Authorization", "Bearer " + bobAccess))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void adminUserManagementAndSupportRbac() throws Exception {
+        registerUser("umadmin");
+        registerUser("umuser");
+        registerUser("umsupport");
+        jdbc.update("UPDATE acct_users SET role = 'ADMIN' WHERE username = 'umadmin'");
+        jdbc.update("UPDATE acct_users SET role = 'SUPPORT' WHERE username = 'umsupport'");
+        Long userId = jdbc.queryForObject(
+                "SELECT id FROM acct_users WHERE username = 'umuser'", Long.class);
+        String admin = loginUser("umadmin", "Password123");
+        String support = loginUser("umsupport", "Password123");
+        String user = loginUser("umuser", "Password123");
+
+        mvc.perform(get("/api/admin/users?username=umuser")
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].username").value("umuser"));
+        mvc.perform(get("/api/admin/orders").header("Authorization", "Bearer " + support))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/admin/users").header("Authorization", "Bearer " + support))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/admin/products")
+                        .header("Authorization", "Bearer " + support)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"sku":"forbid-1","name":"x","tokenAmount":1,"priceCents":1}
+                                """))
+                .andExpect(status().isForbidden());
+        mvc.perform(patch("/api/admin/users/" + userId)
+                        .header("Authorization", "Bearer " + support)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"DISABLED\"}"))
+                .andExpect(status().isForbidden());
+
+        mvc.perform(patch("/api/admin/users/" + userId)
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"DISABLED\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DISABLED"));
+        mvc.perform(get("/api/orders").header("Authorization", "Bearer " + user))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"umuser\",\"password\":\"Password123\"}"))
+                .andExpect(status().isUnauthorized());
+
+        mvc.perform(patch("/api/admin/users/" + userId)
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"ACTIVE\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ACTIVE"));
+        mvc.perform(post("/api/admin/users/" + userId + "/reset-password")
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"newPassword\":\"Password789\"}"))
+                .andExpect(status().isNoContent());
+        mvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"umuser\",\"password\":\"Password123\"}"))
+                .andExpect(status().isUnauthorized());
+        String resetLogin = loginUser("umuser", "Password789");
+        mvc.perform(get("/api/orders").header("Authorization", "Bearer " + resetLogin))
+                .andExpect(status().isForbidden());
+        Long adminId = jdbc.queryForObject(
+                "SELECT id FROM acct_users WHERE username = 'umadmin'", Long.class);
+        mvc.perform(patch("/api/admin/users/" + adminId)
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"USER\"}"))
+                .andExpect(status().isConflict());
+        mvc.perform(get("/api/admin/users/999999")
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isNotFound());
+    }
+
+    private void registerUser(String username) throws Exception {
+        perform(post("/api/auth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"username\":\"" + username + "\",\"password\":\"Password123\","
+                        + "\"displayName\":\"" + username + "\"}"), 201);
+    }
+
+    private String loginUser(String username, String password) throws Exception {
+        String response = perform(post("/api/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"username\":\"" + username + "\",\"password\":\"" + password + "\"}"),
+                200);
+        return JsonPath.read(response, "$.accessToken");
     }
 
     private String perform(MockHttpServletRequestBuilder request, int expectedStatus) throws Exception {

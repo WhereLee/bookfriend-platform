@@ -1,0 +1,59 @@
+groups:
+  - name: bookfriend-platform
+    rules:
+      - alert: ServiceDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Target {{ $labels.job }} is down"
+      - alert: HostDiskSpaceLow
+        expr: (node_filesystem_avail_bytes{mountpoint="/", fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/", fstype!~"tmpfs|overlay"}) < 0.15
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host root filesystem free space below 15%"
+      - alert: HostDiskWillFillIn4Hours
+        expr: predict_linear(node_filesystem_avail_bytes{mountpoint="/", fstype!~"tmpfs|overlay"}[1h], 4 * 3600) < 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Host root filesystem is predicted to fill within 4 hours"
+      - alert: OutboxDeadEvents
+        expr: bookfriend_outbox_dead > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Dead outbox events detected ({{ $value }})"
+      - alert: ReconciliationMismatch
+        expr: bookfriend_recon_ok == 0 and bookfriend_consumed_events >= 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Latest reconciliation status is not OK"
+      - alert: PaymentCallbackFailures
+        expr: increase(payment_callback_failed_total[10m]) > 5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Payment callback failures spiked in the last 10 minutes"
+      - alert: FlashSaleRedisDegraded
+        expr: increase(flashsale_redis_degraded_total[10m]) > 10
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Flash sale Redis degraded fallback is active"
+      - alert: DLTMessagesGrowing
+        expr: increase(mq_dlt_total[10m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kafka messages were routed to the dead letter topic"

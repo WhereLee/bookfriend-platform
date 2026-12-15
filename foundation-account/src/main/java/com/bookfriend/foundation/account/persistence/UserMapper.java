@@ -2,6 +2,7 @@ package com.bookfriend.foundation.account.persistence;
 
 import com.bookfriend.foundation.account.domain.User;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
@@ -28,6 +29,9 @@ public interface UserMapper {
     @Select("SELECT COUNT(*) FROM acct_users WHERE role = 'ADMIN'")
     int countAdmins();
 
+    @Select("SELECT COUNT(*) FROM acct_users WHERE role = 'ADMIN' AND status = 'ACTIVE'")
+    int countActiveAdmins();
+
     @Insert("""
             INSERT INTO acct_users
                 (username, password_hash, display_name, role, status, must_change_password, created_at, updated_at)
@@ -42,6 +46,32 @@ public interface UserMapper {
             @Param("status") String status,
             @Param("mustChangePassword") boolean mustChangePassword,
             @Param("now") LocalDateTime now);
+
+    @Select("<script>SELECT " + COLUMNS + " FROM acct_users WHERE 1 = 1"
+            + "<if test='username != null'> AND username LIKE CONCAT('%', #{username}, '%')</if>"
+            + "<if test='role != null'> AND role = #{role}</if>"
+            + "<if test='status != null'> AND status = #{status}</if>"
+            + " ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}</script>")
+    List<User> searchAdmin(@Param("username") String username, @Param("role") String role,
+                           @Param("status") String status, @Param("limit") int limit,
+                           @Param("offset") int offset);
+
+    @Select("<script>SELECT COUNT(*) FROM acct_users WHERE 1 = 1"
+            + "<if test='username != null'> AND username LIKE CONCAT('%', #{username}, '%')</if>"
+            + "<if test='role != null'> AND role = #{role}</if>"
+            + "<if test='status != null'> AND status = #{status}</if>"
+            + "</script>")
+    long countAdmin(@Param("username") String username, @Param("role") String role,
+                    @Param("status") String status);
+
+    @Update("""
+            UPDATE acct_users
+               SET display_name = #{displayName}, role = #{role}, status = #{status}, updated_at = #{now}
+             WHERE id = #{id}
+            """)
+    int updateAdmin(@Param("id") long id, @Param("displayName") String displayName,
+                    @Param("role") String role, @Param("status") String status,
+                    @Param("now") LocalDateTime now);
 
     @Update("UPDATE acct_users SET last_login_at = #{now}, updated_at = #{now} WHERE id = #{id}")
     void touchLastLogin(@Param("id") long id, @Param("now") LocalDateTime now);

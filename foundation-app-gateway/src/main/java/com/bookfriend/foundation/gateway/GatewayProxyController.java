@@ -327,7 +327,8 @@ public class GatewayProxyController {
         copyHeader(request, headers, "X-Payment-Timestamp");
         copyHeader(request, headers, "X-Payment-Nonce");
         copyHeader(request, headers, "X-Payment-Signature");
-
+        copyHeader(request, headers, "traceparent");
+        copyHeader(request, headers, "tracestate");
 
         if (request.getRemoteAddr() != null && !request.getRemoteAddr().isBlank()) {
             headers.put("X-Forwarded-For", request.getRemoteAddr());

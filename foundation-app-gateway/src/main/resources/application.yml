@@ -19,7 +19,14 @@ server:
   port: 8080
   shutdown: graceful
 
+logging:
+  pattern:
+    level: "%5p [%X{traceId:-}/%X{spanId:-}]"
+
 management:
+  tracing:
+    sampling:
+      probability: ${BOOKFRIEND_TRACING_SAMPLING:0.1}
   endpoints:
     web:
       exposure:

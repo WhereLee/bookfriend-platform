@@ -108,7 +108,7 @@ public class AccountService {
         }
     }
 
-    static void validatePassword(String password) {
+    public static void validatePassword(String password) {
         if (password == null || password.length() < PASSWORD_MIN || password.length() > PASSWORD_MAX) {
             throw new AccountExceptions.WeakPasswordException(
                     "密码长度需在 " + PASSWORD_MIN + "-" + PASSWORD_MAX + " 之间");

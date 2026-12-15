@@ -29,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -60,10 +61,12 @@ class PurchaseFlowIT {
     static final String CALLBACK_SECRET = "test-payment-callback-secret-0123456789";
     static final String CALLBACK_TARGET = "/api/payments/mock/callback";
     static final Path UPLOAD_DIR;
+    static final Path ARCHIVE_DIR;
 
     static {
         try {
             UPLOAD_DIR = Files.createTempDirectory("bookfriend-uploads-");
+            ARCHIVE_DIR = Files.createTempDirectory("bookfriend-archive-");
         } catch (IOException error) {
             throw new ExceptionInInitializerError(error);
         }
@@ -79,6 +82,7 @@ class PurchaseFlowIT {
         registry.add("spring.datasource.username", MYSQL::getUsername);
         registry.add("spring.datasource.password", MYSQL::getPassword);
         registry.add("bookfriend.uploads.dir", UPLOAD_DIR::toString);
+        registry.add("bookfriend.archive.dir", ARCHIVE_DIR::toString);
     }
 
     @Autowired
@@ -95,6 +99,12 @@ class PurchaseFlowIT {
 
     @Autowired
     private PaymentService payments;
+
+    @Autowired
+    private com.bookfriend.foundation.core.ops.ArchiveService archiveService;
+
+    @Autowired
+    private com.bookfriend.foundation.core.ops.DataRetentionJob retentionJob;
 
     @Autowired
     private JdbcTemplate jdbc;
@@ -652,6 +662,49 @@ class PurchaseFlowIT {
         mvc.perform(get("/api/admin/audit")
                         .header("Authorization", "Bearer " + user))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void archivesDueRowsWithManifestsAndExportsBusinessOrders() throws Exception {
+        LocalDateTime oldTime = LocalDateTime.now(java.time.Clock.systemUTC()).minusDays(200);
+        jdbc.update("""
+                INSERT INTO common_audit
+                    (actor_type, actor_id, action, target_type, target_id, detail_json, created_at)
+                VALUES ('SYSTEM', 0, 'ARCHIVE_TEST', 'test', 1, '{}', ?)
+                """, oldTime);
+        jdbc.update("""
+                INSERT INTO common_outbox
+                    (aggregate_type, aggregate_id, event_type, payload_json, status, attempts,
+                     next_attempt_at, created_at, published_at)
+                VALUES ('test', 1, 'test.old', '{}', 'PUBLISHED', 0, ?, ?, ?)
+                """, oldTime, oldTime, oldTime);
+        assertTrue(retentionJob.runOnce() >= 2);
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM common_audit WHERE action = 'ARCHIVE_TEST'
+                """, Integer.class));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM common_outbox WHERE event_type = 'test.old'
+                """, Integer.class));
+        var auditManifests = archiveService.listManifests("audit", 10);
+        var outboxManifests = archiveService.listManifests("outbox", 10);
+        assertTrue(!auditManifests.isEmpty() && !outboxManifests.isEmpty());
+        assertTrue(Files.exists(ARCHIVE_DIR.resolve(auditManifests.get(0).filePath())));
+        assertTrue(Files.exists(ARCHIVE_DIR.resolve(outboxManifests.get(0).filePath())));
+
+        String user = register("archiveuser");
+        Product pack = products.create("archive-pack", "归档包", 100, 10);
+        String created = postJson("/api/orders", user, "archive-order-1",
+                "{\"productId\":" + pack.id() + ",\"quantity\":1}");
+        long orderId = number(created, "$.id");
+        mvc.perform(post("/api/orders/" + orderId + "/cancel")
+                        .header("Authorization", "Bearer " + user))
+                .andExpect(status().isOk());
+        jdbc.update("UPDATE ord_orders SET created_at = ? WHERE id = ?", oldTime, orderId);
+        var exported = archiveService.exportBusinessOrders(180, 10);
+        assertTrue(exported.exported());
+        assertEquals("business_orders", exported.manifest().archiveType());
+        assertTrue(Files.exists(ARCHIVE_DIR.resolve(exported.manifest().filePath())));
+        assertEquals(1, orders.get(orderId).status() == OrderStatus.CLOSED ? 1 : 0);
     }
 
     private ResultActions callback(String body, String nonce, String secret) throws Exception {

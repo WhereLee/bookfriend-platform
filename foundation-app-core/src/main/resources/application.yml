@@ -37,9 +37,12 @@ server:
 
 logging:
   pattern:
-    level: "%5p [%X{requestId:-}]"
+    level: "%5p [%X{requestId:-}] [%X{traceId:-}/%X{spanId:-}]"
 
 management:
+  tracing:
+    sampling:
+      probability: ${BOOKFRIEND_TRACING_SAMPLING:0.1}
   endpoints:
     web:
       exposure:
@@ -114,3 +117,5 @@ bookfriend:
     audit-days: ${BOOKFRIEND_RETENTION_AUDIT_DAYS:90}
     recon-days: ${BOOKFRIEND_RETENTION_RECON_DAYS:90}
     batch-size: 500
+  archive:
+    dir: ${BOOKFRIEND_ARCHIVE_DIR:/data/archive}

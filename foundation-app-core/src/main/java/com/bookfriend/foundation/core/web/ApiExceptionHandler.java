@@ -47,6 +47,12 @@ public class ApiExceptionHandler {
                         requestId(request)));
     }
 
+    @ExceptionHandler(AccountExceptions.UserNotFoundException.class)
+    public ResponseEntity<ApiError> userNotFound(AccountExceptions.UserNotFoundException error,
+                                                 HttpServletRequest request) {
+        return error(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, "用户不存在", error.getMessage(), request);
+    }
+
     @ExceptionHandler(AccountExceptions.TokenReuseException.class)
     public ResponseEntity<ApiError> tokenReuse(AccountExceptions.TokenReuseException error,
                                                HttpServletRequest request) {
