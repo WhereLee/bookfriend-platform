@@ -40,7 +40,7 @@ public class PricingCache {
 
     public void evict(String provider, String model) {
         try {
-            redis.delete("pricing:default");
+            redis.delete("bf:cache:pricing:default");
             if (provider != null && model != null) {
                 redis.delete("pricing:model:" + provider.trim().toLowerCase(java.util.Locale.ROOT)
                         + ":" + model.trim().toLowerCase(java.util.Locale.ROOT));

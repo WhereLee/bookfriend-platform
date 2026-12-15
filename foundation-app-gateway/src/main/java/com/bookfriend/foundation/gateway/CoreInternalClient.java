@@ -66,19 +66,10 @@ public class CoreInternalClient {
     }
 
     public SessionOwner sessionOwner(String sessionId) {
-        String key = sessionOwnerKey(sessionId);
-        SessionOwner cached = cachedSessionOwner(key);
-        if (cached != null) {
-            metric("gateway_ownership_cache_total", "result", "hit", "type", "session");
-            return cached;
-        }
-        metric("gateway_ownership_cache_total", "result", "miss", "type", "session");
         JsonNode body = call("GET", "/internal/session-owners/" + sessionId, null);
-        SessionOwner owner = new SessionOwner(body.path("owned").asBoolean(false),
+        return new SessionOwner(body.path("owned").asBoolean(false),
                 body.hasNonNull("user_id") ? body.get("user_id").asLong() : null,
                 body.hasNonNull("book_id") ? body.get("book_id").asLong() : null);
-        putSessionOwner(key, owner);
-        return owner;
     }
 
     public BookOwner bookOwner(long bookId) {
@@ -125,34 +116,6 @@ public class CoreInternalClient {
         } catch (RuntimeException error) {
             metric("gateway_ownership_cache_degraded_total", "operation", "delete");
         }
-    }
-
-    private SessionOwner cachedSessionOwner(String key) {
-        if (redis == null) {
-            return null;
-        }
-        try {
-            String raw = redis.opsForValue().get(key);
-            if (raw == null || raw.isBlank()) {
-                return null;
-            }
-            String[] parts = raw.split("\\|", -1);
-            if (parts.length != 3) {
-                return null;
-            }
-            return new SessionOwner(Boolean.parseBoolean(parts[0]),
-                    parts[1].isBlank() ? null : Long.parseLong(parts[1]),
-                    parts[2].isBlank() ? null : Long.parseLong(parts[2]));
-        } catch (RuntimeException error) {
-            metric("gateway_ownership_cache_degraded_total", "operation", "get");
-            return null;
-        }
-    }
-
-    private void putSessionOwner(String key, SessionOwner owner) {
-        put(key, java.util.List.of(Boolean.toString(owner.owned()),
-                owner.userId() == null ? "" : owner.userId().toString(),
-                owner.bookId() == null ? "" : owner.bookId().toString()));
     }
 
     private BookOwner cachedBookOwner(String key) {

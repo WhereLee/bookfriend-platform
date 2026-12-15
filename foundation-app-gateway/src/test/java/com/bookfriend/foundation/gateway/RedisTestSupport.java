@@ -16,6 +16,10 @@ public final class RedisTestSupport {
     }
 
     public static void register(DynamicPropertyRegistry registry) {
+        try {
+            REDIS.execInContainer("redis-cli", "FLUSHALL");
+        } catch (Exception ignored) {
+        }
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
     }

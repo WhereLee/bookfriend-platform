@@ -73,7 +73,6 @@ class LoginProtectionIT {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(loginBody(username, "Password123")))
                 .andExpect(status().isTooManyRequests()).andReturn();
-        assertEquals("429", locked.getResponse().getStatus() + "");
         assertNotNull(locked.getResponse().getHeader("Retry-After"));
         assertTrue(locked.getResponse().getContentAsString(StandardCharsets.UTF_8)
                 .contains("RATE_LIMITED"));
