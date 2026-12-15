@@ -14,21 +14,23 @@ public interface RefundMapper {
     String COLUMNS = """
             id, refund_no AS refundNo, user_id AS userId, order_id AS orderId, payment_id AS paymentId,
             amount_cents AS amountCents, reason, status, idempotency_key AS idempotencyKey,
-            succeeded_at AS succeededAt, failed_reason AS failedReason, created_at AS createdAt
+            request_hash AS requestHash, succeeded_at AS succeededAt,
+            failed_reason AS failedReason, created_at AS createdAt
             """;
 
     @Insert("""
             INSERT INTO pay_refunds
                 (refund_no, user_id, order_id, payment_id, amount_cents, reason, status,
-                 idempotency_key, created_at, updated_at)
+                 idempotency_key, request_hash, created_at, updated_at)
             VALUES
                 (#{refundNo}, #{userId}, #{orderId}, #{paymentId}, #{amountCents}, #{reason},
-                 'REQUESTED', #{idempotencyKey}, #{now}, #{now})
+                 'REQUESTED', #{idempotencyKey}, #{requestHash}, #{now}, #{now})
             """)
     void insert(@Param("refundNo") String refundNo, @Param("userId") long userId,
                 @Param("orderId") long orderId, @Param("paymentId") long paymentId,
                 @Param("amountCents") long amountCents, @Param("reason") String reason,
-                @Param("idempotencyKey") String idempotencyKey, @Param("now") LocalDateTime now);
+                @Param("idempotencyKey") String idempotencyKey, @Param("requestHash") String requestHash,
+                @Param("now") LocalDateTime now);
 
     @Select("SELECT LAST_INSERT_ID()")
     long lastInsertId();

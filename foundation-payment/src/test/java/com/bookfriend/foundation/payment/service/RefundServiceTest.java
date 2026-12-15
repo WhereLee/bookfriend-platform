@@ -64,6 +64,7 @@ class RefundServiceTest {
         when(payments.addRefunded(eq(PAYMENT_ID), eq(400L), any())).thenReturn(1);
         when(refunds.findByUserAndKey(USER, "k1")).thenReturn(null, refund("k1", 400L));
         when(refunds.lastInsertId()).thenReturn(21L);
+        when(refunds.markSucceeded(eq(21L), any())).thenReturn(1);
 
         Refund result = service.refund(USER, ORDER_ID, 400L, "部分退", "k1");
 
@@ -82,6 +83,7 @@ class RefundServiceTest {
         when(payments.addRefunded(eq(PAYMENT_ID), eq(600L), any())).thenReturn(1);
         when(refunds.findByUserAndKey(USER, "k2")).thenReturn(null, refund("k2", 600L));
         when(refunds.lastInsertId()).thenReturn(22L);
+        when(refunds.markSucceeded(eq(22L), any())).thenReturn(1);
 
         Refund result = service.refund(USER, ORDER_ID, null, "退清", "k2");
 
@@ -102,7 +104,7 @@ class RefundServiceTest {
         assertEquals("超过可退上限", error.getMessage());
         verify(payments, never()).addRefunded(anyLong(), anyLong(), any());
         verify(refunds, never()).insert(anyString(), anyLong(), anyLong(), anyLong(), anyLong(),
-                any(), anyString(), any());
+                any(), anyString(), anyString(), any());
     }
 
     @Test
@@ -122,7 +124,7 @@ class RefundServiceTest {
     @Test
     void idempotencyKeyBoundToOriginalOrder() {
         Refund existing = new Refund(21L, "REF-1", USER, ORDER_ID + 1, PAYMENT_ID, 1000L,
-                "reason", RefundStatus.SUCCEEDED, "k9", NOW, null, NOW);
+                "reason", RefundStatus.SUCCEEDED, "k9", NOW, null, NOW, null);
         when(refunds.findByUserAndKey(USER, "k9")).thenReturn(existing);
 
         assertThrows(PaymentExceptions.RefundNotAllowedException.class,
@@ -138,7 +140,7 @@ class RefundServiceTest {
         Refund winner = refund("k5", 1000L);
         doThrow(new DuplicateKeyException("uk_pay_refunds_idem"))
                 .when(refunds).insert(anyString(), anyLong(), anyLong(), anyLong(), anyLong(),
-                        any(), anyString(), any());
+                        any(), anyString(), anyString(), any());
         when(refunds.findForShareByUserAndKey(USER, "k5")).thenReturn(winner);
 
         Refund result = service.refund(USER, ORDER_ID, null, "并发同键", "k5");
@@ -163,6 +165,7 @@ class RefundServiceTest {
         when(payments.addRefunded(eq(PAYMENT_ID), eq(666L), any())).thenReturn(1);
         when(refunds.findByUserAndKey(USER, "k6")).thenReturn(null, refund("k6", 666L));
         when(refunds.lastInsertId()).thenReturn(23L);
+        when(refunds.markSucceeded(eq(23L), any())).thenReturn(1);
 
         Refund result = service.refund(USER, ORDER_ID, null, "履约后部分退", "k6");
 
@@ -174,12 +177,12 @@ class RefundServiceTest {
 
     private void stubOrderAndPayment(OrderStatus status, long amountCents, long paymentRefundedCents) {
         Order order = new Order(ORDER_ID, "ORD-1", USER, 1L, "{}", 1, amountCents, status, "o-1",
-                NOW.minusMinutes(1), null, null, null, 0, NOW.minusMinutes(2), null);
+                NOW.minusMinutes(1), null, null, null, 0, NOW.minusMinutes(2), null, null);
         when(orders.getOwned(USER, ORDER_ID)).thenReturn(order);
         when(orders.lockById(ORDER_ID)).thenReturn(order);
         Payment payment = new Payment(PAYMENT_ID, "PAY-1", ORDER_ID, USER, amountCents,
                 paymentRefundedCents, "MOCK", PaymentStatus.SUCCEEDED, "MOCK-TXN", "p-1",
-                NOW.minusMinutes(1), null, 0, NOW.minusMinutes(2));
+                NOW.minusMinutes(1), null, 0, NOW.minusMinutes(2), null);
         when(payments.findSucceededByOrder(ORDER_ID)).thenReturn(payment);
         when(payments.lockById(PAYMENT_ID)).thenReturn(payment);
         when(wallet.lockLotByOrder(ORDER_ID)).thenReturn(null);
@@ -187,6 +190,6 @@ class RefundServiceTest {
 
     private static Refund refund(String key, long amountCents) {
         return new Refund(21L, "REF-1", USER, ORDER_ID, PAYMENT_ID, amountCents, "reason",
-                RefundStatus.SUCCEEDED, key, NOW, null, NOW);
+                RefundStatus.SUCCEEDED, key, NOW, null, NOW, null);
     }
 }

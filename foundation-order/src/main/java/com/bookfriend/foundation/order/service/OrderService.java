@@ -3,6 +3,7 @@ package com.bookfriend.foundation.order.service;
 import com.bookfriend.foundation.catalog.domain.Product;
 import com.bookfriend.foundation.catalog.service.ProductService;
 import com.bookfriend.foundation.common.audit.AuditService;
+import com.bookfriend.foundation.common.idempotency.RequestFingerprint;
 import com.bookfriend.foundation.common.outbox.OutboxWriter;
 import com.bookfriend.foundation.order.domain.Order;
 import com.bookfriend.foundation.order.domain.OrderItem;
@@ -60,12 +61,11 @@ public class OrderService {
         if (quantity < 1 || quantity > 10) {
             throw new OrderExceptions.OrderStateConflictException("购买数量需在 1-10 之间");
         }
+        String requestHash = RequestFingerprint.of("order", productId, quantity,
+                amountOverride, expiresAt == null ? null : expiresAt.toString());
         Order existing = orders.findByUserAndKey(userId, key);
         if (existing != null) {
-            if (existing.productId() != productId || existing.quantity() != quantity) {
-                throw new OrderExceptions.OrderStateConflictException("幂等键已用于其他订单");
-            }
-            return existing;
+            return verifyIdempotentReplay(existing, productId, quantity, requestHash);
         }
         Product product = products.findActive(productId);
         if (product == null) {
@@ -81,14 +81,11 @@ public class OrderService {
                 + escape(product.name()) + "\",\"tokenAmount\":" + product.tokenAmount() + "}";
         try {
             orders.insert(orderNo, userId, productId, snapshot, quantity, amountCents,
-                    OrderStatus.PENDING_PAYMENT.name(), key, now, expiresAt);
+                    OrderStatus.PENDING_PAYMENT.name(), key, requestHash, now, expiresAt);
         } catch (DuplicateKeyException error) {
-            Order raced = orders.findByUserAndKey(userId, key);
+            Order raced = orders.findForShareByUserAndKey(userId, key);
             if (raced != null) {
-                if (raced.productId() != productId || raced.quantity() != quantity) {
-                    throw new OrderExceptions.OrderStateConflictException("幂等键已用于其他订单");
-                }
-                return raced;
+                return verifyIdempotentReplay(raced, productId, quantity, requestHash);
             }
             throw new OrderExceptions.OrderStateConflictException("订单号冲突");
         }
@@ -100,6 +97,17 @@ public class OrderService {
 
     public Order findByUserAndKey(long userId, String key) {
         return orders.findByUserAndKey(userId, key);
+    }
+
+    private static Order verifyIdempotentReplay(Order existing, long productId, int quantity,
+                                                String requestHash) {
+        if (existing.productId() != productId || existing.quantity() != quantity) {
+            throw new OrderExceptions.OrderStateConflictException("幂等键已用于其他订单");
+        }
+        if (existing.requestHash() != null && !existing.requestHash().equals(requestHash)) {
+            throw new OrderExceptions.OrderStateConflictException("幂等键请求参数不一致");
+        }
+        return existing;
     }
 
     public Order getOwned(long userId, long orderId) {

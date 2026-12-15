@@ -16,5 +16,6 @@ public record Payment(
         LocalDateTime succeededAt,
         String failedReason,
         int version,
-        LocalDateTime createdAt) {
+        LocalDateTime createdAt,
+        String requestHash) {
 }

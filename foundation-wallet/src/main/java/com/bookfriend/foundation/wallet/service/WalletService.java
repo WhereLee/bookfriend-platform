@@ -260,18 +260,26 @@ public class WalletService {
         if (actual <= 0) {
             return true;
         }
-        if (tokenLedger.countByKey("postpaid:" + jobKey) > 0) {
+        WalletAccount locked = accounts.lockByUserId(userId);
+        if (locked == null) {
+            return false;
+        }
+        String key = "postpaid:" + jobKey;
+        if (tokenLedger.countByKey(key) > 0) {
             return true;
         }
-        ensureAccount(userId, now);
-        long txnId = claimTokenTxn("POSTPAID", "job", 0, "postpaid:" + jobKey, now);
-        if (txnId < 0) {
+        if (locked.availableCredits() < actual) {
+            return false;
+        }
+        long txnId;
+        try {
+            tokenLedger.insertTxn("TT-" + UUID.randomUUID(), "POSTPAID", "job", 0, key, now);
+            txnId = tokenLedger.lastInsertId();
+        } catch (DuplicateKeyException concurrentSameKey) {
             return true;
         }
         if (accounts.consumeAvailable(userId, actual, now) == 0) {
-
-            tokenLedger.deleteTxn(txnId);
-            return false;
+            throw new WalletExceptions.WalletInconsistencyException("钱包余额状态异常");
         }
         consumeLotsFifo(userId, actual, now);
         insertTokenEntries(txnId, USER_CREDIT, PLATFORM_REVENUE, actual, actual);

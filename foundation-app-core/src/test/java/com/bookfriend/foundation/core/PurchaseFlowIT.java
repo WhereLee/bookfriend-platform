@@ -2,6 +2,7 @@ package com.bookfriend.foundation.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -42,6 +43,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -477,7 +479,11 @@ class PurchaseFlowIT {
         String expiredBody = callbackBody(paymentNo3, "MOCK-TXN-" + UUID.randomUUID(), 70,
                 "SUCCESS", null);
         callback(expiredBody, newNonce(), CALLBACK_SECRET)
-                .andExpect(status().isConflict());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.duplicate").value(false))
+                .andExpect(jsonPath("$.lateRefund").value(false))
+                .andExpect(jsonPath("$.payment.status").value("SUCCEEDED"));
+        assertEquals(OrderStatus.PAID, orders.get(orderId2).status());
     }
 
     @Test
@@ -539,7 +545,55 @@ class PurchaseFlowIT {
         String closedBody = callbackBody(paymentNo2, "MOCK-CLOSED-" + UUID.randomUUID(), 90,
                 "SUCCESS", null);
         callback(closedBody, newNonce(), CALLBACK_SECRET)
-                .andExpect(status().isConflict());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lateRefund").value(true))
+                .andExpect(jsonPath("$.refundNo").isNotEmpty())
+                .andExpect(jsonPath("$.payment.status").value("SUCCEEDED"))
+                .andExpect(jsonPath("$.payment.refundedCents").value(90));
+        assertEquals(OrderStatus.CLOSED, orders.get(orderId2).status());
+
+        String orderJson3 = postJson("/api/orders", user, "late-order-3",
+                "{\"productId\":" + pack.id() + ",\"quantity\":1}");
+        long orderId3 = number(orderJson3, "$.id");
+        String intent3 = postJson("/api/orders/" + orderId3 + "/payment-intents", user,
+                "late-intent-3", "");
+        String paymentNo3 = JsonPath.read(intent3, "$.paymentNo");
+        mvc.perform(post("/api/orders/" + orderId3 + "/cancel")
+                        .header("Authorization", "Bearer " + user))
+                .andExpect(status().isOk());
+        jdbc.update("UPDATE pay_payments SET created_at = ? WHERE payment_no = ?",
+                LocalDateTime.now().minusMinutes(30), paymentNo3);
+        payments.closeStalePayments(15);
+        assertEquals(PaymentStatus.EXPIRED, payments.get(paymentNo3).status());
+        String expiredBody2 = callbackBody(paymentNo3, "MOCK-EXPIRED-" + UUID.randomUUID(), 90,
+                "SUCCESS", null);
+        callback(expiredBody2, newNonce(), CALLBACK_SECRET)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lateRefund").value(true))
+                .andExpect(jsonPath("$.refundNo").isNotEmpty())
+                .andExpect(jsonPath("$.payment.status").value("SUCCEEDED"));
+    }
+
+    @Test
+    void activePaymentUniqueConstraintAndRequestBinding() throws Exception {
+        String user = register("activebinduser");
+        Product pack = products.create("active-bind-pack", "绑定测试", 100, 50);
+        String orderJson = postJson("/api/orders", user, "active-bind-order",
+                "{\"productId\":" + pack.id() + ",\"quantity\":1}");
+        long orderId = number(orderJson, "$.id");
+        postJsonExpect("/api/orders", user, "active-bind-order",
+                "{\"productId\":" + pack.id() + ",\"quantity\":2}", 409);
+        String intent = postJson("/api/orders/" + orderId + "/payment-intents", user,
+                "active-bind-intent", "");
+        assertEquals("INITIATED", JsonPath.read(intent, "$.status"));
+        postJsonExpect("/api/orders/" + orderId + "/payments", user, "active-bind-intent", "", 409);
+        assertThrows(DataIntegrityViolationException.class, () -> jdbc.update("""
+                INSERT INTO pay_payments
+                    (payment_no, order_id, user_id, amount_cents, channel, status,
+                     idempotency_key, request_hash, version, created_at, updated_at)
+                VALUES (?, ?, (SELECT id FROM acct_users WHERE username = ?), 50, 'MOCK',
+                        'INITIATED', 'active-bind-other', NULL, 0, NOW(3), NOW(3))
+                """, "PAY-DUP-" + UUID.randomUUID(), orderId, "activebinduser"));
     }
 
     @Test

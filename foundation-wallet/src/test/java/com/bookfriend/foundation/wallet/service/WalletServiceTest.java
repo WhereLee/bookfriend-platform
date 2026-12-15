@@ -105,7 +105,7 @@ class WalletServiceTest {
     @Test
     void postpaidChargeDuplicateKeyReturnsTrueWithoutConsuming() {
         when(tokenLedger.countByKey("postpaid:job1")).thenReturn(0);
-        when(accounts.findByUserId(7L)).thenReturn(new WalletAccount(1L, 7L, 100, 0, 0));
+        when(accounts.lockByUserId(7L)).thenReturn(new WalletAccount(1L, 7L, 100, 0, 0));
         org.mockito.Mockito.doThrow(new DuplicateKeyException("dup"))
                 .when(tokenLedger).insertTxn(anyString(), anyString(), anyString(), anyLong(),
                         eq("postpaid:job1"), any());
@@ -118,16 +118,16 @@ class WalletServiceTest {
     }
 
     @Test
-    void postpaidChargeInsufficientBalanceDeletesClaimedHeader() {
+    void postpaidChargeInsufficientBalanceDoesNotWriteLedger() {
         when(tokenLedger.countByKey("postpaid:job2")).thenReturn(0);
-        when(accounts.findByUserId(7L)).thenReturn(new WalletAccount(1L, 7L, 5, 0, 0));
-        when(tokenLedger.lastInsertId()).thenReturn(33L);
-        when(accounts.consumeAvailable(7L, 20L, NOW)).thenReturn(0);
+        when(accounts.lockByUserId(7L)).thenReturn(new WalletAccount(1L, 7L, 5, 0, 0));
 
         boolean charged = wallet.postpaidCharge(7L, "job2", 20, NOW);
 
         assertFalse(charged);
-        verify(tokenLedger).deleteTxn(33L);
+        verify(tokenLedger, never()).insertTxn(anyString(), anyString(), anyString(), anyLong(),
+                anyString(), any());
+        verify(accounts, never()).consumeAvailable(anyLong(), anyLong(), any());
         verify(tokenLedger, never()).insertEntry(anyLong(), anyString(), anyString(), anyLong());
     }
 

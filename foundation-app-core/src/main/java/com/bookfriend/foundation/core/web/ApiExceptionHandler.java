@@ -230,6 +230,12 @@ public class ApiExceptionHandler {
                 error.getMessage(), request);
     }
 
+    @ExceptionHandler(QuotaExceptions.QuotaConflictException.class)
+    public ResponseEntity<ApiError> quotaConflict(QuotaExceptions.QuotaConflictException error,
+                                                 HttpServletRequest request) {
+        return error(HttpStatus.CONFLICT, ErrorCode.STATE_CONFLICT, "幂等键冲突", error.getMessage(), request);
+    }
+
     @ExceptionHandler(QuotaExceptions.ReservationNotFoundException.class)
     public ResponseEntity<ApiError> reservationNotFound(QuotaExceptions.ReservationNotFoundException error,
                                                         HttpServletRequest request) {

@@ -1,6 +1,7 @@
 package com.bookfriend.foundation.payment.service;
 
 import com.bookfriend.foundation.common.audit.AuditService;
+import com.bookfriend.foundation.common.idempotency.RequestFingerprint;
 import com.bookfriend.foundation.common.outbox.OutboxWriter;
 import com.bookfriend.foundation.order.domain.Order;
 import com.bookfriend.foundation.order.domain.OrderItem;
@@ -12,7 +13,9 @@ import com.bookfriend.foundation.payment.domain.Refund;
 import com.bookfriend.foundation.payment.persistence.PaymentMapper;
 import com.bookfriend.foundation.payment.persistence.RefundMapper;
 import com.bookfriend.foundation.wallet.domain.CreditLot;
+import com.bookfriend.foundation.wallet.service.WalletExceptions;
 import com.bookfriend.foundation.wallet.service.WalletService;
+import java.math.BigInteger;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.UUID;
@@ -60,21 +63,18 @@ public class RefundService {
     public Refund refund(long userId, long orderId, Long amountCents, String reason,
                          String idempotencyKey) {
         String key = requireKey(idempotencyKey);
-
+        String normalizedReason = truncate(reason);
+        String requestHash = RequestFingerprint.of("refund", orderId, amountCents,
+                normalizedReason == null ? "" : normalizedReason);
         Refund existing = refunds.findByUserAndKey(userId, key);
         if (existing != null) {
-            if (existing.orderId() != orderId) {
-                throw new PaymentExceptions.RefundNotAllowedException("幂等键已用于其他订单");
-            }
-            return existing;
+            return verifyIdempotentReplay(existing, orderId, requestHash);
         }
         orders.getOwned(userId, orderId);
         Payment payment = payments.findSucceededByOrder(orderId);
         if (payment == null) {
             throw new PaymentExceptions.RefundNotAllowedException("未找到已成功的支付单");
         }
-
-
         Payment lockedPayment = payments.lockById(payment.id());
         if (lockedPayment == null) {
             throw new PaymentExceptions.RefundNotAllowedException("未找到已成功的支付单");
@@ -84,13 +84,9 @@ public class RefundService {
             throw new OrderExceptions.OrderNotFoundException("订单不存在");
         }
         if (order.status() != OrderStatus.PAID && order.status() != OrderStatus.FULFILLED) {
-
             Refund raced = refunds.findForShareByUserAndKey(userId, key);
             if (raced != null) {
-                if (raced.orderId() != orderId) {
-                    throw new PaymentExceptions.RefundNotAllowedException("幂等键已用于其他订单");
-                }
-                return raced;
+                return verifyIdempotentReplay(raced, orderId, requestHash);
             }
             throw new PaymentExceptions.RefundNotAllowedException("订单状态不允许退款");
         }
@@ -102,19 +98,28 @@ public class RefundService {
         long totalCreditsIssued = 0;
         if (wasFulfilled) {
             OrderItem item = orders.item(orderId);
-            totalCreditsIssued = item.tokenAmount() * order.quantity();
+            totalCreditsIssued = item == null ? 0 : item.tokenAmount() * order.quantity();
         }
-
         wallet.lockAccount(userId);
         CreditLot lot = wallet.lockLotByOrder(orderId);
-        long refundableCredits = lot == null ? 0 : lot.remaining();
-
         long alreadyRefunded = lockedPayment.refundedCents();
-        long maxMoneyRefund = lockedPayment.amountCents() - alreadyRefunded;
-        long creditBound = totalCreditsIssued > 0 && order.amountCents() > 0
-                ? refundableCredits * order.amountCents() / totalCreditsIssued
-                : maxMoneyRefund;
-        long allowedMax = Math.min(maxMoneyRefund, creditBound);
+        long maxMoneyRemaining = Math.max(0, lockedPayment.amountCents() - alreadyRefunded);
+        long allowedMax;
+        if (wasFulfilled && totalCreditsIssued > 0) {
+            if (lot == null) {
+                throw new WalletExceptions.RefundLotUsedException("订单已履约但缺少额度批次");
+            }
+            long maxClawableCredits = lot.grantedCredits() - lot.consumedCredits();
+            if (maxClawableCredits < 0) {
+                throw new WalletExceptions.RefundLotUsedException("额度批次数据不一致");
+            }
+            long maxTotalByCredits = multiplyDivideFloor(maxClawableCredits,
+                    order.amountCents(), totalCreditsIssued);
+            long maxTotalRefundable = Math.min(lockedPayment.amountCents(), maxTotalByCredits);
+            allowedMax = Math.min(maxMoneyRemaining, Math.max(0, maxTotalRefundable - alreadyRefunded));
+        } else {
+            allowedMax = maxMoneyRemaining;
+        }
         long amount = amountCents == null ? allowedMax : amountCents;
         if (amount <= 0) {
             throw new PaymentExceptions.RefundNotAllowedException("无可退金额");
@@ -122,27 +127,23 @@ public class RefundService {
         if (amount > allowedMax) {
             throw new PaymentExceptions.RefundNotAllowedException("超过可退上限");
         }
-
-
-        long clawCredits = totalCreditsIssued > 0
-                ? (amount * totalCreditsIssued + order.amountCents() - 1) / order.amountCents()
-                : 0;
-        String refundNo = "REF-" + UUID.randomUUID();
-
-        try {
-            refunds.insert(refundNo, userId, orderId, payment.id(), amount, truncate(reason), key, now);
-        } catch (DuplicateKeyException racedKey) {
-            Refund winner = refunds.findForShareByUserAndKey(userId, key);
-            if (winner != null) {
-                if (winner.orderId() != orderId) {
-                    throw new PaymentExceptions.RefundNotAllowedException("幂等键已用于其他订单");
-                }
-                return winner;
+        long clawCredits = 0;
+        if (wasFulfilled && totalCreditsIssued > 0) {
+            long totalRefundedAfter = alreadyRefunded + amount;
+            long targetClawed = multiplyDivideCeil(totalRefundedAfter,
+                    totalCreditsIssued, order.amountCents());
+            long alreadyClawed = lot.refundedCredits();
+            clawCredits = Math.max(0, targetClawed - alreadyClawed);
+            if (clawCredits > lot.remaining()) {
+                throw new WalletExceptions.RefundLotUsedException("退款额度超过批次剩余");
             }
-            throw racedKey;
         }
-        long refundId = refunds.lastInsertId();
-
+        String refundNo = "REF-" + UUID.randomUUID();
+        RefundClaim claim = claimRefund(refundNo, userId, orderId, payment.id(), amount,
+                normalizedReason, key, requestHash, now);
+        if (!claim.inserted()) {
+            return claim.existing();
+        }
         if (payments.addRefunded(payment.id(), amount, now) == 0) {
             throw new PaymentExceptions.RefundNotAllowedException("超过可退上限");
         }
@@ -153,9 +154,11 @@ public class RefundService {
         if (alreadyRefunded + amount == lockedPayment.amountCents()) {
             orders.markRefunded(orderId);
         }
-        refunds.markSucceeded(refundId, now);
+        if (refunds.markSucceeded(claim.refundId(), now) == 0) {
+            throw new PaymentExceptions.RefundNotAllowedException("退款状态异常");
+        }
         if (outbox != null) {
-            outbox.append("refund", refundId, "refund.succeeded",
+            outbox.append("refund", claim.refundId(), "refund.succeeded",
                     "{\"refundNo\":\"" + refundNo + "\",\"orderId\":" + orderId
                             + ",\"amountCents\":" + amount + "}", now);
         }
@@ -163,6 +166,64 @@ public class RefundService {
                 "{\"refundNo\":\"" + refundNo + "\",\"amount_cents\":" + amount
                         + ",\"claw_credits\":" + clawCredits + "}");
         return refunds.findByUserAndKey(userId, key);
+    }
+
+    public Refund refundLatePayment(Order order, Payment payment, LocalDateTime now) {
+        String key = "late-refund:" + payment.paymentNo();
+        String reason = "LATE_PAYMENT_AUTO_REFUND";
+        long amount = payment.amountCents();
+        String requestHash = RequestFingerprint.of("late-refund", payment.paymentNo(), amount);
+        Refund existing = refunds.findByUserAndKey(payment.userId(), key);
+        if (existing != null) {
+            return verifyIdempotentReplay(existing, order.id(), requestHash);
+        }
+        String refundNo = "REF-" + UUID.randomUUID();
+        RefundClaim claim = claimRefund(refundNo, payment.userId(), order.id(), payment.id(),
+                amount, reason, key, requestHash, now);
+        if (!claim.inserted()) {
+            return claim.existing();
+        }
+        if (payments.addRefunded(payment.id(), amount, now) == 0) {
+            throw new PaymentExceptions.RefundNotAllowedException("超过可退上限");
+        }
+        wallet.postPaymentRefund(refundNo, order.id(), amount, "refund:" + refundNo, now);
+        if (refunds.markSucceeded(claim.refundId(), now) == 0) {
+            throw new PaymentExceptions.RefundNotAllowedException("退款状态异常");
+        }
+        if (outbox != null) {
+            outbox.append("refund", claim.refundId(), "refund.succeeded",
+                    "{\"refundNo\":\"" + refundNo + "\",\"orderId\":" + order.id()
+                            + ",\"amountCents\":" + amount + "}", now);
+        }
+        return refunds.findByUserAndKey(payment.userId(), key);
+    }
+
+    private RefundClaim claimRefund(String refundNo, long userId, long orderId, long paymentId,
+                                    long amount, String reason, String key, String requestHash,
+                                    LocalDateTime now) {
+        try {
+            refunds.insert(refundNo, userId, orderId, paymentId, amount, reason, key,
+                    requestHash, now);
+            return new RefundClaim(true, null, refunds.lastInsertId());
+        } catch (DuplicateKeyException racedKey) {
+            Refund winner = refunds.findForShareByUserAndKey(userId, key);
+            if (winner != null) {
+                return new RefundClaim(false,
+                        verifyIdempotentReplay(winner, orderId, requestHash), 0L);
+            }
+            throw racedKey;
+        }
+    }
+
+    private static Refund verifyIdempotentReplay(Refund existing, long orderId,
+                                                  String requestHash) {
+        if (existing.orderId() != orderId) {
+            throw new PaymentExceptions.RefundNotAllowedException("幂等键已用于其他订单");
+        }
+        if (existing.requestHash() != null && !existing.requestHash().equals(requestHash)) {
+            throw new PaymentExceptions.RefundNotAllowedException("幂等键请求参数不一致");
+        }
+        return existing;
     }
 
     public Refund getOwned(long userId, String refundNo) {
@@ -228,5 +289,24 @@ public class RefundService {
             return null;
         }
         return reason.length() > 500 ? reason.substring(0, 500) : reason;
+    }
+
+    private static long multiplyDivideFloor(long left, long right, long divisor) {
+        return BigInteger.valueOf(left).multiply(BigInteger.valueOf(right))
+                .divide(BigInteger.valueOf(divisor)).longValueExact();
+    }
+
+    private static long multiplyDivideCeil(long left, long right, long divisor) {
+        BigInteger numerator = BigInteger.valueOf(left).multiply(BigInteger.valueOf(right));
+        BigInteger divisorValue = BigInteger.valueOf(divisor);
+        BigInteger[] quotientAndRemainder = numerator.divideAndRemainder(divisorValue);
+        BigInteger quotient = quotientAndRemainder[0];
+        if (quotientAndRemainder[1].signum() > 0) {
+            quotient = quotient.add(BigInteger.ONE);
+        }
+        return quotient.longValueExact();
+    }
+
+    private record RefundClaim(boolean inserted, Refund existing, long refundId) {
     }
 }

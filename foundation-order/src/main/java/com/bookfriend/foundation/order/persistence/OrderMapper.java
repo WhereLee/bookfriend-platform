@@ -19,21 +19,22 @@ public interface OrderMapper {
             status, idempotency_key AS idempotencyKey, paid_at AS paidAt,
             fulfilled_at AS fulfilledAt, closed_at AS closedAt,
             refunded_at AS refundedAt, version, created_at AS createdAt,
-            expires_at AS expiresAt
+            expires_at AS expiresAt, request_hash AS requestHash
             """;
 
     @Insert("""
             INSERT INTO ord_orders
                 (order_no, user_id, product_id, product_snapshot_json, quantity, amount_cents,
-                 status, idempotency_key, version, created_at, updated_at, expires_at)
+                 status, idempotency_key, request_hash, version, created_at, updated_at, expires_at)
             VALUES
                 (#{orderNo}, #{userId}, #{productId}, #{snapshotJson}, #{quantity}, #{amountCents},
-                 #{status}, #{idempotencyKey}, 0, #{now}, #{now}, #{expiresAt})
+                 #{status}, #{idempotencyKey}, #{requestHash}, 0, #{now}, #{now}, #{expiresAt})
             """)
     void insert(@Param("orderNo") String orderNo, @Param("userId") long userId,
                 @Param("productId") long productId, @Param("snapshotJson") String snapshotJson,
                 @Param("quantity") int quantity, @Param("amountCents") long amountCents,
                 @Param("status") String status, @Param("idempotencyKey") String idempotencyKey,
+                @Param("requestHash") String requestHash,
                 @Param("now") LocalDateTime now, @Param("expiresAt") LocalDateTime expiresAt);
 
     @Select("SELECT LAST_INSERT_ID()")
@@ -58,6 +59,10 @@ public interface OrderMapper {
 
     @Select("SELECT " + COLUMNS + " FROM ord_orders WHERE user_id = #{userId} AND idempotency_key = #{key}")
     Order findByUserAndKey(@Param("userId") long userId, @Param("key") String key);
+
+    @Select("SELECT " + COLUMNS
+            + " FROM ord_orders WHERE user_id = #{userId} AND idempotency_key = #{key} FOR SHARE")
+    Order findForShareByUserAndKey(@Param("userId") long userId, @Param("key") String key);
 
     @Select("SELECT " + COLUMNS + " FROM ord_orders WHERE user_id = #{userId} ORDER BY id DESC")
     List<Order> listByUser(long userId);

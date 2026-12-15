@@ -16,21 +16,23 @@ public interface PaymentMapper {
             id, payment_no AS paymentNo, order_id AS orderId, user_id AS userId,
             amount_cents AS amountCents, refunded_cents AS refundedCents, channel, status,
             external_txn_id AS externalTxnId,
-            idempotency_key AS idempotencyKey, succeeded_at AS succeededAt,
-            failed_reason AS failedReason, version, created_at AS createdAt
+            idempotency_key AS idempotencyKey, request_hash AS requestHash,
+            succeeded_at AS succeededAt, failed_reason AS failedReason, version,
+            created_at AS createdAt
             """;
 
     @Insert("""
             INSERT INTO pay_payments
                 (payment_no, order_id, user_id, amount_cents, channel, status, idempotency_key,
-                 version, created_at, updated_at)
+                 request_hash, version, created_at, updated_at)
             VALUES
                 (#{paymentNo}, #{orderId}, #{userId}, #{amountCents}, 'MOCK', 'INITIATED',
-                 #{idempotencyKey}, 0, #{now}, #{now})
+                 #{idempotencyKey}, #{requestHash}, 0, #{now}, #{now})
             """)
     void insert(@Param("paymentNo") String paymentNo, @Param("orderId") long orderId,
                 @Param("userId") long userId, @Param("amountCents") long amountCents,
-                @Param("idempotencyKey") String idempotencyKey, @Param("now") LocalDateTime now);
+                @Param("idempotencyKey") String idempotencyKey,
+                @Param("requestHash") String requestHash, @Param("now") LocalDateTime now);
 
     @Select("SELECT LAST_INSERT_ID()")
     long lastInsertId();
@@ -50,6 +52,10 @@ public interface PaymentMapper {
     @Select("SELECT " + COLUMNS + " FROM pay_payments WHERE user_id = #{userId} AND idempotency_key = #{key}")
     Payment findByUserAndKey(@Param("userId") long userId, @Param("key") String key);
 
+    @Select("SELECT " + COLUMNS
+            + " FROM pay_payments WHERE user_id = #{userId} AND idempotency_key = #{key} FOR SHARE")
+    Payment findForShareByUserAndKey(@Param("userId") long userId, @Param("key") String key);
+
     @Select("SELECT " + COLUMNS + """
              FROM pay_payments
             WHERE order_id = #{orderId} AND status = 'SUCCEEDED'
@@ -63,6 +69,13 @@ public interface PaymentMapper {
             ORDER BY id ASC LIMIT 1
             """)
     Payment findActiveByOrder(long orderId);
+
+    @Select("SELECT " + COLUMNS + """
+             FROM pay_payments
+            WHERE order_id = #{orderId} AND status IN ('INITIATED','PAYING')
+            ORDER BY id ASC LIMIT 1 FOR SHARE
+            """)
+    Payment findActiveByOrderForShare(long orderId);
 
     @Select("SELECT " + COLUMNS + " FROM pay_payments WHERE order_id = #{orderId} ORDER BY id DESC")
     List<Payment> listByOrder(long orderId);
@@ -113,6 +126,15 @@ public interface PaymentMapper {
             """)
     int markSucceeded(@Param("id") long id, @Param("externalTxnId") String externalTxnId,
                       @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE pay_payments
+            SET status = 'SUCCEEDED', external_txn_id = #{externalTxnId}, succeeded_at = #{now},
+                version = version + 1, updated_at = #{now}
+            WHERE id = #{id} AND status IN ('INITIATED','PAYING','FAILED','EXPIRED','CLOSED')
+            """)
+    int markLateSucceeded(@Param("id") long id, @Param("externalTxnId") String externalTxnId,
+                          @Param("now") LocalDateTime now);
 
     @Update("""
             UPDATE pay_payments

@@ -96,6 +96,6 @@ class OrderServiceTest {
     private static Order order(OrderStatus status) {
         return new Order(ORDER, "ORD-1", USER, 1L, "{}", 1, 100, status, "k-1",
                 status == OrderStatus.PENDING_PAYMENT ? null : NOW,
-                null, status == OrderStatus.CLOSED ? NOW : null, null, 0, NOW, null);
+                null, status == OrderStatus.CLOSED ? NOW : null, null, 0, NOW, null, null);
     }
 }

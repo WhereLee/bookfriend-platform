@@ -1,6 +1,7 @@
 package com.bookfriend.foundation.quota.persistence;
 
 import com.bookfriend.foundation.quota.domain.Reservation;
+import com.bookfriend.foundation.quota.domain.UsageRecord;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Insert;
@@ -17,25 +18,26 @@ public interface QuotaMapper {
             client_message_id AS clientMessageId, job_type AS jobType,
             reserved_credits AS reservedCredits, actual_credits AS actualCredits,
             unbilled_credits AS unbilledCredits, status, usage_json AS usageJson,
-            idempotency_key AS idempotencyKey, expires_at AS expiresAt,
-            settled_at AS settledAt, created_at AS createdAt
+            idempotency_key AS idempotencyKey, request_hash AS requestHash,
+            expires_at AS expiresAt, settled_at AS settledAt, created_at AS createdAt
             """;
 
     @Insert("""
             INSERT INTO qt_reservations
                 (reservation_no, user_id, session_id, client_message_id, job_type,
                  reserved_credits, actual_credits, unbilled_credits, status,
-                 usage_json, idempotency_key, expires_at, created_at, updated_at)
+                 usage_json, idempotency_key, request_hash, expires_at, created_at, updated_at)
             VALUES
                 (#{reservationNo}, #{userId}, #{sessionId}, #{clientMessageId}, #{jobType},
-                 #{reservedCredits}, 0, 0, 'RESERVED', NULL, #{idempotencyKey}, #{expiresAt},
-                 #{now}, #{now})
+                 #{reservedCredits}, 0, 0, 'RESERVED', NULL, #{idempotencyKey}, #{requestHash},
+                 #{expiresAt}, #{now}, #{now})
             """)
     void insert(@Param("reservationNo") String reservationNo, @Param("userId") long userId,
                 @Param("sessionId") String sessionId,
                 @Param("clientMessageId") String clientMessageId,
                 @Param("jobType") String jobType, @Param("reservedCredits") long reservedCredits,
                 @Param("idempotencyKey") String idempotencyKey,
+                @Param("requestHash") String requestHash,
                 @Param("expiresAt") LocalDateTime expiresAt, @Param("now") LocalDateTime now);
 
     @Select("SELECT " + COLUMNS + " FROM qt_reservations WHERE reservation_no = #{no}")
@@ -46,6 +48,9 @@ public interface QuotaMapper {
 
     @Select("SELECT " + COLUMNS + " FROM qt_reservations WHERE idempotency_key = #{key}")
     Reservation findByKey(String key);
+
+    @Select("SELECT " + COLUMNS + " FROM qt_reservations WHERE idempotency_key = #{key} FOR SHARE")
+    Reservation findForShareByKey(String key);
 
     @Select("SELECT " + COLUMNS + """
              FROM qt_reservations
@@ -85,11 +90,13 @@ public interface QuotaMapper {
             INSERT INTO qt_usages
                 (reservation_no, outcome, prompt_tokens, completion_tokens, reasoning_tokens,
                  cached_tokens, cache_miss_tokens, llm_calls, tool_calls, web_calls, job_type,
-                 reported_at, idempotency_key, created_at)
+                 actual_credits, unbilled_credits, reported_at, idempotency_key, request_hash,
+                 created_at)
             VALUES
                 (#{reservationNo}, #{outcome}, #{promptTokens}, #{completionTokens},
                  #{reasoningTokens}, #{cachedTokens}, #{cacheMissTokens}, #{llmCalls},
-                 #{toolCalls}, #{webCalls}, #{jobType}, #{reportedAt}, #{idempotencyKey}, #{now})
+                 #{toolCalls}, #{webCalls}, #{jobType}, #{actualCredits}, #{unbilledCredits},
+                 #{reportedAt}, #{idempotencyKey}, #{requestHash}, #{now})
             """)
     void insertUsage(@Param("reservationNo") String reservationNo, @Param("outcome") String outcome,
                      @Param("promptTokens") long promptTokens,
@@ -99,12 +106,26 @@ public interface QuotaMapper {
                      @Param("cacheMissTokens") long cacheMissTokens,
                      @Param("llmCalls") int llmCalls, @Param("toolCalls") int toolCalls,
                      @Param("webCalls") int webCalls, @Param("jobType") String jobType,
+                     @Param("actualCredits") long actualCredits,
+                     @Param("unbilledCredits") long unbilledCredits,
                      @Param("reportedAt") LocalDateTime reportedAt,
                      @Param("idempotencyKey") String idempotencyKey,
+                     @Param("requestHash") String requestHash,
                      @Param("now") LocalDateTime now);
 
-    @Select("SELECT COUNT(*) FROM qt_usages WHERE idempotency_key = #{key}")
-    int countUsageByKey(String key);
+    @Select("""
+            SELECT id, reservation_no AS reservationNo, actual_credits AS actualCredits,
+                   unbilled_credits AS unbilledCredits, request_hash AS requestHash
+            FROM qt_usages WHERE idempotency_key = #{key}
+            """)
+    UsageRecord findUsageByKey(String key);
+
+    @Select("""
+            SELECT id, reservation_no AS reservationNo, actual_credits AS actualCredits,
+                   unbilled_credits AS unbilledCredits, request_hash AS requestHash
+            FROM qt_usages WHERE idempotency_key = #{key} FOR SHARE
+            """)
+    UsageRecord findUsageForShareByKey(String key);
 
     @Select("<script>SELECT " + COLUMNS + " FROM qt_reservations WHERE 1 = 1"
             + "<if test='userId != null'> AND user_id = #{userId}</if>"

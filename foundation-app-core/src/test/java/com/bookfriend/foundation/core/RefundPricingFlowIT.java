@@ -25,6 +25,7 @@ import com.bookfriend.foundation.payment.service.FulfillmentService;
 import com.bookfriend.foundation.payment.service.PaymentExceptions;
 import com.bookfriend.foundation.payment.service.PaymentService;
 import com.bookfriend.foundation.payment.service.RefundService;
+import com.bookfriend.foundation.quota.service.QuotaExceptions;
 import com.bookfriend.foundation.quota.service.QuotaService;
 import com.bookfriend.foundation.wallet.domain.CreditLot;
 import com.bookfriend.foundation.wallet.persistence.AccountMapper;
@@ -770,6 +771,101 @@ class RefundPricingFlowIT {
         assertEquals("RELEASED", quota.get(reservation.reservationNo()).status());
         assertEquals(10, wallet.account(uid).availableCredits());
         assertEquals(0, wallet.account(uid).frozenCredits());
+        assertEquals(0L, tokenLedger.imbalance());
+    }
+
+    @Test
+    void cumulativeSmallPartialRefundsClawCreditsByDelta() {
+        long uid = uid("cum1");
+        Product pack = products.create("cum-pack", "累计退款", 100, 1000);
+        Order order = orders.create(uid, pack.id(), 1, "cum-order");
+        payments.pay(uid, order.id(), "cum-pay");
+        fulfillment.runOnce();
+
+        for (int index = 1; index <= 20; index++) {
+            Refund refund = refunds.refund(uid, order.id(), 1L, "small", "cum-key-" + index);
+            assertEquals(1L, refund.amountCents());
+        }
+        CreditLot afterSmall = wallet.lotByOrder(order.id());
+        assertEquals(2L, afterSmall.refundedCredits());
+        assertEquals(98L, afterSmall.remaining());
+        assertEquals(20L, paymentRefundedCents(order.id()));
+        assertEquals(98L, wallet.account(uid).availableCredits());
+        assertEquals(OrderStatus.FULFILLED, orders.get(order.id()).status());
+
+        Refund rest = refunds.refund(uid, order.id(), null, "rest", "cum-key-rest");
+        assertEquals(980L, rest.amountCents());
+        assertEquals(OrderStatus.REFUNDED, orders.get(order.id()).status());
+        CreditLot drained = wallet.lotByOrder(order.id());
+        assertEquals(100L, drained.refundedCredits());
+        assertEquals(0L, drained.remaining());
+        assertEquals("REFUNDED", drained.status());
+        assertEquals(0L, wallet.account(uid).availableCredits());
+        assertEquals(0L, payLedger.imbalance());
+        assertEquals(0L, tokenLedger.imbalance());
+    }
+
+    @Test
+    void idempotencyKeysRejectChangedPayloads() {
+        long uid = uid("hash1");
+        Product pack = products.create("hash-pack", "幂等请求", 100, 1000);
+        Order order = orders.create(uid, pack.id(), 1, "hash-order");
+        payments.pay(uid, order.id(), "hash-pay");
+        fulfillment.runOnce();
+
+        Refund first = refunds.refund(uid, order.id(), 200L, "reason", "hash-refund");
+        assertEquals(200L, first.amountCents());
+        assertThrows(PaymentExceptions.RefundNotAllowedException.class,
+                () -> refunds.refund(uid, order.id(), 300L, "reason", "hash-refund"));
+        assertEquals(200L, paymentRefundedCents(order.id()));
+
+        var reservation = quota.reserve(uid, "hs", "hm", "chat", 100);
+        assertThrows(QuotaExceptions.QuotaConflictException.class,
+                () -> quota.reserve(uid, "hs", "hm", "chat", 200));
+        quota.release(reservation.reservationNo());
+        assertEquals(0L, payLedger.imbalance());
+        assertEquals(0L, tokenLedger.imbalance());
+    }
+
+    @Test
+    void concurrentSameReservationSettleIsIdempotentAndRejectsChangedPayload() throws Exception {
+        long uid = uid("settle1");
+        wallet.issueOrderCredits(uid, LOT_SEQ.incrementAndGet(), 1000, LocalDateTime.now(clock));
+        var reservation = quota.reserve(uid, "ss", "sm", "chat", 100);
+        String reservationNo = reservation.reservationNo();
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch go = new CountDownLatch(1);
+        List<Future<QuotaService.SettleResult>> results = new ArrayList<>();
+        for (int index = 0; index < 2; index++) {
+            results.add(pool.submit(() -> {
+                ready.countDown();
+                go.await();
+                return quota.settle(uid, usage(reservationNo, 2000, 1000, null, null));
+            }));
+        }
+        assertTrue(ready.await(5, TimeUnit.SECONDS));
+        go.countDown();
+        for (Future<QuotaService.SettleResult> result : results) {
+            QuotaService.SettleResult settled = result.get(20, TimeUnit.SECONDS);
+            assertEquals("SETTLED", settled.status());
+            assertEquals(4L, settled.actualCredits());
+            assertEquals(0L, settled.unbilledCredits());
+        }
+        pool.shutdownNow();
+
+        assertEquals(996L, wallet.account(uid).availableCredits());
+        assertEquals(0L, wallet.account(uid).frozenCredits());
+        assertEquals(1L, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM qt_usages WHERE reservation_no = ?", Long.class,
+                reservationNo));
+        assertThrows(QuotaExceptions.QuotaConflictException.class,
+                () -> quota.settle(uid, usage(reservationNo, 3000, 1000, null, null)));
+        assertEquals(996L, wallet.account(uid).availableCredits());
+        assertEquals(1L, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM qt_usages WHERE reservation_no = ?", Long.class,
+                reservationNo));
         assertEquals(0L, tokenLedger.imbalance());
     }
 

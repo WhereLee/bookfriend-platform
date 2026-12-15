@@ -18,5 +18,6 @@ public record Order(
         LocalDateTime refundedAt,
         int version,
         LocalDateTime createdAt,
-        LocalDateTime expiresAt) {
+        LocalDateTime expiresAt,
+        String requestHash) {
 }

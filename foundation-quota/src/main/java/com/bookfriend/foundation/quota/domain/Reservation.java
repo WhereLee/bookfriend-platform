@@ -6,5 +6,6 @@ public record Reservation(long id, String reservationNo, long userId, String ses
                           String clientMessageId, String jobType, long reservedCredits,
                           long actualCredits, long unbilledCredits, String status,
                           String usageJson, String idempotencyKey, LocalDateTime expiresAt,
-                          LocalDateTime settledAt, LocalDateTime createdAt) {
+                          LocalDateTime settledAt, LocalDateTime createdAt,
+                          String requestHash) {
 }

@@ -14,5 +14,6 @@ public record Refund(
         String idempotencyKey,
         LocalDateTime succeededAt,
         String failedReason,
-        LocalDateTime createdAt) {
+        LocalDateTime createdAt,
+        String requestHash) {
 }

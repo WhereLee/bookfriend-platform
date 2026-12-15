@@ -1,7 +1,6 @@
 package com.bookfriend.foundation.wallet.persistence;
 
 import java.time.LocalDateTime;
-import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -23,9 +22,6 @@ public interface TokenLedgerMapper {
 
     @Select("SELECT LAST_INSERT_ID()")
     long lastInsertId();
-
-    @Delete("DELETE FROM wlt_token_txns WHERE id = #{id}")
-    int deleteTxn(@Param("id") long id);
 
     @Insert("""
             INSERT INTO wlt_token_entries (txn_id, account_code, direction, amount_credits)
