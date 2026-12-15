@@ -2,10 +2,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+umask 077
+
 stamp=$(date +%Y%m%d-%H%M%S)
 backup_root="${BOOKFRIEND_BACKUP_DIR:-/var/backups/bookfriend}"
 out="$backup_root/$stamp"
 mkdir -p "$out"
+chmod 700 "$out"
 
 docker compose exec -T mysql sh -c '
   umask 077
@@ -15,15 +18,31 @@ docker compose exec -T mysql sh -c '
 ' | gzip > "$out/foundation.sql.gz"
 
 project="${BOOKFRIEND_COMPOSE_PROJECT:-bookfriend-platform}"
+backup_files=(foundation.sql.gz)
 for name in uploads python-data archive; do
   volume="${project}_${name}"
   if docker volume inspect "$volume" >/dev/null 2>&1; then
     docker run --rm -v "$volume:/data:ro" -v "$out:/backup" alpine:3.20 \
       tar czf "/backup/${name}.tar.gz" -C /data .
+    backup_files+=("${name}.tar.gz")
   else
     echo "skip volume $name (not found)"
   fi
 done
+
+revision=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
+cat > "$out/metadata.txt" <<EOF
+created_at=$(date -Iseconds)
+git_revision=$revision
+compose_project=$project
+files=${backup_files[*]}
+EOF
+backup_files+=(metadata.txt)
+
+(
+  cd "$out"
+  sha256sum "${backup_files[@]}" > SHA256SUMS
+)
 
 keep="${BOOKFRIEND_BACKUP_KEEP:-7}"
 mapfile -t existing < <(find "$backup_root" -mindepth 1 -maxdepth 1 -type d \
