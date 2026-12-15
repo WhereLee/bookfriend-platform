@@ -85,3 +85,38 @@ groups:
           severity: warning
         annotations:
           summary: "Expired/released reservations remain without reported usage"
+      - alert: PaymentCallbackInboxDead
+        expr: bookfriend_payment_callback_inbox_dead > 0 or increase(payment_callback_inbox_dead_total[10m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Payment callback inbox has DEAD callbacks requiring manual replay"
+      - alert: PaymentCallbackInboxBacklog
+        expr: payment_callback_inbox_oldest_age_seconds > 300
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Oldest pending payment callback is older than 5 minutes"
+      - alert: RefundUnknownAged
+        expr: bookfriend_refund_unknown_aged > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Refunds remain UNKNOWN beyond the alert threshold"
+      - alert: MockPayReconMismatch
+        expr: mockpay_recon_mismatch > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "MockPay channel reconciliation reported mismatches"
+      - alert: PaymentChannelDegraded
+        expr: increase(payment_channel_unknown_total[5m]) > 3 or increase(payment_channel_call_total{outcome="CIRCUIT_OPEN"}[5m]) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Payment channel calls are failing or the circuit breaker is open"

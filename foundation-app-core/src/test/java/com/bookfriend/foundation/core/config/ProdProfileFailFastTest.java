@@ -5,10 +5,17 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.bookfriend.foundation.core.internal.InternalHmacFilter;
+import com.bookfriend.foundation.payment.channel.ChannelNotifyUrlResolver;
+import com.bookfriend.foundation.payment.channel.HttpMockPaymentChannelClient;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.time.Clock;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.mock.env.MockEnvironment;
+import tools.jackson.databind.json.JsonMapper;
 
 
 
@@ -138,5 +145,92 @@ class ProdProfileFailFastTest {
     void internalFilterKeepsDirectPassOutsideProd() {
         MockEnvironment dev = new MockEnvironment();
         assertThatCode(() -> new InternalHmacFilter("", dev)).doesNotThrowAnyException();
+    }
+
+    private static ApplicationContextRunner httpChannelRunner() {
+        return prodRunner()
+                .withBean(JsonMapper.class, () -> JsonMapper.builder().build())
+                .withBean(MeterRegistry.class, SimpleMeterRegistry::new)
+                .withBean(Clock.class, Clock::systemUTC)
+                .withUserConfiguration(HttpMockPaymentChannelClient.class);
+    }
+
+    @Test
+    void channelNotifyUrlResolverFailsFastInProdWithoutCallbackUrl() {
+        MockEnvironment prod = new MockEnvironment();
+        prod.setActiveProfiles("prod");
+        assertThatThrownBy(() -> new ChannelNotifyUrlResolver(prod, ""))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("BOOKFRIEND_PAYMENT_CALLBACK_URL");
+        assertThatThrownBy(() -> new ChannelNotifyUrlResolver(prod, "   "))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("BOOKFRIEND_PAYMENT_CALLBACK_URL");
+        assertThatThrownBy(() -> new ChannelNotifyUrlResolver(prod, null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("BOOKFRIEND_PAYMENT_CALLBACK_URL");
+
+        MockEnvironment dev = new MockEnvironment();
+        assertThat(new ChannelNotifyUrlResolver(dev, "").resolve())
+                .isEqualTo("http://127.0.0.1:8081/api/payments/mock/callback");
+        MockEnvironment local = new MockEnvironment();
+        local.setProperty("local.server.port", "18081");
+        assertThat(new ChannelNotifyUrlResolver(local, "").resolve())
+                .isEqualTo("http://127.0.0.1:18081/api/payments/mock/callback");
+        assertThat(new ChannelNotifyUrlResolver(dev,
+                "http://commerce-core:8081/api/payments/mock/callback").resolve())
+                .isEqualTo("http://commerce-core:8081/api/payments/mock/callback");
+    }
+
+    @Test
+    void httpChannelClientFailsFastInProdWithoutUsableChannelSecret() {
+        for (String secret : List.of("", "dev-only-payment-channel-secret-change-me-0123456789abcdef",
+                "dev-secret", "change-me", "DEV-ONLY-0123456789")) {
+            httpChannelRunner()
+                    .withPropertyValues("bookfriend.payment.channel.secret=" + secret)
+                    .run(context -> {
+                        assertThat(context).hasFailed();
+                        Throwable root = NestedExceptionUtils.getMostSpecificCause(
+                                context.getStartupFailure());
+                        assertThat(root).isInstanceOf(IllegalStateException.class)
+                                .hasMessageContaining("BOOKFRIEND_PAYMENT_CHANNEL_SECRET");
+                    });
+        }
+    }
+
+    @Test
+    void httpChannelClientStartsInProdWithStrongChannelSecret() {
+        httpChannelRunner()
+                .withPropertyValues("bookfriend.payment.channel.secret=" + PROD_SECRET)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(HttpMockPaymentChannelClient.class);
+                });
+    }
+
+    @Test
+    void httpChannelClientKeepsDevDefaultsOutsideProd() {
+        new ApplicationContextRunner()
+                .withBean(JsonMapper.class, () -> JsonMapper.builder().build())
+                .withBean(MeterRegistry.class, SimpleMeterRegistry::new)
+                .withBean(Clock.class, Clock::systemUTC)
+                .withUserConfiguration(HttpMockPaymentChannelClient.class)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(HttpMockPaymentChannelClient.class);
+                });
+    }
+
+    @Test
+    void httpChannelClientIsAbsentInInProcessMode() {
+        new ApplicationContextRunner()
+                .withBean(JsonMapper.class, () -> JsonMapper.builder().build())
+                .withBean(MeterRegistry.class, SimpleMeterRegistry::new)
+                .withBean(Clock.class, Clock::systemUTC)
+                .withUserConfiguration(HttpMockPaymentChannelClient.class)
+                .withPropertyValues("bookfriend.payment.channel.mode=inprocess")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).doesNotHaveBean(HttpMockPaymentChannelClient.class);
+                });
     }
 }

@@ -8,6 +8,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -37,10 +38,17 @@ public class PaymentQueryController {
     }
 
     @PostMapping("/{paymentNo}/mock-confirm")
-    public PaymentController.PaymentView mockConfirm(@PathVariable String paymentNo,
-                                                     Authentication authentication) {
+    public PaymentController.PaymentView mockConfirm(
+            @PathVariable String paymentNo,
+            @RequestBody(required = false) MockConfirmRequest body,
+            Authentication authentication) {
+        String result = body == null ? "SUCCESS" : body.result();
+        String reason = body == null ? null : body.reason();
         return PaymentController.PaymentView.from(
-                payments.confirmMock(CurrentUser.id(authentication), paymentNo));
+                payments.confirmMock(CurrentUser.id(authentication), paymentNo, result, reason));
+    }
+
+    public record MockConfirmRequest(String result, String reason) {
     }
 
     public record PaymentPageView(List<PaymentController.PaymentView> items, int page, int size,

@@ -43,6 +43,47 @@ class ApplicationConfigYamlTest {
                 .isEqualTo("${BOOKFRIEND_INTERNAL_AUTH_SECRET:}");
         assertThat(yaml.getProperty("bookfriend.payment.mock-callback.secret"))
                 .isEqualTo("${BOOKFRIEND_PAYMENT_CALLBACK_SECRET:}");
+        assertThat(yaml.getProperty("bookfriend.payment.channel.secret"))
+                .isEqualTo("${BOOKFRIEND_PAYMENT_CHANNEL_SECRET:}");
+        assertThat(yaml.getProperty("bookfriend.payment.channel.callback-url"))
+                .isEqualTo("${BOOKFRIEND_PAYMENT_CALLBACK_URL:}");
+    }
+
+    @Test
+    void baseYamlWiresPaymentChannelCallbackRefundAndReconSettings() throws Exception {
+        PropertySource<?> yaml = load("application.yml");
+        assertThat(yaml.getProperty("bookfriend.payment.channel.mode"))
+                .isEqualTo("${BOOKFRIEND_PAYMENT_CHANNEL_MODE:http}");
+        assertThat(yaml.getProperty("bookfriend.payment.channel.base-url"))
+                .isEqualTo("${BOOKFRIEND_PAYMENT_CHANNEL_BASE_URL:http://mock-payment:8091}");
+        assertThat(yaml.getProperty("bookfriend.payment.channel.secret"))
+                .isEqualTo("${BOOKFRIEND_PAYMENT_CHANNEL_SECRET:"
+                        + "dev-only-payment-channel-secret-change-me-0123456789abcdef}");
+        assertThat(yaml.getProperty("bookfriend.payment.channel.callback-url"))
+                .isEqualTo("${BOOKFRIEND_PAYMENT_CALLBACK_URL:}");
+        assertThat(String.valueOf(yaml.getProperty("bookfriend.payment.callback-wait-ms")))
+                .isEqualTo("${BOOKFRIEND_PAYMENT_CALLBACK_WAIT_MS:2000}");
+        assertThat(String.valueOf(yaml.getProperty("bookfriend.payment.callback.poll-ms")))
+                .isEqualTo("${BOOKFRIEND_PAYMENT_CALLBACK_POLL_MS:250}");
+        assertThat(String.valueOf(yaml.getProperty("bookfriend.payment.callback.max-attempts")))
+                .isEqualTo("${BOOKFRIEND_PAYMENT_CALLBACK_MAX_ATTEMPTS:5}");
+        assertThat(String.valueOf(
+                yaml.getProperty("bookfriend.payment.channel-sync.poll-ms")))
+                .isEqualTo("${BOOKFRIEND_PAYMENT_CHANNEL_SYNC_POLL_MS:5000}");
+        assertThat(String.valueOf(
+                yaml.getProperty("bookfriend.payment.refund.dispatch-poll-ms")))
+                .isEqualTo("${BOOKFRIEND_REFUND_DISPATCH_POLL_MS:1000}");
+        assertThat(String.valueOf(yaml.getProperty("bookfriend.payment.refund.query-poll-ms")))
+                .isEqualTo("${BOOKFRIEND_REFUND_QUERY_POLL_MS:1000}");
+        assertThat(String.valueOf(
+                yaml.getProperty("bookfriend.payment.refund.query-interval-ms")))
+                .isEqualTo("${BOOKFRIEND_REFUND_QUERY_INTERVAL_MS:2000}");
+        assertThat(yaml.getProperty("bookfriend.mockpay-recon.cron"))
+                .isEqualTo("${BOOKFRIEND_MOCKPAY_RECON_CRON:0 30 2 * * *}");
+        assertThat(String.valueOf(yaml.getProperty("bookfriend.mockpay-recon.lookback-hours")))
+                .isEqualTo("${BOOKFRIEND_MOCKPAY_RECON_LOOKBACK_HOURS:24}");
+        assertThat(yaml.getProperty("bookfriend.mockpay-recon.legacy-cutoff"))
+                .isEqualTo("${BOOKFRIEND_MOCKPAY_RECON_LEGACY_CUTOFF:}");
     }
 
     @Test

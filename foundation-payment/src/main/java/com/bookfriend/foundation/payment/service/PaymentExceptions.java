@@ -34,4 +34,16 @@ public final class PaymentExceptions {
             super(message);
         }
     }
+
+    public static class PaymentChannelUnavailableException extends RuntimeException {
+        public PaymentChannelUnavailableException(String message) {
+            super(message);
+        }
+    }
+
+    public static class RefundConflictException extends RuntimeException {
+        public RefundConflictException(String message) {
+            super(message);
+        }
+    }
 }

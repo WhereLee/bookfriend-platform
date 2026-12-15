@@ -45,3 +45,109 @@ tests:
               severity: critical
             exp_annotations:
               summary: "Quota usage was recorded as unbilled in the last 10 minutes"
+
+  - interval: 1m
+    input_series:
+      - series: "bookfriend_payment_callback_inbox_dead"
+        values: "0 0 1 1 1 0 0"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: PaymentCallbackInboxDead
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Payment callback inbox has DEAD callbacks requiring manual replay"
+      - eval_time: 5m
+        alertname: PaymentCallbackInboxDead
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: "payment_callback_inbox_dead_total"
+        values: "0 0 0 0 0 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: PaymentCallbackInboxDead
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Payment callback inbox has DEAD callbacks requiring manual replay"
+
+  - interval: 1m
+    input_series:
+      - series: "payment_callback_inbox_oldest_age_seconds"
+        values: "0 0 0 0 0 0 301 301 301 301 301 301 301 0 0"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: PaymentCallbackInboxBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Oldest pending payment callback is older than 5 minutes"
+      - eval_time: 14m
+        alertname: PaymentCallbackInboxBacklog
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: "bookfriend_refund_unknown_aged"
+        values: "0 0 0 1 1 1 1 0 0"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: RefundUnknownAged
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Refunds remain UNKNOWN beyond the alert threshold"
+      - eval_time: 8m
+        alertname: RefundUnknownAged
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: "mockpay_recon_mismatch"
+        values: "0 0 2 2 2 0 0"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: MockPayReconMismatch
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "MockPay channel reconciliation reported mismatches"
+      - eval_time: 6m
+        alertname: MockPayReconMismatch
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: "payment_channel_call_total{operation=\"confirmPayment\",outcome=\"CIRCUIT_OPEN\"}"
+        values: "0 0 0 0 1 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: PaymentChannelDegraded
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              operation: confirmPayment
+              outcome: CIRCUIT_OPEN
+            exp_annotations:
+              summary: "Payment channel calls are failing or the circuit breaker is open"
+
+  - interval: 1m
+    input_series:
+      - series: "payment_channel_unknown_total{operation=\"createPayment\"}"
+        values: "0 0 0 0 0 0 1 2 3 4 5 5 5 5"
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: PaymentChannelDegraded
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              operation: createPayment
+            exp_annotations:
+              summary: "Payment channel calls are failing or the circuit breaker is open"

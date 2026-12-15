@@ -97,6 +97,10 @@ services:
       SPRING_DATASOURCE_USERNAME: bookfriend
       SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:-bookfriend_dev}
       BOOKFRIEND_INTERNAL_AUTH_SECRET: ${BOOKFRIEND_INTERNAL_AUTH_SECRET:-dev-secret}
+      BOOKFRIEND_PAYMENT_CHANNEL_BASE_URL: http://mock-payment:8091
+      BOOKFRIEND_PAYMENT_CALLBACK_URL: ${BOOKFRIEND_PAYMENT_CALLBACK_URL:-http://commerce-core:8081/api/payments/mock/callback}
+      BOOKFRIEND_PAYMENT_CHANNEL_SECRET: ${BOOKFRIEND_PAYMENT_CHANNEL_SECRET:-dev-only-payment-channel-secret-change-me-0123456789abcdef}
+      BOOKFRIEND_PAYMENT_CALLBACK_SECRET: ${BOOKFRIEND_PAYMENT_CALLBACK_SECRET:-dev-only-payment-callback-secret-change-me-0123456789abcdef}
       SPRING_KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
       BOOKFRIEND_MQ_ENABLED: ${BOOKFRIEND_MQ_ENABLED:-true}
       BOOKFRIEND_ARCHIVE_DIR: /data/archive
@@ -111,6 +115,36 @@ services:
       mysql:
         condition: service_healthy
       redis:
+        condition: service_healthy
+
+  mock-payment:
+    profiles: ["apps"]
+    logging: *default-logging
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        APP_JAR: foundation-app-mockpay/target/foundation-app-mockpay-0.1.0-SNAPSHOT-exec.jar
+    mem_limit: 512m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8091/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 40s
+    stop_grace_period: 30s
+    environment:
+      TZ: Asia/Shanghai
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/foundation?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+      SPRING_DATASOURCE_USERNAME: bookfriend
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:-bookfriend_dev}
+      BOOKFRIEND_PAYMENT_CHANNEL_SECRET: ${BOOKFRIEND_PAYMENT_CHANNEL_SECRET:-dev-only-payment-channel-secret-change-me-0123456789abcdef}
+      BOOKFRIEND_PAYMENT_CALLBACK_SECRET: ${BOOKFRIEND_PAYMENT_CALLBACK_SECRET:-dev-only-payment-callback-secret-change-me-0123456789abcdef}
+      BOOKFRIEND_MOCKPAY_TEST_MODE: ${BOOKFRIEND_MOCKPAY_TEST_MODE:-false}
+      BOOKFRIEND_MOCKPAY_CALLBACK_MAX_ATTEMPTS: ${BOOKFRIEND_MOCKPAY_CALLBACK_MAX_ATTEMPTS:-6}
+    depends_on:
+      mysql:
         condition: service_healthy
 
   quota-gateway:

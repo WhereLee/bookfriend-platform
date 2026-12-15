@@ -1,8 +1,10 @@
 package com.bookfriend.foundation.core.payment;
 
 import com.bookfriend.foundation.payment.service.PaymentService;
+import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -32,5 +34,15 @@ public class AdminPaymentController {
     @GetMapping("/{paymentNo}")
     public PaymentController.PaymentView get(@PathVariable String paymentNo) {
         return PaymentController.PaymentView.from(payments.get(paymentNo));
+    }
+
+    @PostMapping("/{paymentNo}/sync")
+    public PaymentController.PaymentView syncFromChannel(@PathVariable String paymentNo) {
+        return PaymentController.PaymentView.from(payments.syncFromChannel(paymentNo));
+    }
+
+    @PostMapping("/channel-sync/run")
+    public Map<String, Integer> runChannelSync() {
+        return Map.of("processed", payments.syncChannelPayments());
     }
 }

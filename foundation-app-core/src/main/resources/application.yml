@@ -1,6 +1,9 @@
 spring:
   application:
     name: commerce-core
+  flyway:
+    baseline-on-migrate: true
+    baseline-version: 0
   jackson:
     time-zone: Asia/Shanghai
   lifecycle:
@@ -100,9 +103,45 @@ bookfriend:
     refund-window-hours: ${BOOKFRIEND_REFUND_WINDOW_HOURS:168}
     timeout-minutes: ${BOOKFRIEND_PAYMENT_TIMEOUT_MINUTES:15}
     timeout-poll-ms: 30000
+    callback-wait-ms: ${BOOKFRIEND_PAYMENT_CALLBACK_WAIT_MS:2000}
     mock-callback:
       secret: ${BOOKFRIEND_PAYMENT_CALLBACK_SECRET:dev-only-payment-callback-secret-change-me-0123456789abcdef}
       max-skew-seconds: ${BOOKFRIEND_PAYMENT_CALLBACK_MAX_SKEW_SECONDS:300}
+    channel:
+      mode: ${BOOKFRIEND_PAYMENT_CHANNEL_MODE:http}
+      base-url: ${BOOKFRIEND_PAYMENT_CHANNEL_BASE_URL:http://mock-payment:8091}
+      secret: ${BOOKFRIEND_PAYMENT_CHANNEL_SECRET:dev-only-payment-channel-secret-change-me-0123456789abcdef}
+      callback-url: ${BOOKFRIEND_PAYMENT_CALLBACK_URL:}
+      connect-timeout-ms: ${BOOKFRIEND_PAYMENT_CHANNEL_CONNECT_TIMEOUT_MS:2000}
+      read-timeout-ms: ${BOOKFRIEND_PAYMENT_CHANNEL_READ_TIMEOUT_MS:5000}
+      max-attempts: ${BOOKFRIEND_PAYMENT_CHANNEL_MAX_ATTEMPTS:2}
+      circuit-window-size: ${BOOKFRIEND_PAYMENT_CHANNEL_CIRCUIT_WINDOW_SIZE:20}
+      circuit-failure-threshold: ${BOOKFRIEND_PAYMENT_CHANNEL_CIRCUIT_FAILURE_THRESHOLD:5}
+      circuit-open-ms: ${BOOKFRIEND_PAYMENT_CHANNEL_CIRCUIT_OPEN_MS:30000}
+    callback:
+      poll-ms: ${BOOKFRIEND_PAYMENT_CALLBACK_POLL_MS:250}
+      batch-size: ${BOOKFRIEND_PAYMENT_CALLBACK_BATCH_SIZE:50}
+      lease-seconds: ${BOOKFRIEND_PAYMENT_CALLBACK_LEASE_SECONDS:30}
+      max-attempts: ${BOOKFRIEND_PAYMENT_CALLBACK_MAX_ATTEMPTS:5}
+      retry-base-ms: ${BOOKFRIEND_PAYMENT_CALLBACK_RETRY_BASE_MS:1000}
+      retry-max-ms: ${BOOKFRIEND_PAYMENT_CALLBACK_RETRY_MAX_MS:60000}
+      nonce-retention-seconds: ${BOOKFRIEND_PAYMENT_CALLBACK_NONCE_RETENTION_SECONDS:600}
+      test-hook: ${BOOKFRIEND_PAYMENT_CALLBACK_TEST_HOOK:}
+    refund:
+      dispatch-poll-ms: ${BOOKFRIEND_REFUND_DISPATCH_POLL_MS:1000}
+      query-poll-ms: ${BOOKFRIEND_REFUND_QUERY_POLL_MS:1000}
+      query-interval-ms: ${BOOKFRIEND_REFUND_QUERY_INTERVAL_MS:2000}
+      query-max-backoff-ms: ${BOOKFRIEND_REFUND_QUERY_MAX_BACKOFF_MS:60000}
+      lease-seconds: ${BOOKFRIEND_REFUND_LEASE_SECONDS:30}
+      unknown-alert-after-minutes: ${BOOKFRIEND_REFUND_UNKNOWN_ALERT_AFTER_MINUTES:10}
+      wait-ms: ${BOOKFRIEND_REFUND_WAIT_MS:2000}
+    channel-sync:
+      poll-ms: ${BOOKFRIEND_PAYMENT_CHANNEL_SYNC_POLL_MS:5000}
+      batch-size: ${BOOKFRIEND_PAYMENT_CHANNEL_SYNC_BATCH_SIZE:50}
+  mockpay-recon:
+    cron: "${BOOKFRIEND_MOCKPAY_RECON_CRON:0 30 2 * * *}"
+    lookback-hours: ${BOOKFRIEND_MOCKPAY_RECON_LOOKBACK_HOURS:24}
+    legacy-cutoff: ${BOOKFRIEND_MOCKPAY_RECON_LEGACY_CUTOFF:}
   outbox:
     poll-ms: 2000
   mq:

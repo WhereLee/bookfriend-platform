@@ -26,6 +26,7 @@
     <module>foundation-payment</module>
     <module>foundation-flashsale</module>
     <module>foundation-quota</module>
+    <module>foundation-app-mockpay</module>
     <module>foundation-app-core</module>
     <module>foundation-app-gateway</module>
     <module>foundation-contract</module>

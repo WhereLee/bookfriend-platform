@@ -6,6 +6,7 @@ import com.bookfriend.foundation.common.ApiError;
 import com.bookfriend.foundation.common.ErrorCode;
 import com.bookfriend.foundation.flashsale.service.FlashSaleExceptions;
 import com.bookfriend.foundation.order.service.OrderExceptions;
+import com.bookfriend.foundation.payment.callback.PaymentCallbackExceptions;
 import com.bookfriend.foundation.payment.service.PaymentExceptions;
 import com.bookfriend.foundation.quota.service.QuotaExceptions;
 import com.bookfriend.foundation.wallet.service.WalletExceptions;
@@ -16,7 +17,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.TransientDataAccessException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -161,6 +165,31 @@ public class ApiExceptionHandler {
             PaymentExceptions.InvalidCallbackSignatureException error, HttpServletRequest request) {
         return error(HttpStatus.UNAUTHORIZED, ErrorCode.UNAUTHORIZED, "回调签名校验失败",
                 error.getMessage(), request);
+    }
+
+    @ExceptionHandler(PaymentCallbackExceptions.CallbackStorageUnavailableException.class)
+    public ResponseEntity<ApiError> callbackStorageUnavailable(
+            PaymentCallbackExceptions.CallbackStorageUnavailableException error,
+            HttpServletRequest request) {
+        return error(HttpStatus.SERVICE_UNAVAILABLE, ErrorCode.UNAVAILABLE, "回调存储暂不可用",
+                error.getMessage(), request);
+    }
+
+    @ExceptionHandler(PaymentExceptions.PaymentChannelUnavailableException.class)
+    public ResponseEntity<ApiError> paymentChannelUnavailable(
+            PaymentExceptions.PaymentChannelUnavailableException error,
+            HttpServletRequest request) {
+        return error(HttpStatus.SERVICE_UNAVAILABLE, ErrorCode.UNAVAILABLE, "支付渠道暂不可用",
+                error.getMessage(), request);
+    }
+
+    @ExceptionHandler({DataAccessResourceFailureException.class, TransientDataAccessException.class})
+    public ResponseEntity<ApiError> storageUnavailable(DataAccessException error,
+                                                       HttpServletRequest request) {
+        log.warn("storage unavailable request_id={} error={}", requestId(request),
+                error.getClass().getSimpleName());
+        return error(HttpStatus.SERVICE_UNAVAILABLE, ErrorCode.UNAVAILABLE, "存储暂不可用",
+                "请稍后重试", request);
     }
 
     @ExceptionHandler(WalletExceptions.InsufficientCreditsException.class)

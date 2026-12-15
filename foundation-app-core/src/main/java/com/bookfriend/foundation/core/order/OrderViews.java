@@ -84,22 +84,28 @@ public final class OrderViews {
     public record PaymentView(long id, String paymentNo, long amountCents, long refundedCents,
                               String channel, String status, String externalTxnId,
                               LocalDateTime succeededAt, String failedReason,
-                              LocalDateTime createdAt) {
+                              LocalDateTime createdAt, String channelPaymentNo,
+                              String channelPayUrl, String channelStatus) {
         static PaymentView from(Payment payment) {
             return new PaymentView(payment.id(), payment.paymentNo(), payment.amountCents(),
                     payment.refundedCents(), payment.channel(), payment.status().name(),
                     payment.externalTxnId(), payment.succeededAt(), payment.failedReason(),
-                    payment.createdAt());
+                    payment.createdAt(), payment.channelPaymentNo(), payment.channelPayUrl(),
+                    payment.channelStatus());
         }
     }
 
     public record RefundView(long id, String refundNo, long paymentId, long amountCents,
                              String reason, String status, LocalDateTime succeededAt,
-                             String failedReason, LocalDateTime createdAt) {
+                             String failedReason, LocalDateTime createdAt,
+                             String channelRefundNo, String channelStatus,
+                             LocalDateTime channelCompletedAt, String lastError) {
         static RefundView from(Refund refund) {
             return new RefundView(refund.id(), refund.refundNo(), refund.paymentId(),
                     refund.amountCents(), refund.reason(), refund.status().name(),
-                    refund.succeededAt(), refund.failedReason(), refund.createdAt());
+                    refund.succeededAt(), refund.failedReason(), refund.createdAt(),
+                    refund.channelRefundNo(), refund.channelStatus(),
+                    refund.channelCompletedAt(), refund.lastError());
         }
     }
 

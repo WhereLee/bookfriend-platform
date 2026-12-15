@@ -1,0 +1,72 @@
+spring:
+  application:
+    name: mock-payment
+  jackson:
+    time-zone: Asia/Shanghai
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  datasource:
+    hikari:
+      connection-timeout: 5000
+  flyway:
+    locations: classpath:db/mockpay-migration
+    table: flyway_schema_history_mockpay
+    baseline-on-migrate: true
+    baseline-version: 0
+
+server:
+  port: 8091
+  shutdown: graceful
+
+logging:
+  pattern:
+    level: "%5p [%X{requestId:-}] [%X{traceId:-}/%X{spanId:-}]"
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,db
+
+mybatis:
+  configuration:
+    arg-name-based-constructor-auto-mapping: true
+
+bookfriend:
+  scheduling:
+    pool-size: 4
+    await-termination-seconds: 20
+  channel:
+    api-secret: ${BOOKFRIEND_PAYMENT_CHANNEL_SECRET:dev-only-payment-channel-secret-change-me-0123456789abcdef}
+    callback-secret: ${BOOKFRIEND_PAYMENT_CALLBACK_SECRET:dev-only-payment-callback-secret-change-me-0123456789abcdef}
+    max-skew-seconds: 300
+    pay-url-base: ${BOOKFRIEND_MOCKPAY_PAY_URL_BASE:http://mock-payment:8091}
+    test-mode: ${BOOKFRIEND_MOCKPAY_TEST_MODE:false}
+    callback:
+      poll-ms: 200
+      batch-size: 50
+      lease-seconds: 30
+      max-attempts: ${BOOKFRIEND_MOCKPAY_CALLBACK_MAX_ATTEMPTS:6}
+      retry-base-ms: 1000
+      retry-max-ms: 30000
+      connect-timeout-ms: 2000
+      read-timeout-ms: 5000
+    refund:
+      auto-complete: true
+      completion-delay-ms: 1000
+      completion-poll-ms: 300
+    payment:
+      expire-poll-ms: 5000
+    nonce:
+      ttl-seconds: 600
+      cleanup-poll-ms: 60000
+    metrics-poll-ms: 1000

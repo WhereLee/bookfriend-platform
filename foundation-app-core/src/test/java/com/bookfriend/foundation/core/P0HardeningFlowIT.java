@@ -5,15 +5,19 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.bookfriend.foundation.account.domain.User;
 import com.bookfriend.foundation.account.service.AccountService;
 import com.bookfriend.foundation.catalog.domain.Product;
 import com.bookfriend.foundation.catalog.service.ProductService;
+import com.bookfriend.foundation.core.payment.InProcessPaymentChannelClient;
+import com.bookfriend.foundation.core.payment.PaymentTestSupport;
 import com.bookfriend.foundation.core.recon.ReconService;
 import com.bookfriend.foundation.order.domain.Order;
 import com.bookfriend.foundation.order.domain.OrderStatus;
 import com.bookfriend.foundation.order.service.OrderService;
+import com.bookfriend.foundation.payment.callback.PaymentCallbackInboxWorker;
 import com.bookfriend.foundation.payment.domain.Payment;
 import com.bookfriend.foundation.payment.domain.Refund;
 import com.bookfriend.foundation.payment.domain.RefundStatus;
@@ -30,6 +34,7 @@ import com.bookfriend.foundation.wallet.persistence.PayLedgerMapper;
 import com.bookfriend.foundation.wallet.persistence.TokenLedgerMapper;
 import com.bookfriend.foundation.wallet.service.WalletService;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -40,6 +45,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -47,6 +53,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
@@ -119,6 +126,20 @@ class P0HardeningFlowIT {
 
     @Autowired
     private Clock clock;
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private InProcessPaymentChannelClient channel;
+
+    @Autowired
+    private PaymentCallbackInboxWorker inboxWorker;
+
+    @AfterEach
+    void resetChannel() {
+        channel.reset();
+    }
 
     @Test
     void createIntentAndConfirmMockConcurrentlyNeverDeadlocksOrDuplicatesActivePayments()
@@ -387,7 +408,7 @@ class P0HardeningFlowIT {
     }
 
     @Test
-    void lateSuccessClosesNewerActiveIntentAndRejectsDuplicateExternalTxn() {
+    void lateSuccessClosesNewerActiveIntentAndRejectsDuplicateExternalTxn() throws Exception {
         User user = accounts.register("p0lateuser", "Password123", "p0lateuser");
         Product pack = products.create("p0-late-pack", "P0 迟到支付包", 100, 1000);
         Order order = orders.create(user.id(), pack.id(), 1, "p0-late-order");
@@ -401,33 +422,65 @@ class P0HardeningFlowIT {
         assertEquals("INITIATED", second.status().name());
 
         String externalA = "MOCK-LATE-A-" + UUID.randomUUID();
-        var firstNameResult = paymentService.applyCallback(new PaymentService.CallbackCommand(
-                first.paymentNo(), externalA, 1000, "SUCCESS", null), "a".repeat(64), "sig");
-        assertFalse(firstNameResult.lateRefund());
+        channel.simulatePaymentSuccess(first.paymentNo(), externalA);
+        PaymentTestSupport.awaitInbox("late success A processed", inboxWorker,
+                () -> "PROCESSED".equals(PaymentTestSupport.inboxStatus(jdbc, first.paymentNo(),
+                        externalA))
+                        && "SUCCEEDED".equals(PaymentTestSupport.paymentStatus(jdbc,
+                        first.paymentNo())));
         assertEquals(OrderStatus.PAID, orders.get(order.id()).status());
         assertEquals("SUCCEEDED", paymentService.get(first.paymentNo()).status().name());
         assertEquals("CLOSED", paymentService.get(second.paymentNo()).status().name());
+        assertEquals(0L, PaymentTestSupport.scalar(jdbc,
+                "SELECT COUNT(*) FROM pay_refunds WHERE order_id = ?", order.id()));
         assertThrows(PaymentExceptions.PaymentConflictException.class,
                 () -> paymentService.confirmMock(user.id(), second.paymentNo()));
 
         String externalB = "MOCK-LATE-B-" + UUID.randomUUID();
-        var secondResult = paymentService.applyCallback(new PaymentService.CallbackCommand(
-                second.paymentNo(), externalB, 1000, "SUCCESS", null), "b".repeat(64), "sig");
-        assertTrue(secondResult.lateRefund());
+        channel.simulatePaymentSuccess(second.paymentNo(), externalB);
+        PaymentTestSupport.awaitInbox("late success B processed", inboxWorker,
+                () -> "PROCESSED".equals(PaymentTestSupport.inboxStatus(jdbc, second.paymentNo(),
+                        externalB))
+                        && "SUCCEEDED".equals(PaymentTestSupport.paymentStatus(jdbc,
+                        second.paymentNo())));
+        PaymentTestSupport.await("late refund B completes asynchronously", () -> {
+            long refunded = PaymentTestSupport.scalar(jdbc,
+                    "SELECT refunded_cents FROM pay_payments WHERE payment_no = ?",
+                    second.paymentNo());
+            long succeeded = PaymentTestSupport.scalar(jdbc, """
+                    SELECT COUNT(*) FROM pay_refunds
+                    WHERE order_id = ? AND status = 'SUCCEEDED'
+                    """, order.id());
+            return refunded == 1000L && succeeded == 1L;
+        });
         Payment refundedSecond = paymentService.get(second.paymentNo());
         assertEquals("SUCCEEDED", refundedSecond.status().name());
         assertEquals(1000L, refundedSecond.refundedCents());
         assertEquals(0L, paymentService.get(first.paymentNo()).refundedCents());
+        assertEquals(OrderStatus.PAID, orders.get(order.id()).status());
+        assertEquals(1000L, PaymentTestSupport.scalar(jdbc, """
+                SELECT COALESCE(SUM(refunded_cents), 0) FROM pay_payments WHERE order_id = ?
+                """, order.id()));
+        assertEquals("LATE_PAYMENT_AUTO_REFUND", jdbc.queryForObject("""
+                SELECT reason FROM pay_refunds WHERE order_id = ? AND status = 'SUCCEEDED'
+                """, String.class, order.id()));
         assertEquals(0L, payLedger.imbalance());
+        assertEquals(0L, tokenLedger.imbalance());
 
         Product otherPack = products.create("p0-callback-pack", "P0 回调流水包", 10, 100);
         Order otherOrder = orders.create(user.id(), otherPack.id(), 1, "p0-callback-order");
         Payment otherPayment = paymentService.createIntent(user.id(), otherOrder.id(),
                 "p0-callback-intent");
-        assertThrows(PaymentExceptions.PaymentConflictException.class,
-                () -> paymentService.applyCallback(new PaymentService.CallbackCommand(
-                        otherPayment.paymentNo(), externalA, 100, "FAILED", "duplicate"),
-                        "c".repeat(64), "sig2"));
+        String crossBody = new String(channel.buildCallbackPayload(otherPayment.paymentNo(),
+                externalA, 100, "FAILED", "duplicate"), StandardCharsets.UTF_8);
+        PaymentTestSupport.callback(mvc, crossBody, PaymentTestSupport.newNonce(),
+                        PaymentTestSupport.CALLBACK_SECRET)
+                .andExpect(status().isConflict());
+        assertEquals("INITIATED", paymentService.get(otherPayment.paymentNo()).status().name());
+        assertEquals(OrderStatus.PENDING_PAYMENT, orders.get(otherOrder.id()).status());
+        assertEquals(0L, PaymentTestSupport.scalar(jdbc,
+                "SELECT COUNT(*) FROM pay_callbacks WHERE payment_no = ?",
+                otherPayment.paymentNo()));
     }
 
     private void awaitFulfilled(long orderId) {

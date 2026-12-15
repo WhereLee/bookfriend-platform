@@ -6,3 +6,6 @@ bookfriend:
   payment:
     mock-callback:
       secret: ${BOOKFRIEND_PAYMENT_CALLBACK_SECRET:}
+    channel:
+      secret: ${BOOKFRIEND_PAYMENT_CHANNEL_SECRET:}
+      callback-url: ${BOOKFRIEND_PAYMENT_CALLBACK_URL:}

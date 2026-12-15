@@ -2,6 +2,7 @@ package com.bookfriend.foundation.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -11,12 +12,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.bookfriend.foundation.catalog.domain.Product;
 import com.bookfriend.foundation.catalog.service.ProductService;
-import com.bookfriend.foundation.common.HmacSigner;
 import com.bookfriend.foundation.common.audit.AuditMapper;
+import com.bookfriend.foundation.core.payment.InProcessPaymentChannelClient;
+import com.bookfriend.foundation.core.payment.PaymentTestSupport;
 import com.bookfriend.foundation.order.domain.Order;
 import com.bookfriend.foundation.order.domain.OrderStatus;
 import com.bookfriend.foundation.order.service.OrderExceptions;
 import com.bookfriend.foundation.order.service.OrderService;
+import com.bookfriend.foundation.payment.callback.PaymentCallbackInboxWorker;
 import com.bookfriend.foundation.payment.domain.Payment;
 import com.bookfriend.foundation.payment.domain.PaymentStatus;
 import com.bookfriend.foundation.payment.service.FulfillmentService;
@@ -29,6 +32,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -38,8 +42,10 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -60,8 +66,7 @@ import org.testcontainers.mysql.MySQLContainer;
 @Testcontainers
 class PurchaseFlowIT {
 
-    static final String CALLBACK_SECRET = "test-payment-callback-secret-0123456789";
-    static final String CALLBACK_TARGET = "/api/payments/mock/callback";
+    static final String CALLBACK_SECRET = PaymentTestSupport.CALLBACK_SECRET;
     static final Path UPLOAD_DIR;
     static final Path ARCHIVE_DIR;
 
@@ -103,6 +108,12 @@ class PurchaseFlowIT {
     private PaymentService payments;
 
     @Autowired
+    private InProcessPaymentChannelClient channel;
+
+    @Autowired
+    private PaymentCallbackInboxWorker inboxWorker;
+
+    @Autowired
     private com.bookfriend.foundation.core.ops.ArchiveService archiveService;
 
     @Autowired
@@ -119,6 +130,14 @@ class PurchaseFlowIT {
 
     @Autowired
     private AuditMapper audit;
+
+    @Autowired
+    private Clock clock;
+
+    @AfterEach
+    void resetChannel() {
+        channel.reset();
+    }
 
     @Test
     void purchaseLifecycle() throws Exception {
@@ -140,6 +159,8 @@ class PurchaseFlowIT {
 
         String paid = postJson("/api/orders/" + orderId + "/payments", alice, "p-1", "");
         assertEquals("SUCCEEDED", JsonPath.read(paid, "$.status"));
+        assertTrue(((String) JsonPath.read(paid, "$.channelPaymentNo")).startsWith("MPAY-"));
+        assertEquals("PAID", JsonPath.read(paid, "$.channelStatus"));
         String paidAgain = postJson("/api/orders/" + orderId + "/payments", alice, "p-1", "");
         assertEquals((String) JsonPath.read(paid, "$.paymentNo"),
                 (String) JsonPath.read(paidAgain, "$.paymentNo"));
@@ -155,10 +176,12 @@ class PurchaseFlowIT {
         String refund = postJson("/api/orders/" + orderId + "/refunds", alice, "r-1",
                 "{\"reason\":\"测试退款\"}");
         assertEquals("SUCCEEDED", JsonPath.read(refund, "$.status"));
+        assertTrue(((String) JsonPath.read(refund, "$.channelRefundNo")).startsWith("MREF-"));
         String refundAgain = postJson("/api/orders/" + orderId + "/refunds", alice, "r-1",
                 "{\"reason\":\"测试退款\"}");
         assertEquals((String) JsonPath.read(refund, "$.refundNo"),
                 (String) JsonPath.read(refundAgain, "$.refundNo"));
+        assertEquals("SUCCEEDED", JsonPath.read(refundAgain, "$.status"));
 
         mvc.perform(get("/api/wallet").header("Authorization", "Bearer " + alice))
                 .andExpect(jsonPath("$.availableCredits").value(0))
@@ -285,7 +308,7 @@ class PurchaseFlowIT {
     }
 
     @Test
-    void cancelAndPayRaceHasSingleWinner() throws Exception {
+    void cancelAndPayRaceNeverChargesTwiceOrLeavesActivePayment() throws Exception {
         String user = register("raceuser");
         long userId = jdbc.queryForObject(
                 "SELECT id FROM acct_users WHERE username = ?", Long.class, "raceuser");
@@ -327,16 +350,45 @@ class PurchaseFlowIT {
             pool.shutdown();
             assertTrue(pool.awaitTermination(30, TimeUnit.SECONDS));
             assertTrue(unexpected.isEmpty(), () -> "unexpected errors: " + unexpected);
-            assertTrue(cancelWon.get() ^ payWon.get(),
-                    "exactly one of cancel/pay should win for order " + orderId);
+            assertTrue(cancelWon.get() || payWon.get(),
+                    "cancel or pay must make progress for order " + orderId);
             Order finalOrder = orders.get(orderId);
-            if (cancelWon.get()) {
+            long paymentsForOrder = PaymentTestSupport.scalar(jdbc,
+                    "SELECT COUNT(*) FROM pay_payments WHERE order_id = ?", orderId);
+            if (!payWon.get()) {
+                assertTrue(cancelWon.get());
                 assertEquals(OrderStatus.CLOSED, finalOrder.status());
+                assertEquals(0L, paymentsForOrder);
+                assertEquals(0L, PaymentTestSupport.scalar(jdbc,
+                        "SELECT COUNT(*) FROM pay_refunds WHERE order_id = ?", orderId));
+            } else if (cancelWon.get()) {
+                assertEquals(OrderStatus.CLOSED, finalOrder.status());
+                assertEquals(1L, paymentsForOrder);
+                Payment paid = payments.listByOrder(userId, orderId).get(0);
+                awaitLateRefund(orderId, paid.paymentNo(), 100L);
+                Payment settled = payments.get(paid.paymentNo());
+                assertEquals(PaymentStatus.SUCCEEDED, settled.status());
+                assertEquals(100L, settled.refundedCents());
             } else {
-                assertTrue(finalOrder.status() == OrderStatus.PAID
-                        || finalOrder.status() == OrderStatus.FULFILLED);
+                assertEquals(1L, paymentsForOrder);
+                Payment paid = payments.listByOrder(userId, orderId).get(0);
+                PaymentTestSupport.awaitPaymentStatus(jdbc, paid.paymentNo(), "SUCCEEDED");
+                Order settledOrder = orders.get(orderId);
+                assertTrue(settledOrder.status() == OrderStatus.PAID
+                        || settledOrder.status() == OrderStatus.FULFILLED);
+                Payment settled = payments.get(paid.paymentNo());
+                assertEquals(PaymentStatus.SUCCEEDED, settled.status());
+                assertEquals(0L, settled.refundedCents());
+                assertEquals(0L, PaymentTestSupport.scalar(jdbc,
+                        "SELECT COUNT(*) FROM pay_refunds WHERE order_id = ?", orderId));
             }
+            assertEquals(0L, PaymentTestSupport.scalar(jdbc, """
+                    SELECT COUNT(*) FROM pay_payments
+                    WHERE order_id = ? AND status IN ('INITIATED','PAYING')
+                    """, orderId));
         }
+        assertEquals(0L, payLedger.imbalance());
+        assertEquals(0L, tokenLedger.imbalance());
     }
 
     @Test
@@ -355,9 +407,14 @@ class PurchaseFlowIT {
                 "async-intent-1", "");
         String paymentNo = JsonPath.read(intent, "$.paymentNo");
         assertEquals("INITIATED", JsonPath.read(intent, "$.status"));
+        String channelPaymentNo = JsonPath.read(intent, "$.channelPaymentNo");
+        assertTrue(channelPaymentNo.startsWith("MPAY-"));
+        assertTrue(((String) JsonPath.read(intent, "$.channelPayUrl")).contains("/mockpay/cashier/"));
+        assertEquals("INITIATED", JsonPath.read(intent, "$.channelStatus"));
         String intentAgain = postJson("/api/orders/" + orderId + "/payment-intents", user,
                 "async-intent-1", "");
         assertEquals(paymentNo, JsonPath.read(intentAgain, "$.paymentNo"));
+        assertEquals(channelPaymentNo, JsonPath.read(intentAgain, "$.channelPaymentNo"));
         mvc.perform(post("/api/orders/" + orderId + "/payment-intents")
                         .header("Authorization", "Bearer " + user)
                         .header("Idempotency-Key", "async-intent-other"))
@@ -365,7 +422,8 @@ class PurchaseFlowIT {
 
         mvc.perform(get("/api/payments/" + paymentNo).header("Authorization", "Bearer " + user))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("INITIATED"));
+                .andExpect(jsonPath("$.status").value("INITIATED"))
+                .andExpect(jsonPath("$.channelPaymentNo").value(channelPaymentNo));
         mvc.perform(get("/api/payments/" + paymentNo).header("Authorization", "Bearer " + other))
                 .andExpect(status().isNotFound());
         mvc.perform(get("/api/orders/" + orderId + "/payments")
@@ -380,8 +438,13 @@ class PurchaseFlowIT {
                         .header("Authorization", "Bearer " + user))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("SUCCEEDED"))
+                .andExpect(jsonPath("$.channelStatus").value("PAID"))
+                .andExpect(jsonPath("$.channelPaymentNo").value(channelPaymentNo))
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
         String externalTxnId = JsonPath.read(confirmed, "$.externalTxnId");
+        assertTrue(externalTxnId.startsWith("MPTXN-"));
+        assertEquals(externalTxnId,
+                channel.channelPaymentFor(paymentNo).externalTxnId());
         mvc.perform(post("/api/payments/" + paymentNo + "/mock-confirm")
                         .header("Authorization", "Bearer " + user))
                 .andExpect(status().isOk())
@@ -391,15 +454,28 @@ class PurchaseFlowIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.availableCredits").value(700));
 
-        String duplicateBody = callbackBody(paymentNo, externalTxnId, 70, "SUCCESS", null);
-        callback(duplicateBody, newNonce(), CALLBACK_SECRET)
+        byte[] deliveredPayload = channel.lastCallbackPayload(paymentNo);
+        String duplicateBody = new String(deliveredPayload, StandardCharsets.UTF_8);
+        PaymentTestSupport.callback(mvc, duplicateBody, PaymentTestSupport.newNonce(),
+                        CALLBACK_SECRET)
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accepted").value(true))
                 .andExpect(jsonPath("$.duplicate").value(true))
-                .andExpect(jsonPath("$.lateRefund").value(false))
-                .andExpect(jsonPath("$.payment.status").value("SUCCEEDED"));
-        callback(duplicateBody, newNonce(), CALLBACK_SECRET)
+                .andExpect(jsonPath("$.status").value("PROCESSED"));
+        PaymentTestSupport.callback(mvc, duplicateBody, PaymentTestSupport.newNonce(),
+                        CALLBACK_SECRET)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.duplicate").value(true));
+        String tamperedBody = new String(channel.buildCallbackPayload(paymentNo, externalTxnId,
+                700, "SUCCESS", "tampered"), StandardCharsets.UTF_8);
+        PaymentTestSupport.callback(mvc, tamperedBody, PaymentTestSupport.newNonce(),
+                        CALLBACK_SECRET)
+                .andExpect(status().isConflict());
+        assertEquals(1L, PaymentTestSupport.scalar(jdbc,
+                "SELECT COUNT(*) FROM pay_callbacks WHERE payment_no = ?", paymentNo));
+        assertEquals(1L, PaymentTestSupport.scalar(jdbc,
+                "SELECT COUNT(*) FROM pay_callbacks WHERE payment_no = ? AND status = 'PROCESSED'",
+                paymentNo));
         mvc.perform(get("/api/wallet").header("Authorization", "Bearer " + user))
                 .andExpect(jsonPath("$.availableCredits").value(700));
 
@@ -407,11 +483,13 @@ class PurchaseFlowIT {
                         .header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(1))
-                .andExpect(jsonPath("$.items[0].paymentNo").value(paymentNo));
+                .andExpect(jsonPath("$.items[0].paymentNo").value(paymentNo))
+                .andExpect(jsonPath("$.items[0].channelPaymentNo").value(channelPaymentNo));
         mvc.perform(get("/api/admin/payments/" + paymentNo)
                         .header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.paymentNo").value(paymentNo));
+                .andExpect(jsonPath("$.paymentNo").value(paymentNo))
+                .andExpect(jsonPath("$.channelStatus").value("PAID"));
         mvc.perform(get("/api/admin/payments").header("Authorization", "Bearer " + user))
                 .andExpect(status().isForbidden());
         assertEquals(0L, payLedger.imbalance());
@@ -428,16 +506,41 @@ class PurchaseFlowIT {
         String intent = postJson("/api/orders/" + orderId + "/payment-intents", user,
                 "cb-intent-1", "");
         String paymentNo = JsonPath.read(intent, "$.paymentNo");
-        String failBody = callbackBody(paymentNo, "MOCK-FAIL-" + UUID.randomUUID(), 70,
-                "FAILED", "CARD_DECLINED");
+        String failExternal = "MOCK-FAIL-" + UUID.randomUUID();
+        String failBody = new String(channel.buildCallbackPayload(paymentNo, failExternal, 70,
+                "FAILED", "CARD_DECLINED"), StandardCharsets.UTF_8);
 
-        callback(failBody, "nonce-0123456789abcdef", "wrong-secret")
+        PaymentTestSupport.callback(mvc, failBody, PaymentTestSupport.newNonce(), "wrong-secret")
                 .andExpect(status().isUnauthorized());
-        callback(failBody, "nonce-0123456789abcdef", CALLBACK_SECRET)
+        PaymentTestSupport.callbackWithoutHeaders(mvc, failBody)
+                .andExpect(status().isUnauthorized());
+        PaymentTestSupport.callback(mvc, failBody, PaymentTestSupport.newNonce(),
+                        CALLBACK_SECRET, Instant.now().getEpochSecond() - 3600)
+                .andExpect(status().isUnauthorized());
+        String invalidPayload = PaymentTestSupport.callbackBody(paymentNo,
+                "MOCK-BAD-" + UUID.randomUUID(), 70, "PENDING", null);
+        String invalidNonce = PaymentTestSupport.newNonce();
+        PaymentTestSupport.callback(mvc, invalidPayload, invalidNonce, CALLBACK_SECRET)
+                .andExpect(status().isBadRequest());
+        PaymentTestSupport.callback(mvc, invalidPayload, invalidNonce, CALLBACK_SECRET)
+                .andExpect(status().isUnauthorized());
+
+        String failNonce = "nonce-0123456789abcdef";
+        PaymentTestSupport.callback(mvc, failBody, failNonce, CALLBACK_SECRET)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.payment.status").value("FAILED"));
-        callback(failBody, "nonce-0123456789abcdef", CALLBACK_SECRET)
+                .andExpect(jsonPath("$.accepted").value(true))
+                .andExpect(jsonPath("$.duplicate").value(false))
+                .andExpect(jsonPath("$.status").value("RECEIVED"));
+        PaymentTestSupport.awaitInbox("failed payment callback processed", inboxWorker,
+                () -> "PROCESSED".equals(PaymentTestSupport.inboxStatus(jdbc, paymentNo,
+                        failExternal))
+                        && "FAILED".equals(PaymentTestSupport.paymentStatus(jdbc, paymentNo)));
+        PaymentTestSupport.callback(mvc, failBody, failNonce, CALLBACK_SECRET)
                 .andExpect(status().isUnauthorized());
+        PaymentTestSupport.callback(mvc, failBody, PaymentTestSupport.newNonce(),
+                        CALLBACK_SECRET)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.duplicate").value(true));
         mvc.perform(post("/api/payments/" + paymentNo + "/mock-confirm")
                         .header("Authorization", "Bearer " + user))
                 .andExpect(status().isConflict());
@@ -445,27 +548,48 @@ class PurchaseFlowIT {
         String intent2 = postJson("/api/orders/" + orderId + "/payment-intents", user,
                 "cb-intent-2", "");
         String paymentNo2 = JsonPath.read(intent2, "$.paymentNo");
-        String wrongAmount = callbackBody(paymentNo2, "MOCK-TXN-" + UUID.randomUUID(), 71,
-                "SUCCESS", null);
-        callback(wrongAmount, newNonce(), CALLBACK_SECRET)
-                .andExpect(status().isConflict());
+        String wrongExternal = "MOCK-WRONG-" + UUID.randomUUID();
+        String wrongAmount = new String(channel.buildCallbackPayload(paymentNo2, wrongExternal,
+                71, "SUCCESS", null), StandardCharsets.UTF_8);
+        String wrongNonce = PaymentTestSupport.newNonce();
+        PaymentTestSupport.callback(mvc, wrongAmount, wrongNonce, CALLBACK_SECRET)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accepted").value(true));
+        PaymentTestSupport.awaitInbox("wrong amount callback dead", inboxWorker,
+                () -> "DEAD".equals(PaymentTestSupport.inboxStatus(jdbc, paymentNo2,
+                        wrongExternal)));
+        assertEquals("INITIATED", PaymentTestSupport.paymentStatus(jdbc, paymentNo2));
+        assertEquals(1L, PaymentTestSupport.scalar(jdbc, """
+                SELECT COUNT(*) FROM pay_callbacks
+                WHERE payment_no = ? AND status = 'DEAD' AND last_error IS NOT NULL
+                  AND attempt_count >= 2
+                """, paymentNo2));
+        PaymentTestSupport.callback(mvc, wrongAmount, wrongNonce, CALLBACK_SECRET)
+                .andExpect(status().isUnauthorized());
         mvc.perform(get("/api/payments/" + paymentNo2).header("Authorization", "Bearer " + user))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("INITIATED"));
 
-        String successBody = callbackBody(paymentNo2, "MOCK-TXN-" + UUID.randomUUID(), 70,
-                "SUCCESS", null);
-        callback(successBody, newNonce(), CALLBACK_SECRET)
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.duplicate").value(false))
-                .andExpect(jsonPath("$.lateRefund").value(false))
-                .andExpect(jsonPath("$.payment.status").value("SUCCEEDED"));
-        callback(successBody, newNonce(), CALLBACK_SECRET)
+        String successExternal = "MOCK-TXN-" + UUID.randomUUID();
+        channel.simulatePaymentSuccess(paymentNo2, successExternal);
+        PaymentTestSupport.awaitInbox("success callback processed after dead one", inboxWorker,
+                () -> "PROCESSED".equals(PaymentTestSupport.inboxStatus(jdbc, paymentNo2,
+                        successExternal))
+                        && "SUCCEEDED".equals(PaymentTestSupport.paymentStatus(jdbc, paymentNo2)));
+        byte[] successPayload = channel.lastCallbackPayload(paymentNo2);
+        PaymentTestSupport.callback(mvc, new String(successPayload, StandardCharsets.UTF_8),
+                        PaymentTestSupport.newNonce(), CALLBACK_SECRET)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.duplicate").value(true));
         awaitFulfilled(user, orderId);
         mvc.perform(get("/api/wallet").header("Authorization", "Bearer " + user))
                 .andExpect(jsonPath("$.availableCredits").value(70));
+        assertEquals(2L, PaymentTestSupport.scalar(jdbc,
+                "SELECT COUNT(*) FROM pay_callbacks WHERE payment_no = ?", paymentNo2));
+        assertEquals(1L, PaymentTestSupport.scalar(jdbc, """
+                SELECT COUNT(*) FROM pay_callbacks
+                WHERE payment_no = ? AND status = 'PROCESSED'
+                """, paymentNo2));
 
         String orderJson2 = postJson("/api/orders", user, "cb-order-2",
                 "{\"productId\":" + pack.id() + ",\"quantity\":1}");
@@ -476,14 +600,29 @@ class PurchaseFlowIT {
         Thread.sleep(20);
         assertTrue(payments.closeStalePayments(0) >= 1);
         assertEquals(PaymentStatus.EXPIRED, payments.get(paymentNo3).status());
-        String expiredBody = callbackBody(paymentNo3, "MOCK-TXN-" + UUID.randomUUID(), 70,
-                "SUCCESS", null);
-        callback(expiredBody, newNonce(), CALLBACK_SECRET)
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.duplicate").value(false))
-                .andExpect(jsonPath("$.lateRefund").value(false))
-                .andExpect(jsonPath("$.payment.status").value("SUCCEEDED"));
+        String expiredExternal = "MOCK-TXN-" + UUID.randomUUID();
+        channel.simulatePaymentSuccess(paymentNo3, expiredExternal);
+        PaymentTestSupport.awaitInbox("expired payment late success processed", inboxWorker,
+                () -> "PROCESSED".equals(PaymentTestSupport.inboxStatus(jdbc, paymentNo3,
+                        expiredExternal))
+                        && "SUCCEEDED".equals(PaymentTestSupport.paymentStatus(jdbc, paymentNo3)));
         assertEquals(OrderStatus.PAID, orders.get(orderId2).status());
+
+        String orderJson3 = postJson("/api/orders", user, "cb-order-3",
+                "{\"productId\":" + pack.id() + ",\"quantity\":1}");
+        long orderId3 = number(orderJson3, "$.id");
+        String intent4 = postJson("/api/orders/" + orderId3 + "/payment-intents", user,
+                "cb-intent-4", "");
+        String paymentNo4 = JsonPath.read(intent4, "$.paymentNo");
+        String crossPayment = new String(channel.buildCallbackPayload(paymentNo4,
+                successExternal, 70, "FAILED", "duplicate"), StandardCharsets.UTF_8);
+        PaymentTestSupport.callback(mvc, crossPayment, PaymentTestSupport.newNonce(),
+                        CALLBACK_SECRET)
+                .andExpect(status().isConflict());
+        assertEquals("INITIATED", PaymentTestSupport.paymentStatus(jdbc, paymentNo4));
+        assertEquals(OrderStatus.PENDING_PAYMENT, orders.get(orderId3).status());
+        assertEquals(0L, PaymentTestSupport.scalar(jdbc,
+                "SELECT COUNT(*) FROM pay_callbacks WHERE payment_no = ?", paymentNo4));
     }
 
     @Test
@@ -501,20 +640,18 @@ class PurchaseFlowIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CLOSED"));
 
-        String callbackBody = callbackBody(paymentNo, "MOCK-LATE-" + UUID.randomUUID(), 90,
-                "SUCCESS", null);
-        String response = callback(callbackBody, newNonce(), CALLBACK_SECRET)
+        channel.simulatePaymentSuccess(paymentNo, "MOCK-LATE-" + UUID.randomUUID());
+        String refundNo = awaitLateRefund(orderId, paymentNo, 90L);
+        byte[] latePayload = channel.lastCallbackPayload(paymentNo);
+        PaymentTestSupport.callback(mvc, new String(latePayload, StandardCharsets.UTF_8),
+                        PaymentTestSupport.newNonce(), CALLBACK_SECRET)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.duplicate").value(false))
-                .andExpect(jsonPath("$.lateRefund").value(true))
-                .andExpect(jsonPath("$.refundNo").isNotEmpty())
-                .andExpect(jsonPath("$.payment.status").value("SUCCEEDED"))
-                .andExpect(jsonPath("$.payment.refundedCents").value(90))
-                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
-        String refundNo = JsonPath.read(response, "$.refundNo");
-        callback(callbackBody, newNonce(), CALLBACK_SECRET)
-                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accepted").value(true))
                 .andExpect(jsonPath("$.duplicate").value(true));
+        assertEquals(1L, PaymentTestSupport.scalar(jdbc,
+                "SELECT COUNT(*) FROM pay_refunds WHERE order_id = ?", orderId));
+        assertEquals(90L, PaymentTestSupport.scalar(jdbc,
+                "SELECT refunded_cents FROM pay_payments WHERE payment_no = ?", paymentNo));
 
         mvc.perform(get("/api/orders/" + orderId).header("Authorization", "Bearer " + user))
                 .andExpect(status().isOk())
@@ -524,7 +661,9 @@ class PurchaseFlowIT {
                 .andExpect(jsonPath("$.payments[0].refundedCents").value(90))
                 .andExpect(jsonPath("$.refunds.length()").value(1))
                 .andExpect(jsonPath("$.refunds[0].refundNo").value(refundNo))
-                .andExpect(jsonPath("$.refunds[0].status").value("SUCCEEDED"));
+                .andExpect(jsonPath("$.refunds[0].status").value("SUCCEEDED"))
+                .andExpect(jsonPath("$.refunds[0].channelRefundNo").isNotEmpty())
+                .andExpect(jsonPath("$.refunds[0].channelStatus").value("SUCCEEDED"));
         mvc.perform(get("/api/wallet").header("Authorization", "Bearer " + user))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.availableCredits").value(0));
@@ -542,15 +681,10 @@ class PurchaseFlowIT {
                 .andExpect(status().isOk());
         payments.closeStalePayments(15);
         assertEquals(PaymentStatus.CLOSED, payments.get(paymentNo2).status());
-        String closedBody = callbackBody(paymentNo2, "MOCK-CLOSED-" + UUID.randomUUID(), 90,
-                "SUCCESS", null);
-        callback(closedBody, newNonce(), CALLBACK_SECRET)
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.lateRefund").value(true))
-                .andExpect(jsonPath("$.refundNo").isNotEmpty())
-                .andExpect(jsonPath("$.payment.status").value("SUCCEEDED"))
-                .andExpect(jsonPath("$.payment.refundedCents").value(90));
+        channel.simulatePaymentSuccess(paymentNo2, "MOCK-CLOSED-" + UUID.randomUUID());
+        awaitLateRefund(orderId2, paymentNo2, 90L);
         assertEquals(OrderStatus.CLOSED, orders.get(orderId2).status());
+        assertEquals("SUCCEEDED", PaymentTestSupport.refundStatus(jdbc, awaitRefundNo(orderId2)));
 
         String orderJson3 = postJson("/api/orders", user, "late-order-3",
                 "{\"productId\":" + pack.id() + ",\"quantity\":1}");
@@ -562,16 +696,66 @@ class PurchaseFlowIT {
                         .header("Authorization", "Bearer " + user))
                 .andExpect(status().isOk());
         jdbc.update("UPDATE pay_payments SET created_at = ? WHERE payment_no = ?",
-                LocalDateTime.now().minusMinutes(30), paymentNo3);
+                LocalDateTime.now(clock).minusMinutes(30), paymentNo3);
         payments.closeStalePayments(15);
         assertEquals(PaymentStatus.EXPIRED, payments.get(paymentNo3).status());
-        String expiredBody2 = callbackBody(paymentNo3, "MOCK-EXPIRED-" + UUID.randomUUID(), 90,
-                "SUCCESS", null);
-        callback(expiredBody2, newNonce(), CALLBACK_SECRET)
+        channel.simulatePaymentSuccess(paymentNo3, "MOCK-EXPIRED-" + UUID.randomUUID());
+        awaitLateRefund(orderId3, paymentNo3, 90L);
+        assertEquals(OrderStatus.CLOSED, orders.get(orderId3).status());
+        assertEquals("SUCCEEDED", PaymentTestSupport.refundStatus(jdbc, awaitRefundNo(orderId3)));
+        assertEquals(0L, payLedger.imbalance());
+        assertEquals(0L, tokenLedger.imbalance());
+    }
+
+    @Test
+    void delayedCallbackKeepsPaymentPayingUntilInboxWorkerSettles() throws Exception {
+        String user = register("delayuser");
+        Product pack = products.create("delay-pack", "延迟回调包", 300, 30);
+        String created = postJson("/api/orders", user, "delay-order-1",
+                "{\"productId\":" + pack.id() + ",\"quantity\":1}");
+        long orderId = number(created, "$.id");
+        String intent = postJson("/api/orders/" + orderId + "/payment-intents", user,
+                "delay-intent-1", "");
+        String paymentNo = JsonPath.read(intent, "$.paymentNo");
+
+        channel.setPaymentCallbacksEnabled(false);
+        String pendingConfirm;
+        try {
+            pendingConfirm = mvc.perform(post("/api/payments/" + paymentNo + "/mock-confirm")
+                            .header("Authorization", "Bearer " + user))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("PAYING"))
+                    .andExpect(jsonPath("$.channelStatus").value("PAID"))
+                    .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+            assertNull(JsonPath.read(pendingConfirm, "$.externalTxnId"));
+            assertEquals(OrderStatus.PENDING_PAYMENT, orders.get(orderId).status());
+            assertEquals(0L, PaymentTestSupport.scalar(jdbc,
+                    "SELECT COUNT(*) FROM pay_callbacks WHERE payment_no = ?", paymentNo));
+            mvc.perform(get("/api/wallet").header("Authorization", "Bearer " + user))
+                    .andExpect(jsonPath("$.availableCredits").value(0));
+            assertTrue(channel.deliverPendingPaymentCallback(paymentNo));
+        } finally {
+            channel.setPaymentCallbacksEnabled(true);
+        }
+        PaymentTestSupport.awaitPaymentStatus(jdbc, paymentNo, "SUCCEEDED");
+        awaitFulfilled(user, orderId);
+        mvc.perform(get("/api/wallet").header("Authorization", "Bearer " + user))
+                .andExpect(jsonPath("$.availableCredits").value(300));
+        assertEquals("PROCESSED", PaymentTestSupport.inboxStatus(jdbc, paymentNo,
+                JsonPath.read(pendingConfirm, "$.externalTxnId") == null
+                        ? channel.channelPaymentFor(paymentNo).externalTxnId()
+                        : JsonPath.read(pendingConfirm, "$.externalTxnId")));
+        byte[] delivered = channel.lastCallbackPayload(paymentNo);
+        PaymentTestSupport.callback(mvc, new String(delivered, StandardCharsets.UTF_8),
+                        PaymentTestSupport.newNonce(), CALLBACK_SECRET)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.lateRefund").value(true))
-                .andExpect(jsonPath("$.refundNo").isNotEmpty())
-                .andExpect(jsonPath("$.payment.status").value("SUCCEEDED"));
+                .andExpect(jsonPath("$.duplicate").value(true));
+        assertEquals(1L, PaymentTestSupport.scalar(jdbc,
+                "SELECT COUNT(*) FROM pay_callbacks WHERE payment_no = ?", paymentNo));
+        mvc.perform(get("/api/wallet").header("Authorization", "Bearer " + user))
+                .andExpect(jsonPath("$.availableCredits").value(300));
+        assertEquals(0L, payLedger.imbalance());
+        assertEquals(0L, tokenLedger.imbalance());
     }
 
     @Test
@@ -607,38 +791,69 @@ class PurchaseFlowIT {
                 "cbrace-intent-1", "");
         String paymentNo = JsonPath.read(intent, "$.paymentNo");
         String externalTxnId = "MOCK-CONC-" + paymentNo;
-        String payloadSha = "b".repeat(64);
+        String body = new String(channel.buildCallbackPayload(paymentNo, externalTxnId, 100,
+                "SUCCESS", null), StandardCharsets.UTF_8);
 
         ExecutorService pool = Executors.newFixedThreadPool(4);
         CountDownLatch ready = new CountDownLatch(4);
         CountDownLatch start = new CountDownLatch(1);
         List<Exception> unexpected = Collections.synchronizedList(new ArrayList<>());
-        List<PaymentService.CallbackResult> results = Collections.synchronizedList(new ArrayList<>());
+        List<String> responses = Collections.synchronizedList(new ArrayList<>());
+        List<Future<?>> futures = new ArrayList<>();
         for (int index = 0; index < 4; index++) {
-            pool.submit(() -> {
+            futures.add(pool.submit(() -> {
                 ready.countDown();
                 try {
                     start.await();
-                    results.add(payments.applyCallback(new PaymentService.CallbackCommand(
-                            paymentNo, externalTxnId, 100, "SUCCESS", null), payloadSha, "sig"));
+                    String response = PaymentTestSupport.callback(mvc, body,
+                                    PaymentTestSupport.newNonce(), CALLBACK_SECRET)
+                            .andExpect(status().isOk())
+                            .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+                    responses.add(response);
                 } catch (Exception error) {
                     unexpected.add(error);
                 }
-            });
+            }));
         }
         assertTrue(ready.await(10, TimeUnit.SECONDS));
         start.countDown();
-        pool.shutdown();
-        assertTrue(pool.awaitTermination(30, TimeUnit.SECONDS));
-        assertTrue(unexpected.isEmpty(), () -> "unexpected errors: " + unexpected);
-        assertEquals(4, results.size());
-        long applied = results.stream().filter(result -> !result.duplicate()).count();
-        assertEquals(1, applied);
-        assertEquals(PaymentStatus.SUCCEEDED, payments.get(paymentNo).status());
+        for (Future<?> future : futures) {
+            future.get(30, TimeUnit.SECONDS);
+        }
+        pool.shutdownNow();
+        assertTrue(unexpected.isEmpty(), () -> "unexpected callback errors: " + unexpected);
+        assertEquals(4, responses.size());
+        long accepted = responses.stream()
+                .filter(response -> Boolean.TRUE.equals(JsonPath.read(response, "$.accepted")))
+                .count();
+        long duplicates = responses.stream()
+                .filter(response -> Boolean.TRUE.equals(JsonPath.read(response, "$.duplicate")))
+                .count();
+        assertTrue(accepted >= 1);
+        assertTrue(duplicates >= 1);
+        PaymentTestSupport.awaitInbox("concurrent callbacks settled once", inboxWorker,
+                () -> "PROCESSED".equals(PaymentTestSupport.inboxStatus(jdbc, paymentNo,
+                        externalTxnId))
+                        && "SUCCEEDED".equals(PaymentTestSupport.paymentStatus(jdbc, paymentNo)));
+        assertEquals("SUCCEEDED", payments.get(paymentNo).status().name());
         awaitFulfilled(user, orderId);
         mvc.perform(get("/api/wallet").header("Authorization", "Bearer " + user))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.availableCredits").value(100));
+        assertEquals(1L, PaymentTestSupport.scalar(jdbc,
+                "SELECT COUNT(*) FROM pay_callbacks WHERE payment_no = ?", paymentNo));
+        assertEquals(1L, PaymentTestSupport.scalar(jdbc, """
+                SELECT COUNT(*) FROM pay_callbacks
+                WHERE payment_no = ? AND status = 'PROCESSED' AND attempt_count = 1
+                """, paymentNo));
+        assertEquals(1L, PaymentTestSupport.scalar(jdbc, """
+                SELECT COUNT(*) FROM common_outbox
+                WHERE event_type = 'payment.succeeded' AND payload_json LIKE ?
+                """, "%" + paymentNo + "%"));
+        assertEquals(1L, PaymentTestSupport.scalar(jdbc, """
+                SELECT COUNT(*) FROM common_audit
+                WHERE action = 'ORDER_PAY' AND target_id = ?
+                """, orderId));
         assertEquals(0L, payLedger.imbalance());
         assertEquals(0L, tokenLedger.imbalance());
     }
@@ -688,7 +903,9 @@ class PurchaseFlowIT {
                 .andExpect(jsonPath("$.length()").value(1));
         mvc.perform(get("/api/refunds/" + refundNo).header("Authorization", "Bearer " + user))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.refundNo").value(refundNo));
+                .andExpect(jsonPath("$.refundNo").value(refundNo))
+                .andExpect(jsonPath("$.channelRefundNo").isNotEmpty())
+                .andExpect(jsonPath("$.channelStatus").value("SUCCEEDED"));
         mvc.perform(get("/api/admin/refunds?orderId=" + orderId)
                         .header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk())
@@ -765,27 +982,25 @@ class PurchaseFlowIT {
         assertEquals(1, orders.get(orderId).status() == OrderStatus.CLOSED ? 1 : 0);
     }
 
-    private ResultActions callback(String body, String nonce, String secret) throws Exception {
-        String timestamp = String.valueOf(Instant.now().getEpochSecond());
-        String signature = HmacSigner.sign(secret, "POST", CALLBACK_TARGET, timestamp, nonce,
-                body.getBytes(StandardCharsets.UTF_8));
-        return mvc.perform(post(CALLBACK_TARGET)
-                .header("X-Payment-Timestamp", timestamp)
-                .header("X-Payment-Nonce", nonce)
-                .header("X-Payment-Signature", signature)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(body));
+    private String awaitLateRefund(long orderId, String paymentNo, long amountCents) {
+        PaymentTestSupport.await("late refund for order " + orderId + " succeeded", () -> {
+            long succeeded = PaymentTestSupport.scalar(jdbc, """
+                    SELECT COUNT(*) FROM pay_refunds
+                    WHERE order_id = ? AND status = 'SUCCEEDED'
+                    """, orderId);
+            long refunded = PaymentTestSupport.scalar(jdbc,
+                    "SELECT refunded_cents FROM pay_payments WHERE payment_no = ?", paymentNo);
+            return succeeded >= 1 && refunded == amountCents;
+        });
+        return awaitRefundNo(orderId);
     }
 
-    private static String newNonce() {
-        return "nonce-" + UUID.randomUUID().toString().replace("-", "");
-    }
-
-    private static String callbackBody(String paymentNo, String externalTxnId, long amountCents,
-                                       String status, String reason) {
-        return "{\"paymentNo\":\"" + paymentNo + "\",\"externalTxnId\":\"" + externalTxnId
-                + "\",\"amountCents\":" + amountCents + ",\"status\":\"" + status
-                + "\",\"reason\":" + (reason == null ? "null" : "\"" + reason + "\"") + "}";
+    private String awaitRefundNo(long orderId) {
+        return jdbc.queryForObject("""
+                SELECT refund_no FROM pay_refunds
+                WHERE order_id = ? AND status = 'SUCCEEDED'
+                ORDER BY id DESC LIMIT 1
+                """, String.class, orderId);
     }
 
     private String login(String username) throws Exception {

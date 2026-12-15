@@ -18,7 +18,10 @@ public interface PaymentMapper {
             external_txn_id AS externalTxnId,
             idempotency_key AS idempotencyKey, request_hash AS requestHash,
             succeeded_at AS succeededAt, failed_reason AS failedReason, version,
-            created_at AS createdAt
+            created_at AS createdAt,
+            channel_payment_no AS channelPaymentNo, channel_pay_url AS channelPayUrl,
+            channel_expire_at AS channelExpireAt, channel_status AS channelStatus,
+            last_channel_sync_at AS lastChannelSyncAt
             """;
 
     @Insert("""
@@ -198,4 +201,66 @@ public interface PaymentMapper {
             """)
     int addRefunded(@Param("id") long id, @Param("amount") long amount,
                     @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE pay_payments
+            SET channel_payment_no = #{channelPaymentNo}, channel_pay_url = #{channelPayUrl},
+                channel_expire_at = #{channelExpireAt}, channel_status = #{channelStatus},
+                last_channel_sync_at = #{now}, version = version + 1, updated_at = #{now}
+            WHERE id = #{id} AND channel_payment_no IS NULL
+            """)
+    int updateChannelIntent(@Param("id") long id,
+                            @Param("channelPaymentNo") String channelPaymentNo,
+                            @Param("channelPayUrl") String channelPayUrl,
+                            @Param("channelExpireAt") LocalDateTime channelExpireAt,
+                            @Param("channelStatus") String channelStatus,
+                            @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE pay_payments
+            SET channel_pay_url = COALESCE(#{channelPayUrl}, channel_pay_url),
+                channel_expire_at = COALESCE(#{channelExpireAt}, channel_expire_at),
+                channel_status = #{channelStatus}, last_channel_sync_at = #{now},
+                version = version + 1, updated_at = #{now}
+            WHERE id = #{id}
+            """)
+    int updateChannelState(@Param("id") long id,
+                           @Param("channelPayUrl") String channelPayUrl,
+                           @Param("channelExpireAt") LocalDateTime channelExpireAt,
+                           @Param("channelStatus") String channelStatus,
+                           @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE pay_payments
+            SET channel_status = 'REJECTED', last_channel_sync_at = #{now},
+                version = version + 1, updated_at = #{now}
+            WHERE id = #{id}
+            """)
+    int markChannelRejected(@Param("id") long id, @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE pay_payments
+            SET status = 'EXPIRED', channel_status = 'EXPIRED', failed_reason = 'CHANNEL_EXPIRED',
+                last_channel_sync_at = #{now}, version = version + 1, updated_at = #{now}
+            WHERE id = #{id} AND status IN ('INITIATED','PAYING')
+            """)
+    int markExpiredByChannel(@Param("id") long id, @Param("now") LocalDateTime now);
+
+    @Select("""
+            SELECT id FROM pay_payments
+            WHERE status IN ('INITIATED','PAYING') AND channel_payment_no IS NULL
+              AND created_at <= #{cutoff}
+            ORDER BY id LIMIT #{limit}
+            """)
+    List<Long> findChannelCreateCandidateIds(@Param("cutoff") LocalDateTime cutoff,
+                                             @Param("limit") int limit);
+
+    @Select("""
+            SELECT id FROM pay_payments
+            WHERE status IN ('INITIATED','PAYING') AND channel_payment_no IS NOT NULL
+              AND (last_channel_sync_at IS NULL OR last_channel_sync_at < #{cutoff})
+            ORDER BY id LIMIT #{limit}
+            """)
+    List<Long> findChannelSyncCandidateIds(@Param("cutoff") LocalDateTime cutoff,
+                                           @Param("limit") int limit);
 }

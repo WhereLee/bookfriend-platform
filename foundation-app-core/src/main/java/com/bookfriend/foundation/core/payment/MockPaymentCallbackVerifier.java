@@ -1,12 +1,11 @@
 package com.bookfriend.foundation.core.payment;
 
 import com.bookfriend.foundation.common.HmacSigner;
+import com.bookfriend.foundation.common.payment.PaymentChannelProtocol;
 import com.bookfriend.foundation.common.security.DevSecrets;
 import com.bookfriend.foundation.payment.service.PaymentExceptions;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
@@ -14,14 +13,16 @@ import org.springframework.stereotype.Component;
 @Component
 public class MockPaymentCallbackVerifier {
 
-    public static final String TS_HEADER = "X-Payment-Timestamp";
-    public static final String NONCE_HEADER = "X-Payment-Nonce";
-    public static final String SIG_HEADER = "X-Payment-Signature";
+    public static final String TS_HEADER = PaymentChannelProtocol.TS_HEADER;
+    public static final String NONCE_HEADER = PaymentChannelProtocol.NONCE_HEADER;
+    public static final String SIG_HEADER = PaymentChannelProtocol.SIG_HEADER;
+
+    private static final int MIN_NONCE_LENGTH = 16;
+    private static final int MAX_NONCE_LENGTH = 64;
 
     private final String secret;
     private final long maxSkewSeconds;
     private final Clock clock;
-    private final Map<String, Long> nonces = new ConcurrentHashMap<>();
 
     public MockPaymentCallbackVerifier(
             @Value("${bookfriend.payment.mock-callback.secret:}") String secret,
@@ -32,16 +33,19 @@ public class MockPaymentCallbackVerifier {
                     "生产环境必须设置 BOOKFRIEND_PAYMENT_CALLBACK_SECRET，禁止使用空白或开发占位值");
         }
         this.secret = secret == null ? "" : secret;
-        this.maxSkewSeconds = maxSkewSeconds;
+        this.maxSkewSeconds = Math.max(0L, maxSkewSeconds);
         this.clock = clock;
     }
 
     public void verify(String method, String target, String timestamp, String nonce,
                        byte[] body, String signature) {
         if (timestamp == null || timestamp.isBlank()
-                || nonce == null || nonce.length() < 16
+                || nonce == null || nonce.isBlank()
                 || signature == null || signature.isBlank()) {
             throw new PaymentExceptions.InvalidCallbackSignatureException("回调签名头缺失");
+        }
+        if (nonce.length() < MIN_NONCE_LENGTH || nonce.length() > MAX_NONCE_LENGTH) {
+            throw new PaymentExceptions.InvalidCallbackSignatureException("回调 nonce 不合法");
         }
         long ts;
         try {
@@ -52,19 +56,9 @@ public class MockPaymentCallbackVerifier {
         if (Math.abs(Instant.now(clock).getEpochSecond() - ts) > maxSkewSeconds) {
             throw new PaymentExceptions.InvalidCallbackSignatureException("回调时间戳超出允许窗口");
         }
-        if (!HmacSigner.verify(secret, method, target, timestamp, nonce, body, signature)) {
+        byte[] payload = body == null ? new byte[0] : body;
+        if (!HmacSigner.verify(secret, method, target, timestamp, nonce, payload, signature)) {
             throw new PaymentExceptions.InvalidCallbackSignatureException("回调签名校验失败");
         }
-        if (!registerNonce(nonce)) {
-            throw new PaymentExceptions.InvalidCallbackSignatureException("回调 nonce 重放");
-        }
-    }
-
-    private boolean registerNonce(String nonce) {
-        long now = Instant.now(clock).getEpochSecond();
-        if (nonces.size() > 10_000) {
-            nonces.entrySet().removeIf(entry -> now - entry.getValue() > maxSkewSeconds * 2);
-        }
-        return nonces.putIfAbsent(nonce, now) == null;
     }
 }

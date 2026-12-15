@@ -1,0 +1,5 @@
+bookfriend:
+  channel:
+    api-secret: ${BOOKFRIEND_PAYMENT_CHANNEL_SECRET:}
+    callback-secret: ${BOOKFRIEND_PAYMENT_CALLBACK_SECRET:}
+    test-mode: false

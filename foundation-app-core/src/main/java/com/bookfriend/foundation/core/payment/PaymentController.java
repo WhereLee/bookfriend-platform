@@ -72,20 +72,30 @@ public class PaymentController {
     public record PaymentView(long id, String paymentNo, long orderId, long userId,
                               long amountCents, long refundedCents, String channel, String status,
                               String externalTxnId, LocalDateTime succeededAt,
-                              String failedReason, LocalDateTime createdAt) {
+                              String failedReason, LocalDateTime createdAt,
+                              String channelPaymentNo, String channelPayUrl,
+                              LocalDateTime channelExpireAt, String channelStatus,
+                              LocalDateTime lastChannelSyncAt) {
         static PaymentView from(Payment payment) {
             return new PaymentView(payment.id(), payment.paymentNo(), payment.orderId(),
                     payment.userId(), payment.amountCents(), payment.refundedCents(),
                     payment.channel(), payment.status().name(), payment.externalTxnId(),
-                    payment.succeededAt(), payment.failedReason(), payment.createdAt());
+                    payment.succeededAt(), payment.failedReason(), payment.createdAt(),
+                    payment.channelPaymentNo(), payment.channelPayUrl(),
+                    payment.channelExpireAt(), payment.channelStatus(),
+                    payment.lastChannelSyncAt());
         }
     }
 
     public record RefundView(long id, String refundNo, long orderId, long amountCents, String status,
-                             LocalDateTime succeededAt) {
+                             LocalDateTime succeededAt, String channelRefundNo,
+                             String channelStatus, LocalDateTime channelCompletedAt,
+                             String lastError, LocalDateTime nextQueryAt) {
         static RefundView from(Refund refund) {
             return new RefundView(refund.id(), refund.refundNo(), refund.orderId(),
-                    refund.amountCents(), refund.status().name(), refund.succeededAt());
+                    refund.amountCents(), refund.status().name(), refund.succeededAt(),
+                    refund.channelRefundNo(), refund.channelStatus(),
+                    refund.channelCompletedAt(), refund.lastError(), refund.nextQueryAt());
         }
     }
 }
