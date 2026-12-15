@@ -13,34 +13,35 @@ import org.apache.ibatis.annotations.Update;
 public interface PaymentCallbackMapper {
 
     @Insert("""
-            INSERT IGNORE INTO pay_callbacks
+            INSERT INTO pay_callbacks
                 (payment_no, external_txn_id, payload_sha256, signature, received_at, applied,
                  amount_cents, callback_status, reason)
             VALUES
                 (#{paymentNo}, #{externalTxnId}, #{payloadSha256}, #{signature}, #{receivedAt},
                  #{applied}, #{amountCents}, #{callbackStatus}, #{reason})
+            ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)
             """)
-    int insertIgnore(@Param("paymentNo") String paymentNo,
-                     @Param("externalTxnId") String externalTxnId,
-                     @Param("payloadSha256") String payloadSha256,
-                     @Param("signature") String signature,
-                     @Param("receivedAt") LocalDateTime receivedAt,
-                     @Param("applied") boolean applied,
-                     @Param("amountCents") long amountCents,
-                     @Param("callbackStatus") String callbackStatus,
-                     @Param("reason") String reason);
+    int claim(@Param("paymentNo") String paymentNo,
+              @Param("externalTxnId") String externalTxnId,
+              @Param("payloadSha256") String payloadSha256,
+              @Param("signature") String signature,
+              @Param("receivedAt") LocalDateTime receivedAt,
+              @Param("applied") boolean applied,
+              @Param("amountCents") long amountCents,
+              @Param("callbackStatus") String callbackStatus,
+              @Param("reason") String reason);
+
+    @Select("SELECT LAST_INSERT_ID()")
+    long lastInsertId();
 
     @Select("""
             SELECT id, payment_no AS paymentNo, external_txn_id AS externalTxnId,
                    payload_sha256 AS payloadSha256, signature, received_at AS receivedAt,
                    applied, amount_cents AS amountCents, callback_status AS callbackStatus,
                    reason
-            FROM pay_callbacks
-            WHERE payment_no = #{paymentNo} AND external_txn_id = #{externalTxnId}
-            FOR UPDATE
+            FROM pay_callbacks WHERE id = #{id}
             """)
-    PaymentCallbackRecord lockByPaymentAndExternal(@Param("paymentNo") String paymentNo,
-                                                   @Param("externalTxnId") String externalTxnId);
+    PaymentCallbackRecord findById(long id);
 
     @Update("""
             UPDATE pay_callbacks

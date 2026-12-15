@@ -138,11 +138,10 @@ public class PaymentService {
         if (existingPayment == null) {
             throw new PaymentExceptions.PaymentNotFoundException();
         }
-        callbacks.insertIgnore(command.paymentNo(), command.externalTxnId(), payloadSha256,
+        callbacks.claim(command.paymentNo(), command.externalTxnId(), payloadSha256,
                 signature, now, false, command.amountCents(), status,
                 truncateCallbackReason(command.reason()));
-        PaymentCallbackRecord callback = callbacks.lockByPaymentAndExternal(command.paymentNo(),
-                command.externalTxnId());
+        PaymentCallbackRecord callback = callbacks.findById(callbacks.lastInsertId());
         if (callback == null) {
             throw new PaymentExceptions.PaymentConflictException("回调幂等记录冲突");
         }
