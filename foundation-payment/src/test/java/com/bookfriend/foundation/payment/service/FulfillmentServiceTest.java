@@ -97,7 +97,7 @@ class FulfillmentServiceTest {
         OutboxEvent event = new OutboxEvent(1L, "order", ORDER_ID, "order.paid", "{}", "NEW", 0, NOW);
         when(outbox.findDueByType(eq("order.paid"), any(), eq(100))).thenReturn(List.of(event));
         Order order = new Order(ORDER_ID, "ORD-1", USER, 1L, "{}", 1, 1000L, OrderStatus.PAID,
-                "o-1", NOW.minusMinutes(1), null, null, 0, NOW.minusMinutes(2));
+                "o-1", NOW.minusMinutes(1), null, null, null, 0, NOW.minusMinutes(2));
         when(orders.get(ORDER_ID)).thenReturn(order);
         when(orders.lockById(ORDER_ID)).thenReturn(order);
         when(payments.findSucceededByOrder(ORDER_ID)).thenReturn(payment(0L));

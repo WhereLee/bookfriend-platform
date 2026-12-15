@@ -2,8 +2,10 @@ package com.bookfriend.foundation.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -16,6 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -126,6 +129,90 @@ class CatalogFlowIT {
                                 {"sku":"pack-2","name":"进阶包","tokenAmount":5000,"priceCents":500}
                                 """))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void productAdminLifecycle() throws Exception {
+        String alice = register("produser");
+        register("prodadmin");
+        jdbc.update("UPDATE acct_users SET role = 'ADMIN' WHERE username = 'prodadmin'");
+        String admin = login("prodadmin");
+
+        String created = mvc.perform(post("/api/admin/products")
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"sku":"admin-pack","name":"管理包","tokenAmount":2000,"priceCents":200}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("ACTIVE"))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        long productId = ((Number) JsonPath.read(created, "$.id")).longValue();
+
+        mvc.perform(patch("/api/admin/products/" + productId)
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"新管理包\",\"priceCents\":222}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("新管理包"))
+                .andExpect(jsonPath("$.priceCents").value(222));
+
+        String activeList = mvc.perform(get("/api/catalog/products")
+                        .header("Authorization", "Bearer " + alice))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        List<Object> matches = JsonPath.read(activeList, "$[?(@.sku == 'admin-pack')]");
+        assertEquals(1, matches.size());
+
+        mvc.perform(get("/api/catalog/products/" + productId)
+                        .header("Authorization", "Bearer " + alice))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("新管理包"))
+                .andExpect(jsonPath("$.status").value("ACTIVE"));
+
+        String adminList = mvc.perform(get("/api/admin/products")
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        List<Object> adminMatches = JsonPath.read(adminList,
+                "$[?(@.sku == 'admin-pack')]");
+        assertEquals(1, adminMatches.size());
+
+        mvc.perform(get("/api/admin/products")
+                        .header("Authorization", "Bearer " + alice))
+                .andExpect(status().isForbidden());
+        mvc.perform(patch("/api/admin/products/" + productId)
+                        .header("Authorization", "Bearer " + alice)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"INACTIVE\"}"))
+                .andExpect(status().isForbidden());
+
+        mvc.perform(patch("/api/admin/products/" + productId)
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"INACTIVE\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("INACTIVE"));
+
+        mvc.perform(get("/api/catalog/products/" + productId)
+                        .header("Authorization", "Bearer " + alice))
+                .andExpect(status().isNotFound());
+        String afterDeactivate = mvc.perform(get("/api/catalog/products")
+                        .header("Authorization", "Bearer " + alice))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        List<Object> remaining = JsonPath.read(afterDeactivate,
+                "$[?(@.sku == 'admin-pack')]");
+        assertTrue(remaining.isEmpty());
+    }
+
+    private String login(String username) throws Exception {
+        String body = "{\"username\":\"" + username + "\",\"password\":\"Password123\"}";
+        String response = mvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        return JsonPath.read(response, "$.accessToken");
     }
 
     private String register(String username) throws Exception {

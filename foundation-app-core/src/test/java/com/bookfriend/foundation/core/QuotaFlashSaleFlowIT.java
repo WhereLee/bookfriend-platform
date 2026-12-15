@@ -231,6 +231,34 @@ class QuotaFlashSaleFlowIT {
         assertTrue(unexpected.isEmpty(), () -> "unexpected errors: " + unexpected);
     }
 
+    @Test
+    void flashSaleCancelReleasesAllocation() throws Exception {
+        LocalDateTime now = LocalDateTime.now(clock);
+        Product pack = products.create("cancel-flash-pack", "取消秒杀包", 100, 100);
+        Activity activity = flashSales.create(pack.id(), "取消秒杀", 5000, 1, 1,
+                now.minusMinutes(1), now.plusHours(1));
+        String token = register("cancelflash");
+        long userId = users.findByUsername("cancelflash").id();
+
+        String created = purchase("/api/flashsales/" + activity.id() + "/orders",
+                token, "cancel-f-1");
+        long orderId = number(created, "$.id");
+        assertEquals(1, flashSales.get(activity.id()).sold());
+
+        mvc.perform(post("/api/orders/" + orderId + "/cancel")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CLOSED"));
+        releaseService.runOnce();
+        assertEquals(0, flashSales.get(activity.id()).sold());
+
+        String repurchased = purchase("/api/flashsales/" + activity.id() + "/orders",
+                token, "cancel-f-2");
+        assertNotEquals(orderId, number(repurchased, "$.id"));
+        assertEquals(1, flashSales.get(activity.id()).sold());
+        assertEquals(0L, tokenLedger.imbalance());
+    }
+
     private QuotaService.UsageCommand usage(String reservationNo, long prompt, long completion) {
         return new QuotaService.UsageCommand(reservationNo, "SUCCESS", prompt, completion,
                 0, 0, 0, 1, 0, 0, "chat", LocalDateTime.now(clock), null, null);

@@ -2,9 +2,11 @@ package com.bookfriend.foundation.order.service;
 
 import com.bookfriend.foundation.catalog.domain.Product;
 import com.bookfriend.foundation.catalog.service.ProductService;
+import com.bookfriend.foundation.common.audit.AuditService;
 import com.bookfriend.foundation.common.outbox.OutboxWriter;
 import com.bookfriend.foundation.order.domain.Order;
 import com.bookfriend.foundation.order.domain.OrderItem;
+import com.bookfriend.foundation.order.domain.OrderPage;
 import com.bookfriend.foundation.order.domain.OrderStatus;
 import com.bookfriend.foundation.order.persistence.OrderMapper;
 import java.time.Clock;
@@ -18,15 +20,20 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class OrderService {
 
+    private static final int MAX_PAGE_SIZE = 100;
+
     private final OrderMapper orders;
     private final ProductService products;
     private final OutboxWriter outbox;
+    private final AuditService audit;
     private final Clock clock;
 
-    public OrderService(OrderMapper orders, ProductService products, OutboxWriter outbox, Clock clock) {
+    public OrderService(OrderMapper orders, ProductService products, OutboxWriter outbox,
+                        AuditService audit, Clock clock) {
         this.orders = orders;
         this.products = products;
         this.outbox = outbox;
+        this.audit = audit;
         this.clock = clock;
     }
 
@@ -45,7 +52,7 @@ public class OrderService {
                                  Long amountOverride) {
         String key = requireKey(idempotencyKey);
         if (quantity < 1 || quantity > 10) {
-            throw new OrderExceptions.OrderStateConflictException("数量需在 1-10 之间");
+            throw new OrderExceptions.OrderStateConflictException("购买数量需在 1-10 之间");
         }
         Order existing = orders.findByUserAndKey(userId, key);
         if (existing != null) {
@@ -71,7 +78,7 @@ public class OrderService {
             if (raced != null) {
                 return raced;
             }
-            throw new OrderExceptions.OrderStateConflictException("订单创建冲突");
+            throw new OrderExceptions.OrderStateConflictException("订单号冲突");
         }
         long orderId = orders.lastInsertId();
         orders.insertItem(orderId, productId, product.sku(), product.name(),
@@ -95,13 +102,37 @@ public class OrderService {
         return orders.findById(orderId);
     }
 
-
     public Order lockById(long orderId) {
         return orders.lockById(orderId);
     }
 
     public List<Order> list(long userId) {
         return orders.listByUser(userId);
+    }
+
+    public OrderPage searchUser(long userId, String status, LocalDateTime from, LocalDateTime to,
+                                int page, int size) {
+        int safePage = normalizePage(page);
+        int safeSize = normalizeSize(size);
+        String normalizedStatus = normalizeStatus(status);
+        validateRange(from, to);
+        long total = orders.countByUser(userId, normalizedStatus, from, to);
+        List<Order> items = orders.searchByUser(userId, normalizedStatus, from, to,
+                safeSize, safePage * safeSize);
+        return new OrderPage(items, safePage, safeSize, total);
+    }
+
+    public OrderPage searchAdmin(Long userId, String orderNo, String status, LocalDateTime from,
+                                 LocalDateTime to, int page, int size) {
+        int safePage = normalizePage(page);
+        int safeSize = normalizeSize(size);
+        String normalizedStatus = normalizeStatus(status);
+        validateRange(from, to);
+        String normalizedOrderNo = orderNo == null || orderNo.isBlank() ? null : orderNo.trim();
+        long total = orders.countAdmin(userId, normalizedOrderNo, normalizedStatus, from, to);
+        List<Order> items = orders.searchAdmin(userId, normalizedOrderNo, normalizedStatus, from,
+                to, safeSize, safePage * safeSize);
+        return new OrderPage(items, safePage, safeSize, total);
     }
 
     public OrderItem item(long orderId) {
@@ -128,6 +159,30 @@ public class OrderService {
     }
 
     @Transactional
+    public Order cancel(long userId, long orderId) {
+        Order locked = orders.lockById(orderId);
+        if (locked == null || locked.userId() != userId) {
+            throw new OrderExceptions.OrderNotFoundException("订单不存在");
+        }
+        if (locked.status() == OrderStatus.CLOSED) {
+            return locked;
+        }
+        if (locked.status() != OrderStatus.PENDING_PAYMENT
+                && locked.status() != OrderStatus.CREATED) {
+            throw new OrderExceptions.OrderStateConflictException("当前订单状态不可取消");
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (orders.close(orderId, now) == 0) {
+            throw new OrderExceptions.OrderStateConflictException("订单状态已变化");
+        }
+        outbox.append("order", orderId, "order.closed",
+                "{\"orderId\":" + orderId + ",\"reason\":\"CANCELLED\"}", now);
+        audit.append("USER", userId, "ORDER_CANCEL", "order", orderId,
+                "{\"reason\":\"CANCELLED\"}");
+        return orders.findById(orderId);
+    }
+
+    @Transactional
     public int closeExpired(int timeoutMinutes, int limit) {
         LocalDateTime now = LocalDateTime.now(clock);
         List<Order> expired = orders.findExpired(now.minusMinutes(timeoutMinutes), limit);
@@ -135,7 +190,7 @@ public class OrderService {
         for (Order order : expired) {
             if (orders.close(order.id(), now) > 0) {
                 outbox.append("order", order.id(), "order.closed",
-                        "{\"orderId\":" + order.id() + "}", now);
+                        "{\"orderId\":" + order.id() + ",\"reason\":\"TIMEOUT\"}", now);
                 closed++;
             }
         }
@@ -147,6 +202,37 @@ public class OrderService {
             throw new OrderExceptions.OrderStateConflictException("缺少或非法的 Idempotency-Key");
         }
         return key.trim();
+    }
+
+    private static String normalizeStatus(String status) {
+        if (status == null || status.isBlank()) {
+            return null;
+        }
+        try {
+            return OrderStatus.valueOf(status.trim().toUpperCase()).name();
+        } catch (IllegalArgumentException error) {
+            throw new IllegalArgumentException("非法订单状态: " + status);
+        }
+    }
+
+    private static int normalizePage(int page) {
+        if (page < 0) {
+            throw new IllegalArgumentException("page 不能小于 0");
+        }
+        return page;
+    }
+
+    private static int normalizeSize(int size) {
+        if (size < 1 || size > MAX_PAGE_SIZE) {
+            throw new IllegalArgumentException("size 需在 1-100 之间");
+        }
+        return size;
+    }
+
+    private static void validateRange(LocalDateTime from, LocalDateTime to) {
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new IllegalArgumentException("创建时间范围不合法");
+        }
     }
 
     private static String escape(String value) {

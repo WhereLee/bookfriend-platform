@@ -43,6 +43,9 @@ public interface RefundMapper {
     @Select("SELECT " + COLUMNS + " FROM pay_refunds WHERE user_id = #{userId} AND idempotency_key = #{key} FOR SHARE")
     Refund findForShareByUserAndKey(@Param("userId") long userId, @Param("key") String key);
 
+    @Select("SELECT " + COLUMNS + " FROM pay_refunds WHERE order_id = #{orderId} ORDER BY id DESC")
+    java.util.List<Refund> listByOrder(long orderId);
+
     @Select("""
             SELECT COALESCE(SUM(amount_cents), 0) FROM pay_refunds
             WHERE payment_id = #{paymentId} AND status = 'SUCCEEDED'

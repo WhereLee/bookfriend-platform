@@ -29,6 +29,12 @@ public final class CatalogExceptions {
         }
     }
 
+    public static class ProductNotFoundException extends RuntimeException {
+        public ProductNotFoundException() {
+            super("商品不存在或已下架");
+        }
+    }
+
     public static class SessionOwnerConflictException extends RuntimeException {
         public SessionOwnerConflictException() {
             super("会话归属已存在");

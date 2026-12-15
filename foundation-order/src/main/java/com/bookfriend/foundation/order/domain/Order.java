@@ -13,6 +13,7 @@ public record Order(
         OrderStatus status,
         String idempotencyKey,
         LocalDateTime paidAt,
+        LocalDateTime fulfilledAt,
         LocalDateTime closedAt,
         LocalDateTime refundedAt,
         int version,

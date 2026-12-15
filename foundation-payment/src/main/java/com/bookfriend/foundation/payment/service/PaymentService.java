@@ -43,7 +43,10 @@ public class PaymentService {
         if (existing != null) {
             return existing;
         }
-        Order order = orders.getOwned(userId, orderId);
+        Order order = orders.lockById(orderId);
+        if (order == null || order.userId() != userId) {
+            throw new OrderExceptions.OrderNotFoundException("订单不存在");
+        }
         if (order.status() != OrderStatus.PENDING_PAYMENT) {
             throw new PaymentExceptions.PaymentConflictException("订单状态不允许支付");
         }

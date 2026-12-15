@@ -86,6 +86,12 @@ public class ApiExceptionHandler {
                 error.getMessage(), request);
     }
 
+    @ExceptionHandler(CatalogExceptions.ProductNotFoundException.class)
+    public ResponseEntity<ApiError> productNotFound(CatalogExceptions.ProductNotFoundException error,
+                                                    HttpServletRequest request) {
+        return error(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, "商品不存在", error.getMessage(), request);
+    }
+
     @ExceptionHandler(CatalogExceptions.ProductConflictException.class)
     public ResponseEntity<ApiError> productConflict(CatalogExceptions.ProductConflictException error,
                                                     HttpServletRequest request) {

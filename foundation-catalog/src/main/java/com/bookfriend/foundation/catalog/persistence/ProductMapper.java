@@ -7,6 +7,7 @@ import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface ProductMapper {
@@ -37,9 +38,25 @@ public interface ProductMapper {
     @Select("SELECT " + COLUMNS + " FROM cat_products WHERE id = #{id}")
     Product findById(long id);
 
+    @Select("SELECT " + COLUMNS + " FROM cat_products WHERE id = #{id} FOR UPDATE")
+    Product lockById(long id);
+
     @Select("SELECT " + COLUMNS + " FROM cat_products WHERE sku = #{sku}")
     Product findBySku(String sku);
 
     @Select("SELECT " + COLUMNS + " FROM cat_products WHERE status = 'ACTIVE' ORDER BY price_cents")
     List<Product> listActive();
+
+    @Select("SELECT " + COLUMNS + " FROM cat_products ORDER BY id DESC")
+    List<Product> listAll();
+
+    @Update("""
+            UPDATE cat_products
+            SET name = #{name}, price_cents = #{priceCents}, status = #{status},
+                version = version + 1, updated_at = #{now}
+            WHERE id = #{id}
+            """)
+    int update(@Param("id") long id, @Param("name") String name,
+               @Param("priceCents") long priceCents, @Param("status") String status,
+               @Param("now") LocalDateTime now);
 }

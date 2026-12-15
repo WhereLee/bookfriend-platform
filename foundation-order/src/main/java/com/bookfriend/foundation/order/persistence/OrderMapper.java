@@ -16,7 +16,8 @@ public interface OrderMapper {
     String COLUMNS = """
             id, order_no AS orderNo, user_id AS userId, product_id AS productId,
             product_snapshot_json AS productSnapshotJson, quantity, amount_cents AS amountCents,
-            status, idempotency_key AS idempotencyKey, paid_at AS paidAt, closed_at AS closedAt,
+            status, idempotency_key AS idempotencyKey, paid_at AS paidAt,
+            fulfilled_at AS fulfilledAt, closed_at AS closedAt,
             refunded_at AS refundedAt, version, created_at AS createdAt
             """;
 
@@ -60,6 +61,66 @@ public interface OrderMapper {
     @Select("SELECT " + COLUMNS + " FROM ord_orders WHERE user_id = #{userId} ORDER BY id DESC")
     List<Order> listByUser(long userId);
 
+    @Select("""
+            <script>
+            SELECT """ + COLUMNS + """
+             FROM ord_orders
+            WHERE user_id = #{userId}
+            <if test="status != null"> AND status = #{status}</if>
+            <if test="from != null"> AND created_at &gt;= #{from}</if>
+            <if test="to != null"> AND created_at &lt;= #{to}</if>
+            ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}
+            </script>
+            """)
+    List<Order> searchByUser(@Param("userId") long userId, @Param("status") String status,
+                             @Param("from") LocalDateTime from, @Param("to") LocalDateTime to,
+                             @Param("limit") int limit, @Param("offset") int offset);
+
+    @Select("""
+            <script>
+            SELECT COUNT(*) FROM ord_orders
+            WHERE user_id = #{userId}
+            <if test="status != null"> AND status = #{status}</if>
+            <if test="from != null"> AND created_at &gt;= #{from}</if>
+            <if test="to != null"> AND created_at &lt;= #{to}</if>
+            </script>
+            """)
+    long countByUser(@Param("userId") long userId, @Param("status") String status,
+                     @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
+
+    @Select("""
+            <script>
+            SELECT """ + COLUMNS + """
+             FROM ord_orders
+            WHERE 1 = 1
+            <if test="userId != null"> AND user_id = #{userId}</if>
+            <if test="orderNo != null"> AND order_no = #{orderNo}</if>
+            <if test="status != null"> AND status = #{status}</if>
+            <if test="from != null"> AND created_at &gt;= #{from}</if>
+            <if test="to != null"> AND created_at &lt;= #{to}</if>
+            ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}
+            </script>
+            """)
+    List<Order> searchAdmin(@Param("userId") Long userId, @Param("orderNo") String orderNo,
+                            @Param("status") String status, @Param("from") LocalDateTime from,
+                            @Param("to") LocalDateTime to, @Param("limit") int limit,
+                            @Param("offset") int offset);
+
+    @Select("""
+            <script>
+            SELECT COUNT(*) FROM ord_orders
+            WHERE 1 = 1
+            <if test="userId != null"> AND user_id = #{userId}</if>
+            <if test="orderNo != null"> AND order_no = #{orderNo}</if>
+            <if test="status != null"> AND status = #{status}</if>
+            <if test="from != null"> AND created_at &gt;= #{from}</if>
+            <if test="to != null"> AND created_at &lt;= #{to}</if>
+            </script>
+            """)
+    long countAdmin(@Param("userId") Long userId, @Param("orderNo") String orderNo,
+                    @Param("status") String status, @Param("from") LocalDateTime from,
+                    @Param("to") LocalDateTime to);
+
     @Select("SELECT " + COLUMNS + """
              FROM ord_orders
             WHERE status = 'PENDING_PAYMENT' AND created_at < #{cutoff}
@@ -81,7 +142,8 @@ public interface OrderMapper {
     int markPaid(@Param("id") long id, @Param("now") LocalDateTime now);
 
     @Update("""
-            UPDATE ord_orders SET status = 'FULFILLED', version = version + 1, updated_at = #{now}
+            UPDATE ord_orders
+            SET status = 'FULFILLED', fulfilled_at = #{now}, version = version + 1, updated_at = #{now}
             WHERE id = #{id} AND status = 'PAID'
             """)
     int markFulfilled(@Param("id") long id, @Param("now") LocalDateTime now);

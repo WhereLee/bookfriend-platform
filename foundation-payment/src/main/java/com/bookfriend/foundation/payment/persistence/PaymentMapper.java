@@ -47,6 +47,9 @@ public interface PaymentMapper {
             """)
     Payment findSucceededByOrder(long orderId);
 
+    @Select("SELECT " + COLUMNS + " FROM pay_payments WHERE order_id = #{orderId} ORDER BY id DESC")
+    java.util.List<Payment> listByOrder(long orderId);
+
     @Update("""
             UPDATE pay_payments
             SET status = 'SUCCEEDED', external_txn_id = #{externalTxnId}, succeeded_at = #{now},

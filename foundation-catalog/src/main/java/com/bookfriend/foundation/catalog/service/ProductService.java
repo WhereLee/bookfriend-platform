@@ -49,8 +49,63 @@ public class ProductService {
         return products.listActive();
     }
 
+    public List<Product> listAll() {
+        return products.listAll();
+    }
+
     public Product findActive(long id) {
         Product product = products.findById(id);
         return product != null && product.status() == ProductStatus.ACTIVE ? product : null;
+    }
+
+    public Product getActive(long id) {
+        Product product = findActive(id);
+        if (product == null) {
+            throw new CatalogExceptions.ProductNotFoundException();
+        }
+        return product;
+    }
+
+    public Product get(long id) {
+        Product product = products.findById(id);
+        if (product == null) {
+            throw new CatalogExceptions.ProductNotFoundException();
+        }
+        return product;
+    }
+
+    @Transactional
+    public Product update(long id, String name, Long priceCents, String status) {
+        if (name == null && priceCents == null && status == null) {
+            throw new CatalogExceptions.ProductConflictException("没有可更新字段");
+        }
+        Product current = products.lockById(id);
+        if (current == null) {
+            throw new CatalogExceptions.ProductNotFoundException();
+        }
+        String nextName = current.name();
+        if (name != null) {
+            if (name.isBlank() || name.length() > 100) {
+                throw new CatalogExceptions.ProductConflictException("商品名不合法");
+            }
+            nextName = name.trim();
+        }
+        long nextPriceCents = current.priceCents();
+        if (priceCents != null) {
+            if (priceCents <= 0) {
+                throw new CatalogExceptions.ProductConflictException("价格必须为正");
+            }
+            nextPriceCents = priceCents;
+        }
+        ProductStatus nextStatus = current.status();
+        if (status != null) {
+            try {
+                nextStatus = ProductStatus.valueOf(status.trim().toUpperCase());
+            } catch (IllegalArgumentException error) {
+                throw new CatalogExceptions.ProductConflictException("商品状态不合法");
+            }
+        }
+        products.update(id, nextName, nextPriceCents, nextStatus.name(), LocalDateTime.now(clock));
+        return products.findById(id);
     }
 }
