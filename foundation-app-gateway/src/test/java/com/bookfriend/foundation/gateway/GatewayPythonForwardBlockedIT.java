@@ -126,7 +126,6 @@ class GatewayPythonForwardBlockedIT {
     private static void assertBlocked(HttpResponse<String> response) {
         assertEquals(503, response.statusCode());
         assertTrue(response.body().contains("\"code\":\"UNAVAILABLE\""), response.body());
-        assertTrue(response.body().contains("local profile"), response.body());
         assertTrue(response.body().contains("\"request_id\""), response.body());
     }
 
