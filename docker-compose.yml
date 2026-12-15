@@ -102,6 +102,8 @@ services:
       BOOKFRIEND_ARCHIVE_DIR: /data/archive
       OTEL_TRACES_ENDPOINT: ${OTEL_TRACES_ENDPOINT:-http://jaeger:4318/v1/traces}
       BOOKFRIEND_TRACING_SAMPLING: ${BOOKFRIEND_TRACING_SAMPLING:-0.1}
+      BOOKFRIEND_ADMIN_USERNAME: ${BOOKFRIEND_ADMIN_USERNAME:-}
+      BOOKFRIEND_ADMIN_PASSWORD: ${BOOKFRIEND_ADMIN_PASSWORD:-}
     volumes:
       - uploads:/data/uploads
       - archive:/data/archive
