@@ -44,8 +44,7 @@ public class TradeEventConsumer {
 
     @KafkaListener(topics = "${bookfriend.mq.topic:bookfriend.events}",
             groupId = "${bookfriend.mq.consumer-group:bookfriend-core}",
-            autoStartup = "${bookfriend.mq.enabled:true}",
-            errorHandler = "tradeErrorHandler")
+            autoStartup = "${bookfriend.mq.enabled:true}")
     @Transactional
     public void onMessage(ConsumerRecord<String, String> record) {
         TradeEventEnvelope envelope;
