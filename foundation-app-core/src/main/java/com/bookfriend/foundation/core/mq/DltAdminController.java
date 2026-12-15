@@ -27,7 +27,7 @@ public class DltAdminController {
     @PostMapping("/replay")
     public Map<String, Object> replay(
             @RequestParam(defaultValue = "100") int limit) {
-        int replayed = dlt.replay(limit);
-        return Map.of("replayed", replayed);
+        DltAdminService.ReplayResult result = dlt.replay(limit);
+        return Map.of("replayed", result.replayed(), "skipped", result.skipped());
     }
 }

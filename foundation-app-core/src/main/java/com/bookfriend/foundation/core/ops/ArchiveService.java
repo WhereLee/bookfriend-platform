@@ -25,13 +25,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
 
 @Service
 public class ArchiveService {
 
     private static final Logger log = LoggerFactory.getLogger(ArchiveService.class);
-    private static final int MAX_BATCHES = 20;
     private static final DateTimeFormatter DATE_DIR = DateTimeFormatter.ofPattern("yyyy/MM");
     private static final DateTimeFormatter FILE_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
 
@@ -42,11 +42,13 @@ public class ArchiveService {
     private final Clock clock;
     private final Path archiveDir;
     private final int batchSize;
+    private final int maxBatches;
 
     public ArchiveService(JdbcTemplate jdbc, ArchiveManifestMapper manifests, JsonMapper json,
                           MeterRegistry metrics, Clock clock,
                           @Value("${bookfriend.archive.dir:/data/archive}") String archiveDir,
-                          @Value("${bookfriend.retention.batch-size:500}") int batchSize) {
+                          @Value("${bookfriend.retention.batch-size:500}") int batchSize,
+                          @Value("${bookfriend.retention.max-batches:100}") int maxBatches) {
         this.jdbc = jdbc;
         this.manifests = manifests;
         this.json = json;
@@ -54,26 +56,29 @@ public class ArchiveService {
         this.clock = clock;
         this.archiveDir = Path.of(archiveDir).toAbsolutePath().normalize();
         this.batchSize = Math.max(1, batchSize);
+        this.maxBatches = Math.max(1, maxBatches);
     }
 
+    @Transactional
     public int archiveDue(int outboxDays, int consumedDays, int auditDays, int reconDays) {
         LocalDateTime now = LocalDateTime.now(clock);
         int total = 0;
         total += archiveTable("outbox",
-                "SELECT * FROM common_outbox WHERE status = 'PUBLISHED' AND published_at IS NOT NULL AND published_at < ? ORDER BY id LIMIT ?",
+                "SELECT * FROM common_outbox WHERE status = 'PUBLISHED' AND published_at IS NOT NULL AND published_at < ? ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED",
                 "common_outbox", now.minusDays(outboxDays));
         total += archiveTable("consumed_events",
-                "SELECT * FROM common_consumed_events WHERE consumed_at < ? ORDER BY id LIMIT ?",
+                "SELECT * FROM common_consumed_events WHERE consumed_at < ? ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED",
                 "common_consumed_events", now.minusDays(consumedDays));
         total += archiveTable("audit",
-                "SELECT * FROM common_audit WHERE created_at < ? ORDER BY id LIMIT ?",
+                "SELECT * FROM common_audit WHERE created_at < ? ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED",
                 "common_audit", now.minusDays(auditDays));
         total += archiveTable("recon",
-                "SELECT * FROM recon_reports WHERE created_at < ? ORDER BY id LIMIT ?",
+                "SELECT * FROM recon_reports WHERE created_at < ? ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED",
                 "recon_reports", now.minusDays(reconDays));
         return total;
     }
 
+    @Transactional
     public ExportResult exportBusinessOrders(int beforeDays, int limit) {
         if (beforeDays < 1) {
             throw new IllegalArgumentException("beforeDays 必须 >= 1");
@@ -124,12 +129,15 @@ public class ArchiveService {
 
     private int archiveTable(String type, String selectSql, String table, LocalDateTime cutoff) {
         int total = 0;
-        for (int batch = 0; batch < MAX_BATCHES; batch++) {
+        for (int batch = 0; batch < maxBatches; batch++) {
             List<Map<String, Object>> rows = jdbc.queryForList(selectSql, cutoff, batchSize);
             if (rows.isEmpty()) {
                 break;
             }
             ArchiveManifest manifest = writeArchive(type, rows);
+            if (manifest == null) {
+                throw new IllegalStateException("归档 manifest 写入失败: " + type);
+            }
             List<Long> ids = new ArrayList<>();
             for (Map<String, Object> row : rows) {
                 Object id = row.get("id");
@@ -140,7 +148,15 @@ public class ArchiveService {
             if (ids.size() != rows.size()) {
                 throw new IllegalStateException("归档行缺少 id 字段: " + type);
             }
-            deleteByIds(table, ids);
+            try {
+                deleteByIds(table, ids);
+            } catch (RuntimeException error) {
+                try {
+                    Files.deleteIfExists(archiveDir.resolve(manifest.filePath()));
+                } catch (IOException ignored) {
+                }
+                throw error;
+            }
             total += rows.size();
             metrics.counter("archive_rows_total", "table", type).increment(rows.size());
             log.info("archived {} rows type={} file={} rows={}", rows.size(), type,

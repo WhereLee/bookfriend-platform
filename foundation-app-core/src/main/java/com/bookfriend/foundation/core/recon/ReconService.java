@@ -48,6 +48,7 @@ public class ReconService {
         return new Report(recon.lastInsertId(), now, scope, ok ? "OK" : "MISMATCH", diffJson);
     }
 
+    @Transactional
     @Scheduled(cron = "${bookfriend.recon.cron:0 0 2 * * *}")
     public void daily() {
         run("daily");

@@ -46,6 +46,8 @@ class GatewayPythonForwardBlockedIT {
             PYTHON_HITS.incrementAndGet();
             respond(exchange, 200, "{\"code\":\"UNEXPECTED_UPSTREAM\"}");
         });
+        COMMERCE.createContext("/internal/token-version", exchange -> respond(exchange, 200,
+                "{\"exists\":true,\"version\":0,\"status\":\"ACTIVE\"}"));
         COMMERCE.createContext("/api/orders", exchange -> respond(exchange, 200,
                 "{\"path\":\"" + exchange.getRequestURI().getPath() + "\",\"idempotency\":\""
                         + exchange.getRequestHeaders().getFirst("Idempotency-Key") + "\"}"));

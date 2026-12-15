@@ -41,11 +41,11 @@ class OutboxRelayServiceTest {
     }
 
     @Test
-    void publishFailureSchedulesRetryThenDead() {
+    void publishFailureSchedulesRetryAndStopsBatch() {
         OutboxMapper outbox = mock(OutboxMapper.class);
         TradeEventPublisher publisher = mock(TradeEventPublisher.class);
         OutboxEvent first = event(1L, 0);
-        OutboxEvent second = event(2L, 2);
+        OutboxEvent second = event(2L, 0);
         when(outbox.findDue(NOW, 100)).thenReturn(List.of(first, second));
         doThrow(new IllegalStateException("broker down")).when(publisher).publish(any());
 
@@ -53,6 +53,21 @@ class OutboxRelayServiceTest {
                 new SimpleMeterRegistry(), CLOCK, true, 100, 3);
         assertEquals(0, relay.runOnce());
         verify(outbox).markRetry(1L, NOW.plusSeconds(2), "broker down");
+        verify(outbox, never()).markRetry(eq(2L), any(), any());
+        verify(outbox, never()).markPublished(anyLong(), any());
+    }
+
+    @Test
+    void publishFailureMarksDeadAtMaxAttempts() {
+        OutboxMapper outbox = mock(OutboxMapper.class);
+        TradeEventPublisher publisher = mock(TradeEventPublisher.class);
+        OutboxEvent event = event(2L, 2);
+        when(outbox.findDue(NOW, 100)).thenReturn(List.of(event));
+        doThrow(new IllegalStateException("broker down")).when(publisher).publish(any());
+
+        OutboxRelayService relay = new OutboxRelayService(outbox, publisher,
+                new SimpleMeterRegistry(), CLOCK, true, 100, 3);
+        assertEquals(0, relay.runOnce());
         verify(outbox).markDead(2L, "broker down");
         verify(outbox, never()).markPublished(anyLong(), any());
     }

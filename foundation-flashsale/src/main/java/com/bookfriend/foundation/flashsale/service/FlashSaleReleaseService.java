@@ -88,7 +88,7 @@ public class FlashSaleReleaseService {
     public int runFallbackOnce() {
         LocalDateTime now = LocalDateTime.now(clock);
         List<OutboxEvent> due = outbox.findDueByTypeBefore("order.closed",
-                now.minusSeconds(fallbackAgeSeconds), now, 100);
+                now.minusSeconds(fallbackAgeSeconds), 100);
         if (!due.isEmpty() && metrics != null) {
             metrics.counter("outbox_fallback_total", "event_type", "order.closed")
                     .increment(due.size());

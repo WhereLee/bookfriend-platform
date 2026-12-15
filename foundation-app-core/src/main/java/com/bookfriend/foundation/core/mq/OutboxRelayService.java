@@ -63,6 +63,7 @@ public class OutboxRelayService {
                 published++;
             } catch (RuntimeException error) {
                 recordFailure(event, error, now);
+                break;
             }
         }
         return published;

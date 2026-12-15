@@ -57,6 +57,14 @@ class GatewayEncodedPathIT {
             respond(exchange, 200, "{\"code\":\"UNEXPECTED_PYTHON_HIT\"}");
         });
 
+        CORE.createContext("/internal/token-version", exchange -> {
+            byte[] body = "{\"exists\":true,\"version\":0,\"status\":\"ACTIVE\"}"
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
         CORE.createContext("/internal/books", exchange -> {
             hit(exchange);
             respond(exchange, 404, "{\"detail\":\"book stub not found\"}");

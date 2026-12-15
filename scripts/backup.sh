@@ -15,7 +15,7 @@ docker compose exec -T mysql sh -c '
 ' | gzip > "$out/foundation.sql.gz"
 
 project="${BOOKFRIEND_COMPOSE_PROJECT:-bookfriend-platform}"
-for name in uploads python-data; do
+for name in uploads python-data archive; do
   volume="${project}_${name}"
   if docker volume inspect "$volume" >/dev/null 2>&1; then
     docker run --rm -v "$volume:/data:ro" -v "$out:/backup" alpine:3.20 \
@@ -25,7 +25,11 @@ for name in uploads python-data; do
   fi
 done
 
-find "$backup_root" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended \
-  -regex ".*/[0-9]{8}-[0-9]{6}" ! -path "$out" -exec rm -rf {} +
+keep="${BOOKFRIEND_BACKUP_KEEP:-7}"
+mapfile -t existing < <(find "$backup_root" -mindepth 1 -maxdepth 1 -type d \
+  -regextype posix-extended -regex ".*/[0-9]{8}-[0-9]{6}" | sort -r)
+for ((i = keep; i < ${#existing[@]}; i++)); do
+  [ "${existing[$i]}" = "$out" ] || rm -rf "${existing[$i]}"
+done
 
 ls -lh "$out"

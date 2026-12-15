@@ -43,7 +43,7 @@ public interface ReconMapper {
     long frozenTotal();
 
     @Select("""
-            SELECT COALESCE(SUM(granted_credits - consumed_credits), 0)
+            SELECT COALESCE(SUM(granted_credits - consumed_credits - refunded_credits), 0)
             FROM wlt_credit_lots WHERE status = 'ACTIVE'
             """)
     long lotRemaining();

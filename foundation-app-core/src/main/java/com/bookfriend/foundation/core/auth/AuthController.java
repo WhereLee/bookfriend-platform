@@ -80,6 +80,10 @@ public class AuthController {
                 refreshTokens.rotate(body.refreshToken(), uaHash(request), ipHash(request));
         User user = accounts.findById(rotation.userId())
                 .orElseThrow(AccountExceptions.InvalidCredentialsException::new);
+        if (user.status() != com.bookfriend.foundation.account.domain.UserStatus.ACTIVE) {
+            refreshTokens.revokeAll(user.id());
+            throw new AccountExceptions.InvalidCredentialsException();
+        }
         JwtIssuer.Issued access = jwt.issue(user);
         return new TokenResponse(access.token(), rotation.raw(), "Bearer",
                 access.expiresInSeconds(), UserView.from(user));
@@ -91,7 +95,7 @@ public class AuthController {
         long userId = Long.parseLong(((JwtAuthenticationToken) authentication).getToken().getSubject());
         accounts.changePassword(userId, body.currentPassword(), body.newPassword());
         if (tokenVersions != null) {
-            tokenVersions.evict(userId);
+            tokenVersions.invalidate(userId);
         }
         return ResponseEntity.noContent().build();
     }
@@ -101,7 +105,7 @@ public class AuthController {
         long userId = Long.parseLong(((JwtAuthenticationToken) authentication).getToken().getSubject());
         accounts.logout(userId);
         if (tokenVersions != null) {
-            tokenVersions.evict(userId);
+            tokenVersions.invalidate(userId);
         }
         return ResponseEntity.noContent().build();
     }

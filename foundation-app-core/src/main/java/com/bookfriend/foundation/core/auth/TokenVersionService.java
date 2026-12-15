@@ -2,10 +2,11 @@ package com.bookfriend.foundation.core.auth;
 
 import com.bookfriend.foundation.account.domain.User;
 import com.bookfriend.foundation.account.persistence.UserMapper;
-import java.time.Duration;
+import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -13,7 +14,21 @@ public class TokenVersionService {
 
     private static final Logger log = LoggerFactory.getLogger(TokenVersionService.class);
     public static final String KEY_PREFIX = "bf:auth:version:";
-    private static final Duration CACHE_TTL = Duration.ofSeconds(300);
+    private static final long CACHE_TTL_MILLIS = 300_000L;
+
+    private static final DefaultRedisScript<Long> CACHE_SCRIPT = new DefaultRedisScript<>(
+            """
+            local current = redis.call('GET', KEYS[1])
+            if current then
+              local existing = tonumber(string.match(current, '^(%d+)'))
+              local incoming = tonumber(ARGV[1])
+              if existing and incoming < existing then
+                return 0
+              end
+            end
+            redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
+            return 1
+            """, Long.class);
 
     private final UserMapper users;
     private final StringRedisTemplate redis;
@@ -33,18 +48,24 @@ public class TokenVersionService {
 
     public TokenSnapshot loadAndCache(long userId) {
         TokenSnapshot snapshot = current(userId);
+        cacheSnapshot(userId, snapshot);
+        return snapshot;
+    }
+
+    public void cacheSnapshot(long userId, TokenSnapshot snapshot) {
         try {
-            if (snapshot.exists()) {
-                redis.opsForValue().set(KEY_PREFIX + userId,
-                        snapshot.version() + "|" + snapshot.status(), CACHE_TTL);
-            } else {
+            if (!snapshot.exists()) {
                 redis.delete(KEY_PREFIX + userId);
+                return;
             }
+            redis.execute(CACHE_SCRIPT, List.of(KEY_PREFIX + userId),
+                    Integer.toString(snapshot.version()),
+                    snapshot.version() + "|" + snapshot.status(),
+                    Long.toString(CACHE_TTL_MILLIS));
         } catch (RuntimeException error) {
             log.warn("token version cache degraded userId={} error={}", userId,
                     error.getClass().getSimpleName());
         }
-        return snapshot;
     }
 
     public void evict(long userId) {
@@ -54,6 +75,12 @@ public class TokenVersionService {
             log.warn("token version cache evict degraded userId={} error={}", userId,
                     error.getClass().getSimpleName());
         }
+    }
+
+    public void invalidate(long userId) {
+        TokenSnapshot fresh = current(userId);
+        evict(userId);
+        cacheSnapshot(userId, fresh);
     }
 
     public record TokenSnapshot(boolean exists, int version, String status) {

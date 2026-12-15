@@ -58,6 +58,16 @@ public class PaymentService {
         String key = requireKey(idempotencyKey);
         Payment existing = payments.findByUserAndKey(userId, key);
         if (existing != null) {
+            if (existing.status() == PaymentStatus.INITIATED
+                    || existing.status() == PaymentStatus.PAYING) {
+                Order order = orders.lockById(existing.orderId());
+                if (order == null || order.userId() != userId) {
+                    throw new OrderExceptions.OrderNotFoundException("订单不存在");
+                }
+                Payment locked = payments.lockByPaymentNo(existing.paymentNo());
+                return applySuccess(order, locked, "MOCK-" + UUID.randomUUID(),
+                        LocalDateTime.now(clock)).payment();
+            }
             return existing;
         }
         LocalDateTime now = LocalDateTime.now(clock);
@@ -66,6 +76,7 @@ public class PaymentService {
         if (raced != null) {
             return raced;
         }
+        requireNoActivePayment(order.id());
         Payment intent = insertIntent(order, userId, key, now);
         Payment locked = payments.lockByPaymentNo(intent.paymentNo());
         Applied applied = applySuccess(order, locked, "MOCK-" + UUID.randomUUID(), now);
@@ -85,6 +96,7 @@ public class PaymentService {
         if (raced != null) {
             return raced;
         }
+        requireNoActivePayment(order.id());
         return insertIntent(order, userId, key, now);
     }
 
@@ -235,6 +247,13 @@ public class PaymentService {
         long total = payments.countAdmin(userId, orderId, normalizedPaymentNo, normalizedStatus);
         return new PaymentPage(payments.searchAdmin(userId, orderId, normalizedPaymentNo,
                 normalizedStatus, safeSize, safePage * safeSize), safePage, safeSize, total);
+    }
+
+    private void requireNoActivePayment(long orderId) {
+        Payment active = payments.findActiveByOrder(orderId);
+        if (active != null) {
+            throw new PaymentExceptions.PaymentConflictException("订单已有处理中的支付单");
+        }
     }
 
     private Order lockPayableOrder(long userId, long orderId) {

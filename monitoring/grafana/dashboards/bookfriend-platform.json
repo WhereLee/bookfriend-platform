@@ -428,7 +428,7 @@
       },
       "targets": [
         {
-          "expr": "sum(increase(gateway_rate_limit_total{result=\"rejected\"}[5m]))",
+          "expr": "sum(increase(gateway_rate_limited_total[5m]))",
           "refId": "A"
         }
       ],

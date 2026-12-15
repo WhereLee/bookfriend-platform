@@ -39,5 +39,6 @@ restore_volume() {
 
 restore_volume "$dir/uploads.tar.gz" "${project}_uploads"
 restore_volume "$dir/python-data.tar.gz" "${project}_python-data"
+restore_volume "$dir/archive.tar.gz" "${project}_archive"
 
 echo "restored $dump into service=$service; run reconciliation before declaring success"

@@ -87,7 +87,7 @@ public class FulfillmentService {
     public int runFallbackOnce() {
         LocalDateTime now = LocalDateTime.now(clock);
         List<OutboxEvent> due = outbox.findDueByTypeBefore("order.paid",
-                now.minusSeconds(fallbackAgeSeconds), now, 100);
+                now.minusSeconds(fallbackAgeSeconds), 100);
         if (!due.isEmpty()) {
             metrics.counter("outbox_fallback_total", "event_type", "order.paid")
                     .increment(due.size());

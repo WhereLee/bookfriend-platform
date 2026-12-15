@@ -65,6 +65,11 @@ public class UserAdminService {
 
     @Transactional
     public User update(long actorId, long id, String displayName, String role, String status) {
+        List<User> activeAdmins = users.lockActiveAdmins();
+        boolean actorActiveAdmin = activeAdmins.stream().anyMatch(user -> user.id() == actorId);
+        if (!actorActiveAdmin) {
+            throw new AccountExceptions.AccountConflictException("当前管理员已失效");
+        }
         User target = get(id);
         if (displayName == null && role == null && status == null) {
             throw new IllegalArgumentException("没有可更新字段");
@@ -86,17 +91,15 @@ public class UserAdminService {
         boolean removesActiveAdmin = target.role() == Role.ADMIN
                 && target.status() == UserStatus.ACTIVE
                 && (nextRole != Role.ADMIN || nextStatus != UserStatus.ACTIVE);
-        if (removesActiveAdmin && users.countActiveAdmins() <= 1) {
+        if (removesActiveAdmin && activeAdmins.size() <= 1) {
             throw new AccountExceptions.AccountConflictException("不能禁用或降级最后一个管理员");
         }
         LocalDateTime now = LocalDateTime.now(clock);
         users.updateAdmin(id, nextDisplayName, nextRole.name(), nextStatus.name(), now);
         if (roleChanged || statusChanged) {
             users.incrementTokenVersion(id, now);
-            if (statusChanged || roleChanged) {
-                refreshTokens.revokeAll(id);
-            }
-            tokenVersions.evict(id);
+            refreshTokens.revokeAll(id);
+            afterCommit(() -> tokenVersions.invalidate(id));
             audit.append("ADMIN", actorId, "USER_ROLE_STATUS_CHANGE", "user", id,
                     "{\"role\":\"" + nextRole.name() + "\",\"status\":\""
                             + nextStatus.name() + "\"}");
@@ -106,6 +109,10 @@ public class UserAdminService {
 
     @Transactional
     public void resetPassword(long actorId, long id, String newPassword) {
+        List<User> activeAdmins = users.lockActiveAdmins();
+        if (activeAdmins.stream().noneMatch(user -> user.id() == actorId)) {
+            throw new AccountExceptions.AccountConflictException("当前管理员已失效");
+        }
         User target = get(id);
         if (actorId == id) {
             throw new AccountExceptions.AccountConflictException("请使用修改密码接口修改本人密码");
@@ -114,8 +121,24 @@ public class UserAdminService {
         LocalDateTime now = LocalDateTime.now(clock);
         users.updatePassword(target.id(), passwordEncoder.encode(newPassword), true, now);
         refreshTokens.revokeAll(target.id());
-        tokenVersions.evict(target.id());
+        afterCommit(() -> tokenVersions.invalidate(target.id()));
         audit.append("ADMIN", actorId, "USER_PASSWORD_RESET", "user", id, "{}");
+    }
+
+    private static void afterCommit(Runnable action) {
+        if (org.springframework.transaction.support.TransactionSynchronizationManager
+                .isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager
+                    .registerSynchronization(
+                            new org.springframework.transaction.support.TransactionSynchronization() {
+                                @Override
+                                public void afterCommit() {
+                                    action.run();
+                                }
+                            });
+        } else {
+            action.run();
+        }
     }
 
     private static String normalizeRole(String raw) {

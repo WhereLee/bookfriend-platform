@@ -53,9 +53,16 @@ public interface PaymentMapper {
     @Select("SELECT " + COLUMNS + """
              FROM pay_payments
             WHERE order_id = #{orderId} AND status = 'SUCCEEDED'
-            ORDER BY id DESC LIMIT 1
+            ORDER BY id ASC LIMIT 1
             """)
     Payment findSucceededByOrder(long orderId);
+
+    @Select("SELECT " + COLUMNS + """
+             FROM pay_payments
+            WHERE order_id = #{orderId} AND status IN ('INITIATED','PAYING')
+            ORDER BY id ASC LIMIT 1
+            """)
+    Payment findActiveByOrder(long orderId);
 
     @Select("SELECT " + COLUMNS + " FROM pay_payments WHERE order_id = #{orderId} ORDER BY id DESC")
     List<Payment> listByOrder(long orderId);

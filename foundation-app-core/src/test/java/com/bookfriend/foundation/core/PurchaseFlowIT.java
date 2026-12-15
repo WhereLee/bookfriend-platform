@@ -356,6 +356,10 @@ class PurchaseFlowIT {
         String intentAgain = postJson("/api/orders/" + orderId + "/payment-intents", user,
                 "async-intent-1", "");
         assertEquals(paymentNo, JsonPath.read(intentAgain, "$.paymentNo"));
+        mvc.perform(post("/api/orders/" + orderId + "/payment-intents")
+                        .header("Authorization", "Bearer " + user)
+                        .header("Idempotency-Key", "async-intent-other"))
+                .andExpect(status().isConflict());
 
         mvc.perform(get("/api/payments/" + paymentNo).header("Authorization", "Bearer " + user))
                 .andExpect(status().isOk())

@@ -49,14 +49,12 @@ public interface OutboxMapper {
 
     @Select("SELECT " + COLUMNS + """
              FROM common_outbox
-            WHERE status = 'NEW' AND event_type = #{eventType}
-              AND next_attempt_at <= #{now} AND created_at <= #{cutoff}
+            WHERE status = 'NEW' AND event_type = #{eventType} AND created_at <= #{cutoff}
             ORDER BY id
             LIMIT #{limit}
             """)
     List<OutboxEvent> findDueByTypeBefore(@Param("eventType") String eventType,
                                           @Param("cutoff") LocalDateTime cutoff,
-                                          @Param("now") LocalDateTime now,
                                           @Param("limit") int limit);
 
     @Update("""

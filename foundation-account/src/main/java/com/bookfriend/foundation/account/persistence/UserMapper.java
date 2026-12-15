@@ -32,6 +32,13 @@ public interface UserMapper {
     @Select("SELECT COUNT(*) FROM acct_users WHERE role = 'ADMIN' AND status = 'ACTIVE'")
     int countActiveAdmins();
 
+    @Select("SELECT " + COLUMNS + """
+             FROM acct_users
+            WHERE role = 'ADMIN' AND status = 'ACTIVE'
+            ORDER BY id FOR UPDATE
+            """)
+    List<User> lockActiveAdmins();
+
     @Insert("""
             INSERT INTO acct_users
                 (username, password_hash, display_name, role, status, must_change_password, created_at, updated_at)

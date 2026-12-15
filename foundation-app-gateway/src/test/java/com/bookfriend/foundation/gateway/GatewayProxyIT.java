@@ -141,6 +141,8 @@ class GatewayProxyIT {
                         + exchange.getRequestHeaders().getFirst("Idempotency-Key") + "\"}"));
         COMMERCE.createContext("/internal/session-owners", GatewayProxyIT::internalSessionOwners);
         COMMERCE.createContext("/internal/books", GatewayProxyIT::internalBooks);
+        COMMERCE.createContext("/internal/token-version", exchange -> respond(exchange, 200,
+                "{\"exists\":true,\"version\":0,\"status\":\"ACTIVE\"}"));
         PYTHON.start();
         COMMERCE.start();
         WS_STUB = MuxStubServer.start(WS_HANDSHAKE_HEADERS, CONTEXT_SECRET);

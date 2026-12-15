@@ -26,12 +26,15 @@ public class GatewayTokenVersionFilter extends OncePerRequestFilter {
     private final CoreInternalClient core;
     private final StringRedisTemplate redis;
     private final MeterRegistry metrics;
+    private final boolean localProfile;
 
     public GatewayTokenVersionFilter(CoreInternalClient core, StringRedisTemplate redis,
-                                     MeterRegistry metrics) {
+                                     MeterRegistry metrics,
+                                     org.springframework.core.env.Environment environment) {
         this.core = core;
         this.redis = redis;
         this.metrics = metrics;
+        this.localProfile = environment.matchesProfiles("local");
     }
 
     @Override
@@ -83,7 +86,11 @@ public class GatewayTokenVersionFilter extends OncePerRequestFilter {
                 }
             } catch (CoreInternalClient.CoreUnavailableException unavailable) {
                 metrics.counter("gateway_token_version_degraded_total").increment();
-                filterChain.doFilter(request, response);
+                if (localProfile) {
+                    filterChain.doFilter(request, response);
+                    return;
+                }
+                rejectUnavailable(response, request);
                 return;
             }
         }
@@ -101,5 +108,14 @@ public class GatewayTokenVersionFilter extends OncePerRequestFilter {
         response.setContentType("application/json;charset=UTF-8");
         response.getOutputStream().write(GatewayErrors.body("UNAUTHORIZED", "令牌已失效",
                 "token_version_revoked", requestId).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void rejectUnavailable(HttpServletResponse response, HttpServletRequest request)
+            throws IOException {
+        String requestId = GatewaySecurityConfig.requestId(request);
+        response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+        response.setContentType("application/json;charset=UTF-8");
+        response.getOutputStream().write(GatewayErrors.body("UNAVAILABLE", "认证服务不可用",
+                "token_version_unavailable", requestId).getBytes(StandardCharsets.UTF_8));
     }
 }

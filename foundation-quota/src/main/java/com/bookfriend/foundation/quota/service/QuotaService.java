@@ -121,7 +121,7 @@ public class QuotaService {
             return new SettleResult(command.reservationNo(), "POSTPAID", actual,
                     charged ? 0 : actual, charged);
         }
-        Reservation reservation = reservations.findByNo(command.reservationNo());
+        Reservation reservation = reservations.lockByNo(command.reservationNo());
         if (reservation == null) {
             throw new QuotaExceptions.ReservationNotFoundException("预留不存在");
         }
@@ -154,8 +154,10 @@ public class QuotaService {
                         "overage:" + command.reservationNo(), overage, now)
                 : 0;
         long unbilled = overage - chargedOverage;
-        reservations.markSettled(command.reservationNo(), settledFrozen + chargedOverage, unbilled,
-                usageJson, now);
+        if (reservations.markSettled(command.reservationNo(), settledFrozen + chargedOverage,
+                unbilled, usageJson, now) == 0) {
+            throw new QuotaExceptions.QuotaValidationException("预留状态已变化");
+        }
         reservations.insertUsage(command.reservationNo(), command.outcome(),
                 command.promptTokens(), command.completionTokens(), command.reasoningTokens(),
                 command.cachedTokens(), command.cacheMissTokens(), command.llmCalls(),
@@ -174,7 +176,7 @@ public class QuotaService {
 
     @Transactional
     public Reservation release(String reservationNo) {
-        Reservation reservation = reservations.findByNo(reservationNo);
+        Reservation reservation = reservations.lockByNo(reservationNo);
         if (reservation == null) {
             throw new QuotaExceptions.ReservationNotFoundException("预留不存在");
         }
@@ -194,8 +196,10 @@ public class QuotaService {
     public int expireExpired(LocalDateTime now) {
         List<Reservation> expired = reservations.findExpired(now, 100);
         int count = 0;
-        for (Reservation reservation : expired) {
-            if (reservations.markReleased(reservation.reservationNo(), "EXPIRED", now) > 0) {
+        for (Reservation candidate : expired) {
+            Reservation reservation = reservations.lockByNo(candidate.reservationNo());
+            if (reservation != null && "RESERVED".equals(reservation.status())
+                    && reservations.markReleased(reservation.reservationNo(), "EXPIRED", now) > 0) {
                 wallet.releaseReservation(reservation.userId(), reservation.reservationNo(),
                         reservation.reservedCredits(), now);
                 metrics.counter("quota_expired_total").increment();
@@ -205,12 +209,14 @@ public class QuotaService {
         return count;
     }
 
+    @Transactional
     @Scheduled(fixedDelayString = "${bookfriend.quota.expiry-poll-ms:60000}")
     public void expiryPoll() {
         try {
             expireExpired(LocalDateTime.now(clock));
-        } catch (RuntimeException ignored) {
-
+        } catch (RuntimeException error) {
+            org.slf4j.LoggerFactory.getLogger(QuotaService.class)
+                    .warn("quota expiry poll failed error={}", error.getClass().getSimpleName());
         }
     }
 
