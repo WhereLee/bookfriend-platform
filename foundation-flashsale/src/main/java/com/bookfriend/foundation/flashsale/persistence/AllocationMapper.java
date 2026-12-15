@@ -26,8 +26,28 @@ public interface AllocationMapper {
 
     @Update("""
             UPDATE fs_allocations
-            SET status = 'RELEASED', updated_at = #{now}
+            SET status = 'RELEASED', released_at = #{now}, release_reason = #{reason},
+                updated_at = #{now}
             WHERE order_id = #{orderId} AND status = 'ACTIVE'
             """)
-    int markReleased(@Param("orderId") long orderId, @Param("now") LocalDateTime now);
+    int markReleased(@Param("orderId") long orderId, @Param("reason") String reason,
+                     @Param("now") LocalDateTime now);
+
+    @Select("""
+            SELECT COUNT(*) FROM fs_allocations
+            WHERE activity_id = #{activityId} AND status = 'ACTIVE'
+            """)
+    long countActiveByActivity(long activityId);
+
+    @Select("""
+            SELECT COUNT(*) FROM fs_allocations
+            WHERE activity_id = #{activityId} AND status = 'RELEASED'
+            """)
+    long countReleasedByActivity(long activityId);
+
+    @Select("""
+            SELECT COUNT(*) FROM fs_allocations
+            WHERE activity_id = #{activityId} AND status = 'RELEASED' AND release_reason = #{reason}
+            """)
+    long countReleasedByReason(@Param("activityId") long activityId, @Param("reason") String reason);
 }

@@ -4,6 +4,7 @@ import com.bookfriend.foundation.catalog.domain.Product;
 import com.bookfriend.foundation.catalog.service.ProductService;
 import com.bookfriend.foundation.common.audit.AuditService;
 import com.bookfriend.foundation.flashsale.domain.Activity;
+import com.bookfriend.foundation.flashsale.domain.ActivityStats;
 import com.bookfriend.foundation.flashsale.domain.Allocation;
 import com.bookfriend.foundation.flashsale.persistence.ActivityMapper;
 import com.bookfriend.foundation.flashsale.persistence.AllocationMapper;
@@ -15,6 +16,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -22,6 +24,8 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 @Service
 public class FlashSaleService {
+
+    private static final int MAX_PAYMENT_TIMEOUT_MINUTES = 1440;
 
     private final ActivityMapper activities;
     private final AllocationMapper allocations;
@@ -32,11 +36,14 @@ public class FlashSaleService {
     private final MeterRegistry metrics;
     private final FlashSaleStockCache stockCache;
     private final Clock clock;
+    private final int defaultPaymentTimeoutMinutes;
 
     public FlashSaleService(ActivityMapper activities, AllocationMapper allocations,
                             UserQuotaMapper userQuotas, ProductService products,
                             OrderService orders, AuditService audit, MeterRegistry metrics,
-                            FlashSaleStockCache stockCache, Clock clock) {
+                            FlashSaleStockCache stockCache, Clock clock,
+                            @Value("${bookfriend.flashsale.payment-timeout-minutes:5}")
+                            int defaultPaymentTimeoutMinutes) {
         this.activities = activities;
         this.allocations = allocations;
         this.userQuotas = userQuotas;
@@ -46,11 +53,19 @@ public class FlashSaleService {
         this.metrics = metrics;
         this.stockCache = stockCache;
         this.clock = clock;
+        this.defaultPaymentTimeoutMinutes = defaultPaymentTimeoutMinutes;
     }
 
     @Transactional
     public Activity create(long productId, String name, int discountBp, int quota,
                            int perUserLimit, LocalDateTime startsAt, LocalDateTime endsAt) {
+        return create(productId, name, discountBp, quota, perUserLimit, startsAt, endsAt, null);
+    }
+
+    @Transactional
+    public Activity create(long productId, String name, int discountBp, int quota,
+                           int perUserLimit, LocalDateTime startsAt, LocalDateTime endsAt,
+                           Integer paymentTimeoutMinutes) {
         if (name == null || name.isBlank() || name.length() > 100) {
             throw new FlashSaleExceptions.InvalidActivityException("活动名不合法");
         }
@@ -60,6 +75,11 @@ public class FlashSaleService {
         if (quota <= 0 || perUserLimit <= 0) {
             throw new FlashSaleExceptions.InvalidActivityException("名额与限购必须为正");
         }
+        int timeoutMinutes = paymentTimeoutMinutes == null
+                ? defaultPaymentTimeoutMinutes : paymentTimeoutMinutes;
+        if (timeoutMinutes < 1 || timeoutMinutes > MAX_PAYMENT_TIMEOUT_MINUTES) {
+            throw new FlashSaleExceptions.InvalidActivityException("支付超时时间需在 1-1440 分钟");
+        }
         if (startsAt == null || endsAt == null || !startsAt.isBefore(endsAt)) {
             throw new FlashSaleExceptions.InvalidActivityException("时间窗不合法");
         }
@@ -67,14 +87,21 @@ public class FlashSaleService {
             throw new FlashSaleExceptions.InvalidActivityException("商品不存在或已下架");
         }
         LocalDateTime now = LocalDateTime.now(clock);
-        String status = !startsAt.isAfter(now) && endsAt.isAfter(now) ? "ACTIVE" : "SCHEDULED";
-        activities.insert(productId, name.trim(), discountBp, quota, perUserLimit, startsAt,
-                endsAt, status, now);
+        if (!endsAt.isAfter(now)) {
+            throw new FlashSaleExceptions.InvalidActivityException("活动结束时间必须晚于当前时间");
+        }
+        String status = startsAt.isAfter(now) ? "SCHEDULED" : "ACTIVE";
+        activities.insert(productId, name.trim(), discountBp, quota, perUserLimit, timeoutMinutes,
+                startsAt, endsAt, status, now);
         return activities.findById(activities.lastInsertId());
     }
 
     public List<Activity> listActive() {
         return activities.listActive(LocalDateTime.now(clock));
+    }
+
+    public List<Activity> listAll() {
+        return activities.listAll();
     }
 
     public Activity get(long id) {
@@ -83,6 +110,66 @@ public class FlashSaleService {
             throw new FlashSaleExceptions.ActivityNotFoundException("活动不存在");
         }
         return activity;
+    }
+
+    public ActivityStats stats(long id) {
+        Activity activity = get(id);
+        return stats(activity, LocalDateTime.now(clock));
+    }
+
+    public List<ActivityStats> listActiveStats() {
+        LocalDateTime now = LocalDateTime.now(clock);
+        return activities.listActive(now).stream().map(activity -> stats(activity, now)).toList();
+    }
+
+    public List<ActivityStats> listAllStats() {
+        LocalDateTime now = LocalDateTime.now(clock);
+        return activities.listAll().stream().map(activity -> stats(activity, now)).toList();
+    }
+
+    public FlashSaleStockCache.ReconcileResult reconcileActivity(long id) {
+        return stockCache.reconcile(get(id), LocalDateTime.now(clock));
+    }
+
+    public ActivityStats rebuildActivityCache(long id) {
+        Activity activity = get(id);
+        LocalDateTime now = LocalDateTime.now(clock);
+        stockCache.rebuild(activity, now);
+        return stats(activity, now);
+    }
+
+    public int reconcileActive() {
+        LocalDateTime now = LocalDateTime.now(clock);
+        int repaired = 0;
+        for (Activity activity : activities.listActive(now)) {
+            if (stockCache.reconcile(activity, now).repaired()) {
+                repaired++;
+            }
+        }
+        return repaired;
+    }
+
+    private ActivityStats stats(Activity activity, LocalDateTime now) {
+        Integer cachedStock = stockCache.readStock(activity.id());
+        int dbRemaining = Math.max(0, activity.quota() - activity.sold());
+        int remaining = cachedStock == null ? dbRemaining
+                : Math.min(activity.quota(), Math.max(0, cachedStock));
+        String effectiveStatus;
+        if ("ENDED".equals(activity.status()) || !now.isBefore(activity.endsAt())) {
+            effectiveStatus = "ENDED";
+        } else if (activity.sold() >= activity.quota()) {
+            effectiveStatus = "SOLD_OUT";
+        } else if (!"ACTIVE".equals(activity.status()) || now.isBefore(activity.startsAt())) {
+            effectiveStatus = "UPCOMING";
+        } else {
+            effectiveStatus = "ACTIVE";
+        }
+        int progressBp = activity.quota() <= 0 ? 10_000
+                : Math.min(10_000, (int) ((long) activity.sold() * 10_000 / activity.quota()));
+        return new ActivityStats(activity, remaining, effectiveStatus, progressBp,
+                allocations.countActiveByActivity(activity.id()),
+                allocations.countReleasedByActivity(activity.id()),
+                allocations.countReleasedByReason(activity.id(), "TIMEOUT"));
     }
 
     @Transactional
@@ -121,7 +208,9 @@ public class FlashSaleService {
             throw new OrderExceptions.ProductUnavailableException("商品不存在或已下架");
         }
         long unitPrice = Math.max(1, product.priceCents() * (10000 - activity.discountBp()) / 10000);
-        Order order = orders.createAtPrice(userId, activity.productId(), 1, idempotencyKey, unitPrice);
+        LocalDateTime expiresAt = now.plusMinutes(activity.paymentTimeoutMinutes());
+        Order order = orders.createAtPrice(userId, activity.productId(), 1, idempotencyKey,
+                unitPrice, expiresAt);
         allocations.insert(activityId, userId, order.id(), now);
         metrics.counter("flashsale_allocated_total").increment();
         audit.append("USER", userId, "FLASHSALE_PURCHASE", "order", order.id(),
@@ -157,15 +246,40 @@ public class FlashSaleService {
 
     @Transactional
     public int activateDue() {
-        return activities.activateDue(LocalDateTime.now(clock));
+        LocalDateTime now = LocalDateTime.now(clock);
+        List<Activity> due = activities.findDueToActivate(now);
+        int updated = activities.activateDue(now);
+        if (updated > 0) {
+            afterCommit(() -> due.forEach(activity -> stockCache.warmUp(activity, now)));
+        }
+        return updated;
     }
 
     @Transactional
     public int endDue() {
-        return activities.endDue(LocalDateTime.now(clock));
+        LocalDateTime now = LocalDateTime.now(clock);
+        List<Activity> due = activities.findDueToEnd(now);
+        int updated = activities.endDue(now);
+        if (updated > 0) {
+            afterCommit(() -> due.forEach(activity -> stockCache.evictActivity(activity.id())));
+        }
+        return updated;
     }
 
     public Allocation allocationForOrder(long orderId) {
         return allocations.findByOrderId(orderId);
+    }
+
+    private static void afterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
+        }
     }
 }

@@ -6,6 +6,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -58,12 +59,11 @@ public class FlashSaleStockCache {
             int initialStock = Math.max(0, activity.quota() - activity.sold());
             Integer used = userQuotas.findUsed(activity.id(), userId);
             int initialUsed = used == null ? 0 : used;
-            long ttlMillis = Math.max(1000L,
-                    Duration.between(now, activity.endsAt()).toMillis() + 60_000L);
             List<?> result = redis.execute(RESERVE_SCRIPT,
                     List.of(stockKey(activity.id()), userKey(activity.id(), userId)),
                     Integer.toString(initialStock), Integer.toString(initialUsed),
-                    Integer.toString(activity.perUserLimit()), Long.toString(ttlMillis));
+                    Integer.toString(activity.perUserLimit()),
+                    Long.toString(ttlMillis(activity, now)));
             String decision = result == null || result.isEmpty() ? "DEGRADED"
                     : String.valueOf(result.get(0));
             if ("SOLD_OUT".equals(decision)) {
@@ -86,6 +86,63 @@ public class FlashSaleStockCache {
         }
     }
 
+    public void warmUp(Activity activity, LocalDateTime now) {
+        try {
+            writeStock(activity, now);
+            metrics.counter("flashsale_stock_warmup_total").increment();
+        } catch (RuntimeException error) {
+            degraded("warmup:" + error.getClass().getSimpleName());
+        }
+    }
+
+    public void rebuild(Activity activity, LocalDateTime now) {
+        try {
+            writeStock(activity, now);
+            Set<String> keys = redis.keys("bf:fs:{" + activity.id() + "}:user:*");
+            if (keys != null && !keys.isEmpty()) {
+                redis.delete(keys);
+            }
+            metrics.counter("flashsale_stock_rebuild_total").increment();
+        } catch (RuntimeException error) {
+            degraded("rebuild:" + error.getClass().getSimpleName());
+        }
+    }
+
+    public Integer readStock(long activityId) {
+        try {
+            String raw = redis.opsForValue().get(stockKey(activityId));
+            if (raw == null || raw.isBlank()) {
+                return null;
+            }
+            return Math.max(0, Integer.parseInt(raw.trim()));
+        } catch (RuntimeException error) {
+            degraded("read:" + error.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    public ReconcileResult reconcile(Activity activity, LocalDateTime now) {
+        int dbRemaining = Math.max(0, activity.quota() - activity.sold());
+        try {
+            String raw = redis.opsForValue().get(stockKey(activity.id()));
+            Integer redisStock = null;
+            if (raw != null && !raw.isBlank()) {
+                redisStock = Integer.parseInt(raw.trim());
+            }
+            if (redisStock != null && redisStock == dbRemaining) {
+                metrics.counter("flashsale_stock_reconcile_total", "result", "ok").increment();
+                return new ReconcileResult(false, redisStock, dbRemaining, false);
+            }
+            writeStock(activity, now);
+            metrics.counter("flashsale_stock_reconcile_total", "result", "repaired").increment();
+            return new ReconcileResult(true, redisStock, dbRemaining, false);
+        } catch (RuntimeException error) {
+            degraded("reconcile:" + error.getClass().getSimpleName());
+            metrics.counter("flashsale_stock_reconcile_total", "result", "degraded").increment();
+            return new ReconcileResult(false, null, dbRemaining, true);
+        }
+    }
+
     public void release(long activityId, long userId) {
         try {
             redis.execute(RELEASE_SCRIPT, List.of(stockKey(activityId), userKey(activityId, userId)));
@@ -104,10 +161,23 @@ public class FlashSaleStockCache {
 
     public void evictActivity(long activityId) {
         try {
-            redis.delete(List.of(stockKey(activityId), "bf:fs:{" + activityId + "}:users"));
+            Set<String> keys = redis.keys("bf:fs:{" + activityId + "}:*");
+            if (keys != null && !keys.isEmpty()) {
+                redis.delete(keys);
+            }
         } catch (RuntimeException error) {
             degraded(error.getClass().getSimpleName());
         }
+    }
+
+    private void writeStock(Activity activity, LocalDateTime now) {
+        int remaining = Math.max(0, activity.quota() - activity.sold());
+        redis.opsForValue().set(stockKey(activity.id()), Integer.toString(remaining),
+                Duration.ofMillis(ttlMillis(activity, now)));
+    }
+
+    private static long ttlMillis(Activity activity, LocalDateTime now) {
+        return Math.max(1000L, Duration.between(now, activity.endsAt()).toMillis() + 60_000L);
     }
 
     private static String stockKey(long activityId) {
@@ -126,5 +196,9 @@ public class FlashSaleStockCache {
     public enum Decision { OK, SOLD_OUT, LIMIT_REACHED, DEGRADED }
 
     public record Reservation(Decision decision, boolean redisReserved) {
+    }
+
+    public record ReconcileResult(boolean repaired, Integer redisBefore, int dbRemaining,
+                                  boolean redisUnavailable) {
     }
 }

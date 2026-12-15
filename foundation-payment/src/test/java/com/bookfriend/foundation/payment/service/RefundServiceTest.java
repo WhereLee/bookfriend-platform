@@ -161,7 +161,7 @@ class RefundServiceTest {
 
     private void stubOrderAndPayment(OrderStatus status, long amountCents, long paymentRefundedCents) {
         Order order = new Order(ORDER_ID, "ORD-1", USER, 1L, "{}", 1, amountCents, status, "o-1",
-                NOW.minusMinutes(1), null, null, null, 0, NOW.minusMinutes(2));
+                NOW.minusMinutes(1), null, null, null, 0, NOW.minusMinutes(2), null);
         when(orders.getOwned(USER, ORDER_ID)).thenReturn(order);
         when(orders.lockById(ORDER_ID)).thenReturn(order);
         Payment payment = new Payment(PAYMENT_ID, "PAY-1", ORDER_ID, USER, amountCents,

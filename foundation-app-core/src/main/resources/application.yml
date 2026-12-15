@@ -77,5 +77,6 @@ bookfriend:
     expiry-poll-ms: 60000
   flashsale:
     poll-ms: 30000
+    payment-timeout-minutes: ${BOOKFRIEND_FLASHSALE_PAYMENT_TIMEOUT_MINUTES:5}
   recon:
     cron: "${BOOKFRIEND_RECON_CRON:0 0 2 * * *}"

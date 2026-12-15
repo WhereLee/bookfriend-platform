@@ -18,22 +18,23 @@ public interface OrderMapper {
             product_snapshot_json AS productSnapshotJson, quantity, amount_cents AS amountCents,
             status, idempotency_key AS idempotencyKey, paid_at AS paidAt,
             fulfilled_at AS fulfilledAt, closed_at AS closedAt,
-            refunded_at AS refundedAt, version, created_at AS createdAt
+            refunded_at AS refundedAt, version, created_at AS createdAt,
+            expires_at AS expiresAt
             """;
 
     @Insert("""
             INSERT INTO ord_orders
                 (order_no, user_id, product_id, product_snapshot_json, quantity, amount_cents,
-                 status, idempotency_key, version, created_at, updated_at)
+                 status, idempotency_key, version, created_at, updated_at, expires_at)
             VALUES
                 (#{orderNo}, #{userId}, #{productId}, #{snapshotJson}, #{quantity}, #{amountCents},
-                 #{status}, #{idempotencyKey}, 0, #{now}, #{now})
+                 #{status}, #{idempotencyKey}, 0, #{now}, #{now}, #{expiresAt})
             """)
     void insert(@Param("orderNo") String orderNo, @Param("userId") long userId,
                 @Param("productId") long productId, @Param("snapshotJson") String snapshotJson,
                 @Param("quantity") int quantity, @Param("amountCents") long amountCents,
                 @Param("status") String status, @Param("idempotencyKey") String idempotencyKey,
-                @Param("now") LocalDateTime now);
+                @Param("now") LocalDateTime now, @Param("expiresAt") LocalDateTime expiresAt);
 
     @Select("SELECT LAST_INSERT_ID()")
     long lastInsertId();
@@ -111,12 +112,13 @@ public interface OrderMapper {
                     @Param("status") String status, @Param("from") LocalDateTime from,
                     @Param("to") LocalDateTime to);
 
-    @Select("SELECT " + COLUMNS + """
-             FROM ord_orders
-            WHERE status = 'PENDING_PAYMENT' AND created_at < #{cutoff}
-            ORDER BY id LIMIT #{limit}
-            """)
-    List<Order> findExpired(@Param("cutoff") LocalDateTime cutoff, @Param("limit") int limit);
+    @Select("<script>SELECT " + COLUMNS
+            + " FROM ord_orders WHERE status = 'PENDING_PAYMENT'"
+            + " AND ((expires_at IS NOT NULL AND expires_at &lt;= #{now})"
+            + " OR (expires_at IS NULL AND created_at &lt; #{cutoff}))"
+            + " ORDER BY id LIMIT #{limit}</script>")
+    List<Order> findExpired(@Param("cutoff") LocalDateTime cutoff, @Param("now") LocalDateTime now,
+                            @Param("limit") int limit);
 
     @Select("""
             SELECT id, order_id AS orderId, product_id AS productId, sku, name,

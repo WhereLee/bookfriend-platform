@@ -17,5 +17,6 @@ public record Order(
         LocalDateTime closedAt,
         LocalDateTime refundedAt,
         int version,
-        LocalDateTime createdAt) {
+        LocalDateTime createdAt,
+        LocalDateTime expiresAt) {
 }

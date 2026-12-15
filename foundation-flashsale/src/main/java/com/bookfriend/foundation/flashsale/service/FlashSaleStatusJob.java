@@ -21,6 +21,7 @@ public class FlashSaleStatusJob {
         try {
             flashSales.activateDue();
             flashSales.endDue();
+            flashSales.reconcileActive();
         } catch (RuntimeException error) {
             log.warn("flashsale status scan failed", error);
         }

@@ -18,7 +18,8 @@ public final class OrderViews {
     public static Summary summary(Order order) {
         return new Summary(order.id(), order.orderNo(), order.userId(), order.productId(),
                 order.quantity(), order.amountCents(), order.status().name(), order.createdAt(),
-                order.paidAt(), order.fulfilledAt(), order.closedAt(), order.refundedAt());
+                order.paidAt(), order.fulfilledAt(), order.closedAt(), order.refundedAt(),
+                order.expiresAt());
     }
 
     public static Page page(OrderPage page) {
@@ -36,7 +37,7 @@ public final class OrderViews {
         return new Detail(order.id(), order.orderNo(), order.userId(), order.productId(),
                 order.quantity(), order.amountCents(), order.status().name(), order.createdAt(),
                 order.paidAt(), order.fulfilledAt(), order.closedAt(), order.refundedAt(),
-                itemView, snapshot, paymentViews, refundViews, timeline(order));
+                order.expiresAt(), itemView, snapshot, paymentViews, refundViews, timeline(order));
     }
 
     private static List<TimelineEvent> timeline(Order order) {
@@ -61,7 +62,8 @@ public final class OrderViews {
     public record Summary(long id, String orderNo, long userId, long productId, int quantity,
                           long amountCents, String status, LocalDateTime createdAt,
                           LocalDateTime paidAt, LocalDateTime fulfilledAt,
-                          LocalDateTime closedAt, LocalDateTime refundedAt) {
+                          LocalDateTime closedAt, LocalDateTime refundedAt,
+                          LocalDateTime expiresAt) {
     }
 
     public record Page(List<Summary> items, int page, int size, long total, int totalPages,
@@ -107,7 +109,8 @@ public final class OrderViews {
     public record Detail(long id, String orderNo, long userId, long productId, int quantity,
                          long amountCents, String status, LocalDateTime createdAt,
                          LocalDateTime paidAt, LocalDateTime fulfilledAt,
-                         LocalDateTime closedAt, LocalDateTime refundedAt, ItemView item,
+                         LocalDateTime closedAt, LocalDateTime refundedAt,
+                         LocalDateTime expiresAt, ItemView item,
                          SnapshotView snapshot, List<PaymentView> payments,
                          List<RefundView> refunds, List<TimelineEvent> timeline) {
     }

@@ -73,12 +73,23 @@ public class FlashSaleReleaseService {
         LocalDateTime now = LocalDateTime.now(clock);
         long orderId = event.aggregateId();
         Allocation allocation = allocations.findByOrderId(orderId);
-        if (allocation != null && allocations.markReleased(orderId, now) > 0) {
+        if (allocation != null
+                && allocations.markReleased(orderId, releaseReason(event.payloadJson()), now) > 0) {
             activities.releaseSold(allocation.activityId(), now);
             userQuotas.releaseUsed(allocation.activityId(), allocation.userId(), now);
             invalidateAfterCommit(allocation.activityId(), allocation.userId());
         }
         outbox.markPublished(event.id(), now);
+    }
+
+    private static String releaseReason(String payloadJson) {
+        if (payloadJson != null && payloadJson.contains("\"TIMEOUT\"")) {
+            return "TIMEOUT";
+        }
+        if (payloadJson != null && payloadJson.contains("\"CANCELLED\"")) {
+            return "CANCELLED";
+        }
+        return "UNKNOWN";
     }
 
     private void invalidateAfterCommit(long activityId, long userId) {

@@ -39,17 +39,23 @@ public class OrderService {
 
     @Transactional
     public Order create(long userId, long productId, int quantity, String idempotencyKey) {
-        return createInternal(userId, productId, quantity, idempotencyKey, null);
+        return createInternal(userId, productId, quantity, idempotencyKey, null, null);
     }
 
     @Transactional
     public Order createAtPrice(long userId, long productId, int quantity, String idempotencyKey,
                                long amountCents) {
-        return createInternal(userId, productId, quantity, idempotencyKey, amountCents);
+        return createInternal(userId, productId, quantity, idempotencyKey, amountCents, null);
+    }
+
+    @Transactional
+    public Order createAtPrice(long userId, long productId, int quantity, String idempotencyKey,
+                               long amountCents, LocalDateTime expiresAt) {
+        return createInternal(userId, productId, quantity, idempotencyKey, amountCents, expiresAt);
     }
 
     private Order createInternal(long userId, long productId, int quantity, String idempotencyKey,
-                                 Long amountOverride) {
+                                 Long amountOverride, LocalDateTime expiresAt) {
         String key = requireKey(idempotencyKey);
         if (quantity < 1 || quantity > 10) {
             throw new OrderExceptions.OrderStateConflictException("购买数量需在 1-10 之间");
@@ -72,7 +78,7 @@ public class OrderService {
                 + escape(product.name()) + "\",\"tokenAmount\":" + product.tokenAmount() + "}";
         try {
             orders.insert(orderNo, userId, productId, snapshot, quantity, amountCents,
-                    OrderStatus.PENDING_PAYMENT.name(), key, now);
+                    OrderStatus.PENDING_PAYMENT.name(), key, now, expiresAt);
         } catch (DuplicateKeyException error) {
             Order raced = orders.findByUserAndKey(userId, key);
             if (raced != null) {
@@ -185,7 +191,7 @@ public class OrderService {
     @Transactional
     public int closeExpired(int timeoutMinutes, int limit) {
         LocalDateTime now = LocalDateTime.now(clock);
-        List<Order> expired = orders.findExpired(now.minusMinutes(timeoutMinutes), limit);
+        List<Order> expired = orders.findExpired(now.minusMinutes(timeoutMinutes), now, limit);
         int closed = 0;
         for (Order order : expired) {
             if (orders.close(order.id(), now) > 0) {

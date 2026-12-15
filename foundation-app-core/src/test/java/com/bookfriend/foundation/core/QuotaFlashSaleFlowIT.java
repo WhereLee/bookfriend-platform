@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -12,9 +13,11 @@ import com.bookfriend.foundation.account.persistence.UserMapper;
 import com.bookfriend.foundation.catalog.domain.Product;
 import com.bookfriend.foundation.catalog.service.ProductService;
 import com.bookfriend.foundation.flashsale.domain.Activity;
+import com.bookfriend.foundation.flashsale.domain.ActivityStats;
 import com.bookfriend.foundation.flashsale.service.FlashSaleReleaseService;
 import com.bookfriend.foundation.flashsale.service.FlashSaleService;
 import com.bookfriend.foundation.flashsale.service.FlashSaleExceptions;
+import com.bookfriend.foundation.order.domain.OrderStatus;
 import com.bookfriend.foundation.order.service.OrderService;
 import com.bookfriend.foundation.quota.service.QuotaService;
 import com.bookfriend.foundation.wallet.domain.WalletAccount;
@@ -40,7 +43,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -104,6 +109,12 @@ class QuotaFlashSaleFlowIT {
 
     @Autowired
     private Clock clock;
+
+    @Autowired
+    private StringRedisTemplate redis;
+
+    @Autowired
+    private JdbcTemplate jdbc;
 
     @Test
     void quotaAndFlashSaleLifecycle() throws Exception {
@@ -257,6 +268,101 @@ class QuotaFlashSaleFlowIT {
         assertNotEquals(orderId, number(repurchased, "$.id"));
         assertEquals(1, flashSales.get(activity.id()).sold());
         assertEquals(0L, tokenLedger.imbalance());
+    }
+
+    @Test
+    void flashSaleLifecycleStatsAndReconciliation() throws Exception {
+        LocalDateTime now = LocalDateTime.now(clock);
+        Product pack = products.create("life-pack", "生命周期包", 100, 100);
+        Activity scheduled = flashSales.create(pack.id(), "未来活动", 1000, 2, 1,
+                now.plusHours(1), now.plusHours(2), 3);
+        assertEquals("SCHEDULED", scheduled.status());
+        assertEquals(3, scheduled.paymentTimeoutMinutes());
+        assertEquals("UPCOMING", flashSales.stats(scheduled.id()).effectiveStatus());
+
+        jdbc.update("UPDATE fs_activities SET starts_at = ?, ends_at = ? WHERE id = ?",
+                now.minusMinutes(1), now.plusHours(1), scheduled.id());
+        assertTrue(flashSales.activateDue() >= 1);
+        assertEquals("ACTIVE", flashSales.get(scheduled.id()).status());
+        String stockKey = "bf:fs:{" + scheduled.id() + "}:stock";
+        assertEquals("2", redis.opsForValue().get(stockKey));
+
+        String alice = register("lifeuser");
+        mvc.perform(get("/api/flashsales/" + scheduled.id())
+                        .header("Authorization", "Bearer " + alice))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.effectiveStatus").value("ACTIVE"))
+                .andExpect(jsonPath("$.remaining").value(2))
+                .andExpect(jsonPath("$.progressBp").value(0));
+
+        String created = purchase("/api/flashsales/" + scheduled.id() + "/orders",
+                alice, "life-f-1");
+        long orderId = number(created, "$.id");
+        assertTrue(orders.get(orderId).expiresAt() != null);
+        assertEquals("1", redis.opsForValue().get(stockKey));
+        mvc.perform(get("/api/flashsales/" + scheduled.id())
+                        .header("Authorization", "Bearer " + alice))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sold").value(1))
+                .andExpect(jsonPath("$.remaining").value(1))
+                .andExpect(jsonPath("$.progressBp").value(5000))
+                .andExpect(jsonPath("$.activeOrders").value(1));
+
+        register("lifeadmin");
+        jdbc.update("UPDATE acct_users SET role = 'ADMIN' WHERE username = 'lifeadmin'");
+        String admin = login("lifeadmin");
+        mvc.perform(get("/api/admin/flashsales").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray());
+        mvc.perform(get("/api/admin/flashsales/" + scheduled.id())
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(scheduled.id()));
+        mvc.perform(get("/api/admin/flashsales")
+                        .header("Authorization", "Bearer " + alice))
+                .andExpect(status().isForbidden());
+
+        redis.opsForValue().set(stockKey, "999");
+        mvc.perform(post("/api/admin/flashsales/" + scheduled.id() + "/reconcile")
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.repaired").value(true))
+                .andExpect(jsonPath("$.redisBefore").value(999))
+                .andExpect(jsonPath("$.dbRemaining").value(1));
+        assertEquals("1", redis.opsForValue().get(stockKey));
+        redis.opsForValue().set(stockKey, "0");
+        mvc.perform(post("/api/admin/flashsales/" + scheduled.id() + "/rebuild-cache")
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.remaining").value(1));
+        assertEquals("1", redis.opsForValue().get(stockKey));
+
+        jdbc.update("UPDATE ord_orders SET expires_at = ? WHERE id = ?",
+                now.minusSeconds(1), orderId);
+        assertTrue(orders.closeExpired(15, 100) >= 1);
+        assertEquals(OrderStatus.CLOSED, orders.get(orderId).status());
+        releaseService.runOnce();
+        ActivityStats released = flashSales.stats(scheduled.id());
+        assertEquals(0, released.activity().sold());
+        assertEquals(0, released.activeOrders());
+        assertEquals(1, released.releasedCount());
+        assertEquals(1, released.timeoutReleasedCount());
+
+        jdbc.update("UPDATE fs_activities SET ends_at = ? WHERE id = ?",
+                now.minusSeconds(1), scheduled.id());
+        assertTrue(flashSales.endDue() >= 1);
+        assertEquals("ENDED", flashSales.get(scheduled.id()).status());
+        assertEquals("ENDED", flashSales.stats(scheduled.id()).effectiveStatus());
+        assertTrue(redis.opsForValue().get(stockKey) == null);
+    }
+
+    private String login(String username) throws Exception {
+        String body = "{\"username\":\"" + username + "\",\"password\":\"Password123\"}";
+        String response = mvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        return JsonPath.read(response, "$.accessToken");
     }
 
     private QuotaService.UsageCommand usage(String reservationNo, long prompt, long completion) {
