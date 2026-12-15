@@ -46,6 +46,9 @@ public interface QuotaMapper {
     @Select("SELECT " + COLUMNS + " FROM qt_reservations WHERE reservation_no = #{no} FOR UPDATE")
     Reservation lockByNo(String no);
 
+    @Select("SELECT " + COLUMNS + " FROM qt_reservations WHERE reservation_no = #{no} FOR SHARE")
+    Reservation findForShareByNo(String no);
+
     @Select("SELECT " + COLUMNS + " FROM qt_reservations WHERE idempotency_key = #{key}")
     Reservation findByKey(String key);
 

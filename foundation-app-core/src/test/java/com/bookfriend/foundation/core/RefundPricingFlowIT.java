@@ -625,7 +625,7 @@ class RefundPricingFlowIT {
     void concurrentDistinctKeyRefundsCannotOverRefund() throws Exception {
 
         long uid = uid("rf6");
-        Product pack = products.create("rp-pack6", "并发退款包", 3, 1000);
+        Product pack = products.create("rp-pack6", "并发退款包", 100, 1000);
         Order order = orders.create(uid, pack.id(), 1, "ro-rf6");
         payments.pay(uid, order.id(), "rp-rf6");
         fulfillment.runOnce();
@@ -641,7 +641,7 @@ class RefundPricingFlowIT {
                 ready.countDown();
                 go.await();
                 try {
-                    refunds.refund(uid, order.id(), 400L, "并发退", key);
+                    refunds.refund(uid, order.id(), 600L, "并发退", key);
                     return null;
                 } catch (RuntimeException error) {
                     return error;
@@ -650,17 +650,17 @@ class RefundPricingFlowIT {
         }
         assertTrue(ready.await(5, java.util.concurrent.TimeUnit.SECONDS));
         go.countDown();
-        int succeeded400 = 0;
+        int succeeded600 = 0;
         for (java.util.concurrent.Future<Exception> result : results) {
             Exception error = result.get(10, java.util.concurrent.TimeUnit.SECONDS);
             if (error == null) {
-                succeeded400++;
+                succeeded600++;
             }
         }
         pool.shutdownNow();
 
-        assertTrue(succeeded400 <= 1);
-        assertTrue(refundMapper.sumSucceededByPayment(succeededPaymentId(order.id())) <= 400);
+        assertTrue(succeeded600 <= 1);
+        assertTrue(refundMapper.sumSucceededByPayment(succeededPaymentId(order.id())) <= 600);
         assertEquals(refundMapper.sumSucceededByPayment(succeededPaymentId(order.id())),
                 paymentRefundedCents(order.id()));
         assertEquals(0L, payLedger.imbalance());

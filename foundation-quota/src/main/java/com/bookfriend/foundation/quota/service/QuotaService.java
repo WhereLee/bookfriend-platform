@@ -268,7 +268,7 @@ public class QuotaService {
             return new SettleResult(usage.reservationNo(), "POSTPAID", usage.actualCredits(),
                     usage.unbilledCredits(), charged);
         }
-        Reservation reservation = reservations.findByNo(usage.reservationNo());
+        Reservation reservation = reservations.findForShareByNo(usage.reservationNo());
         if (reservation == null) {
             return new SettleResult(usage.reservationNo(), "UNKNOWN", usage.actualCredits(),
                     usage.unbilledCredits(), usage.unbilledCredits() == 0);
