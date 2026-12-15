@@ -266,7 +266,7 @@ class P0HardeningFlowIT {
                 QuotaExceptions.QuotaConflictException.class,
                 () -> quota.renewLease(reservation.reservationNo()));
         assertTrue(capped.getMessage().contains("上限"));
-        assertEquals("RESERVED", quota.release(reservation.reservationNo()).status());
+        assertEquals("RELEASED", quota.release(reservation.reservationNo()).status());
         assertThrows(QuotaExceptions.QuotaConflictException.class,
                 () -> quota.renewLease(reservation.reservationNo()));
         assertEquals("RELEASED", quota.get(reservation.reservationNo()).status());
