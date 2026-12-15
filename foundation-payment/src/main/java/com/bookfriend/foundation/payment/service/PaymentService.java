@@ -141,7 +141,8 @@ public class PaymentService {
         callbacks.claim(command.paymentNo(), command.externalTxnId(), payloadSha256,
                 signature, now, false, command.amountCents(), status,
                 truncateCallbackReason(command.reason()));
-        PaymentCallbackRecord callback = callbacks.findById(callbacks.lastInsertId());
+        PaymentCallbackRecord callback = callbacks.lockByPaymentAndExternal(
+                command.paymentNo(), command.externalTxnId());
         if (callback == null) {
             throw new PaymentExceptions.PaymentConflictException("回调幂等记录冲突");
         }

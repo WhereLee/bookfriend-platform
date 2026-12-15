@@ -31,17 +31,17 @@ public interface PaymentCallbackMapper {
               @Param("callbackStatus") String callbackStatus,
               @Param("reason") String reason);
 
-    @Select("SELECT LAST_INSERT_ID()")
-    long lastInsertId();
-
     @Select("""
             SELECT id, payment_no AS paymentNo, external_txn_id AS externalTxnId,
                    payload_sha256 AS payloadSha256, signature, received_at AS receivedAt,
                    applied, amount_cents AS amountCents, callback_status AS callbackStatus,
                    reason
-            FROM pay_callbacks WHERE id = #{id}
+            FROM pay_callbacks
+            WHERE payment_no = #{paymentNo} AND external_txn_id = #{externalTxnId}
+            FOR UPDATE
             """)
-    PaymentCallbackRecord findById(long id);
+    PaymentCallbackRecord lockByPaymentAndExternal(@Param("paymentNo") String paymentNo,
+                                                   @Param("externalTxnId") String externalTxnId);
 
     @Update("""
             UPDATE pay_callbacks
