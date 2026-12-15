@@ -83,9 +83,9 @@ class RedisUnavailableIT {
 
     @Test
     void flashSaleAndQuotaFallBackToDatabaseWhenRedisIsUnavailable() {
-        User first = accounts.register("redis-down-1", "Password123", "redis-down-1");
-        User second = accounts.register("redis-down-2", "Password123", "redis-down-2");
-        User third = accounts.register("redis-down-3", "Password123", "redis-down-3");
+        User first = accounts.register("redisdown1", "Password123", "redisdown1");
+        User second = accounts.register("redisdown2", "Password123", "redisdown2");
+        User third = accounts.register("redisdown3", "Password123", "redisdown3");
         LocalDateTime now = LocalDateTime.now(clock);
         Product pack = products.create("redis-down-pack", "降级商品", 100, 100);
         Activity activity = flashSales.create(pack.id(), "降级秒杀", 0, 2, 1,
