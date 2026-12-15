@@ -6,6 +6,12 @@ umask 077
 
 stamp=$(date +%Y%m%d-%H%M%S)
 backup_root="${BOOKFRIEND_BACKUP_DIR:-/var/backups/bookfriend}"
+mkdir -p "$backup_root"
+exec 9>"$backup_root/.backup.lock"
+if command -v flock >/dev/null 2>&1 && ! flock -n 9; then
+  echo "another backup is already running" >&2
+  exit 1
+fi
 out="$backup_root/$stamp"
 mkdir -p "$out"
 chmod 700 "$out"

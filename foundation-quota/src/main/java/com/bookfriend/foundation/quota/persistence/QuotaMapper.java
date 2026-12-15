@@ -98,6 +98,18 @@ public interface QuotaMapper {
             """)
     List<Reservation> lockUnbilledByUser(long userId);
 
+    @Select("""
+            SELECT id, reservation_no AS reservationNo, actual_credits AS actualCredits,
+                   unbilled_credits AS unbilledCredits, request_hash AS requestHash
+            FROM qt_usages
+            WHERE user_id = #{userId}
+              AND reservation_no LIKE 'postpaid:%'
+              AND unbilled_credits > 0
+            ORDER BY id
+            FOR UPDATE
+            """)
+    List<UsageRecord> lockPostpaidUnbilledByUser(long userId);
+
     @Update("""
             UPDATE qt_reservations
             SET actual_credits = actual_credits + #{amount},
@@ -165,20 +177,22 @@ public interface QuotaMapper {
 
     @Insert("""
             INSERT INTO qt_usages
-                (reservation_no, outcome, prompt_tokens, completion_tokens, reasoning_tokens,
+                (reservation_no, user_id, outcome, prompt_tokens, completion_tokens, reasoning_tokens,
                  cached_tokens, cache_miss_tokens, llm_calls, tool_calls, web_calls, job_type,
                  actual_credits, unbilled_credits, reported_at, idempotency_key, request_hash,
                  pricing_rule_id, input_credits_per_k, output_credits_per_k,
                  reasoning_credits_per_k, cached_credits_per_k, created_at)
             VALUES
-                (#{reservationNo}, #{outcome}, #{promptTokens}, #{completionTokens},
+                (#{reservationNo}, #{userId}, #{outcome}, #{promptTokens}, #{completionTokens},
                  #{reasoningTokens}, #{cachedTokens}, #{cacheMissTokens}, #{llmCalls},
                  #{toolCalls}, #{webCalls}, #{jobType}, #{actualCredits}, #{unbilledCredits},
                  #{reportedAt}, #{idempotencyKey}, #{requestHash}, #{pricingRuleId},
                  #{inputCreditsPerK}, #{outputCreditsPerK}, #{reasoningCreditsPerK},
                  #{cachedCreditsPerK}, #{now})
             """)
-    void insertUsage(@Param("reservationNo") String reservationNo, @Param("outcome") String outcome,
+    void insertUsage(@Param("reservationNo") String reservationNo,
+                     @Param("userId") long userId,
+                     @Param("outcome") String outcome,
                      @Param("promptTokens") long promptTokens,
                      @Param("completionTokens") long completionTokens,
                      @Param("reasoningTokens") long reasoningTokens,

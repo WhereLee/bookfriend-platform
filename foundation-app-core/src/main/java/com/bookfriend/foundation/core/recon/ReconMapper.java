@@ -96,6 +96,30 @@ public interface ReconMapper {
             """)
     long unscopedLedgerTxnCount();
 
+    @Select("SELECT COUNT(*) FROM qt_usages WHERE user_id IS NULL")
+    long unscopedUsageCount();
+
+    @Select("""
+            SELECT COUNT(*) FROM (
+                SELECT o.id,
+                       l.refunded_credits AS clawed,
+                       CEIL(COALESCE(p.refunded_cents, 0)
+                            * COALESCE(oi.token_amount, 0) * o.quantity / o.amount_cents) AS expected
+                FROM ord_orders o
+                JOIN wlt_credit_lots l ON l.source_order_id = o.id
+                JOIN ord_order_items oi ON oi.order_id = o.id
+                LEFT JOIN pay_payments p
+                  ON p.order_id = o.id AND p.status = 'SUCCEEDED'
+                 AND p.id = (
+                     SELECT MIN(p2.id) FROM pay_payments p2
+                     WHERE p2.order_id = o.id AND p2.status = 'SUCCEEDED'
+                 )
+                WHERE o.amount_cents > 0
+            ) broken
+            WHERE clawed <> expected
+            """)
+    long refundClawMismatchCount();
+
     @Select("""
             SELECT COUNT(*) FROM (
                 SELECT a.user_id

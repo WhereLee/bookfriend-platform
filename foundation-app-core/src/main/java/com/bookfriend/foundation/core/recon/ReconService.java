@@ -90,6 +90,8 @@ public class ReconService {
         checks.add(new Check("tokenTxnsBalanced", recon.tokenTxnImbalanceCount(), 0));
         checks.add(new Check("payTxnsBalanced", recon.payTxnImbalanceCount(), 0));
         checks.add(new Check("unscopedLedgerTransactions", recon.unscopedLedgerTxnCount(), 0));
+        checks.add(new Check("usageUserScoped", recon.unscopedUsageCount(), 0));
+        checks.add(new Check("refundClawConsistency", recon.refundClawMismatchCount(), 0));
         checks.add(new Check("userCreditLedgerConsistency",
                 recon.userCreditLedgerMismatchCount(), 0));
         checks.add(new Check("userFrozenLedgerConsistency",

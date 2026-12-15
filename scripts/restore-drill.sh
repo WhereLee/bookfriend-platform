@@ -88,25 +88,35 @@ for name in uploads python-data archive; do
   fi
 done
 
-echo "=== archive manifest spot-check ==="
-manifest=$(docker exec "$container" sh -c "mysql -uroot -p\"\$MYSQL_ROOT_PASSWORD\" -N foundation -e 'SELECT CONCAT(file_path, \" \", sha256) FROM common_archive_manifests ORDER BY id DESC LIMIT 1;'" 2>/dev/null || true)
-if [[ -n "$manifest" ]]; then
-  mpath=${manifest%% *}
-  msha=${manifest##* }
-  if [[ -f "$vol_dir/archive/$mpath" ]]; then
-    actual=$(sha256sum "$vol_dir/archive/$mpath" | awk '{print $1}')
-    if [[ "$actual" == "$msha" ]]; then
-      echo "manifest_sha_ok=yes path=$mpath"
-    else
-      echo "manifest_sha_ok=no path=$mpath" >&2
-      exit 1
-    fi
-  else
+echo "=== archive manifest full verification ==="
+manifest_rows=$(docker exec "$container" sh -c "mysql -uroot -p\"\$MYSQL_ROOT_PASSWORD\" -N -B foundation -e 'SELECT file_path, sha256 FROM common_archive_manifests ORDER BY id;'" 2>/dev/null || true)
+manifest_total=0
+manifest_ok=0
+manifest_bad=0
+while IFS=$'\t' read -r mpath msha; do
+  [[ -z "${mpath:-}" ]] && continue
+  manifest_total=$((manifest_total + 1))
+  if [[ ! -f "$vol_dir/archive/$mpath" ]]; then
     echo "manifest_file_missing_in_restored_volume path=$mpath" >&2
-    exit 1
+    manifest_bad=$((manifest_bad + 1))
+    continue
   fi
-else
+  actual=$(sha256sum "$vol_dir/archive/$mpath" | awk '{print $1}')
+  if [[ "$actual" == "$msha" ]]; then
+    manifest_ok=$((manifest_ok + 1))
+  else
+    echo "manifest_sha_mismatch path=$mpath" >&2
+    manifest_bad=$((manifest_bad + 1))
+  fi
+done <<< "$manifest_rows"
+if [[ "$manifest_total" == "0" ]]; then
   echo "manifest=none"
+else
+  echo "manifest_verified=$manifest_ok/$manifest_total"
+fi
+if [[ "$manifest_bad" != "0" ]]; then
+  echo "manifest verification failed: bad=$manifest_bad" >&2
+  exit 1
 fi
 
 echo "restore drill completed successfully for $dir"

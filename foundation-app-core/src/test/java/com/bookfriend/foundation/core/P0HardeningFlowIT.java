@@ -10,6 +10,7 @@ import com.bookfriend.foundation.account.domain.User;
 import com.bookfriend.foundation.account.service.AccountService;
 import com.bookfriend.foundation.catalog.domain.Product;
 import com.bookfriend.foundation.catalog.service.ProductService;
+import com.bookfriend.foundation.core.recon.ReconService;
 import com.bookfriend.foundation.order.domain.Order;
 import com.bookfriend.foundation.order.domain.OrderStatus;
 import com.bookfriend.foundation.order.service.OrderService;
@@ -112,6 +113,9 @@ class P0HardeningFlowIT {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private ReconService recon;
 
     @Autowired
     private Clock clock;
@@ -237,6 +241,68 @@ class P0HardeningFlowIT {
         assertEquals(0, wallet.account(user.id()).availableCredits());
         assertEquals(0L, payLedger.imbalance());
         assertEquals(0L, tokenLedger.imbalance());
+
+        ReconService.Report before = recon.run("test");
+        assertTrue(before.diffJson().contains("\"name\":\"refundClawConsistency\",\"ok\":true"));
+        assertTrue(before.diffJson().contains("\"name\":\"usageUserScoped\",\"ok\":true"));
+        try {
+            jdbc.update("""
+                    UPDATE wlt_credit_lots SET refunded_credits = refunded_credits + 1
+                    WHERE source_order_id = ?
+                    """, order.id());
+            jdbc.update("UPDATE qt_usages SET user_id = NULL WHERE reservation_no = ?",
+                    reservation.reservationNo());
+            ReconService.Report broken = recon.run("test");
+            assertTrue(broken.diffJson().contains(
+                    "\"name\":\"refundClawConsistency\",\"ok\":false"));
+            assertTrue(broken.diffJson().contains(
+                    "\"name\":\"usageUserScoped\",\"ok\":false"));
+        } finally {
+            jdbc.update("""
+                    UPDATE wlt_credit_lots SET refunded_credits = refunded_credits - 1
+                    WHERE source_order_id = ?
+                    """, order.id());
+            jdbc.update("UPDATE qt_usages SET user_id = ? WHERE reservation_no = ?",
+                    user.id(), reservation.reservationNo());
+        }
+    }
+
+    @Test
+    void postpaidUnbilledIsScopedByUserAndCollectedAfterTopUp() {
+        User user = accounts.register("p0postpaid", "Password123", "p0postpaid");
+        LocalDateTime now = LocalDateTime.now(clock);
+        var settled = quota.settle(user.id(), new QuotaService.UsageCommand(
+                "postpaid:p0-job-1", "SUCCESS", 30_000, 15_000, 0, 0, 0, 1, 0, 0,
+                "chat", now, null, null));
+        assertEquals("POSTPAID", settled.status());
+        assertEquals(0, settled.actualCredits());
+        assertEquals(60, settled.unbilledCredits());
+        var usageRow = jdbc.queryForMap("""
+                SELECT user_id, actual_credits, unbilled_credits FROM qt_usages
+                WHERE reservation_no = ?
+                """, "postpaid:p0-job-1");
+        assertEquals(user.id(), ((Number) usageRow.get("user_id")).longValue());
+        assertEquals(0L, ((Number) usageRow.get("actual_credits")).longValue());
+        assertEquals(60L, ((Number) usageRow.get("unbilled_credits")).longValue());
+
+        QuotaExceptions.QuotaConflictException blocked = assertThrows(
+                QuotaExceptions.QuotaConflictException.class,
+                () -> quota.reserve(user.id(), "p0-postpaid", "m-1", "chat", 10));
+        assertTrue(blocked.getMessage().contains("超额用量"));
+
+        assertTrue(wallet.issueOrderCredits(user.id(), 99301, 100, now));
+        Reservation reservation = quota.reserve(user.id(), "p0-postpaid", "m-2", "chat", 10);
+        assertEquals(10, reservation.reservedCredits());
+        var cleared = jdbc.queryForMap("""
+                SELECT actual_credits, unbilled_credits FROM qt_usages
+                WHERE reservation_no = ?
+                """, "postpaid:p0-job-1");
+        assertEquals(60L, ((Number) cleared.get("actual_credits")).longValue());
+        assertEquals(0L, ((Number) cleared.get("unbilled_credits")).longValue());
+        assertEquals(30, wallet.account(user.id()).availableCredits());
+        assertEquals(10, wallet.account(user.id()).frozenCredits());
+        assertEquals(0L, tokenLedger.imbalance());
+        quota.release(reservation.reservationNo());
     }
 
     @Test

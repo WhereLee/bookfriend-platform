@@ -188,7 +188,7 @@ public class QuotaService implements QuotaSettlementGuard {
             long billed = charged ? actual : 0;
             long unbilled = actual - billed;
             try {
-                insertUsage(command, key, billed, unbilled, requestHash, pricingRule, now);
+                insertUsage(userId, command, key, billed, unbilled, requestHash, pricingRule, now);
             } catch (DuplicateKeyException duplicate) {
                 UsageRecord winner = reservations.findUsageForShareByKey(key);
                 if (winner != null) {
@@ -228,7 +228,8 @@ public class QuotaService implements QuotaSettlementGuard {
                     now) == 0) {
                 throw new QuotaExceptions.QuotaConflictException("预留状态已变化");
             }
-            insertUsage(command, key, billed, unbilled, requestHash, pricingRule, now);
+            insertUsage(reservation.userId(), command, key, billed, unbilled, requestHash,
+                    pricingRule, now);
             metrics.counter("quota_late_usage_total").increment();
             if (charged > 0) {
                 metrics.counter("quota_overage_charged_total").increment(charged);
@@ -252,7 +253,8 @@ public class QuotaService implements QuotaSettlementGuard {
         if (reservations.markSettled(command.reservationNo(), billed, unbilled, usageJson, now) == 0) {
             throw new QuotaExceptions.QuotaConflictException("预留状态已变化");
         }
-        insertUsage(command, key, billed, unbilled, requestHash, pricingRule, now);
+        insertUsage(reservation.userId(), command, key, billed, unbilled, requestHash,
+                pricingRule, now);
         metrics.counter("quota_settled_total").increment();
         if (chargedOverage > 0) {
             metrics.counter("quota_overage_charged_total").increment(chargedOverage);
@@ -358,10 +360,12 @@ public class QuotaService implements QuotaSettlementGuard {
 
     private void collectOutstandingUnbilled(long userId, LocalDateTime now) {
         List<Reservation> pending = reservations.lockUnbilledByUser(userId);
-        if (pending.isEmpty()) {
+        List<UsageRecord> postpaidPending = reservations.lockPostpaidUnbilledByUser(userId);
+        if (pending.isEmpty() && postpaidPending.isEmpty()) {
             return;
         }
-        long total = pending.stream().mapToLong(Reservation::unbilledCredits).sum();
+        long total = pending.stream().mapToLong(Reservation::unbilledCredits).sum()
+                + postpaidPending.stream().mapToLong(UsageRecord::unbilledCredits).sum();
         WalletAccount account = wallet.lockAccount(userId);
         if (account == null || account.availableCredits() < total) {
             throw new QuotaExceptions.QuotaConflictException(
@@ -380,6 +384,21 @@ public class QuotaService implements QuotaSettlementGuard {
             }
             if (reservations.collectUnbilled(reservation.reservationNo(), amount, now) != 1
                     || reservations.collectUsageUnbilled(reservation.reservationNo(), amount) != 1) {
+                throw new WalletExceptions.WalletInconsistencyException("超额用量清账记录不一致");
+            }
+            collected += amount;
+        }
+        for (UsageRecord usage : postpaidPending) {
+            long amount = usage.unbilledCredits();
+            if (amount <= 0) {
+                continue;
+            }
+            long charged = wallet.chargeAvailable(userId,
+                    "unbilled:" + usage.reservationNo(), amount, now);
+            if (charged != amount) {
+                throw new WalletExceptions.WalletInconsistencyException("未结清超额用量扣款异常");
+            }
+            if (reservations.collectUsageUnbilled(usage.reservationNo(), amount) != 1) {
                 throw new WalletExceptions.WalletInconsistencyException("超额用量清账记录不一致");
             }
             collected += amount;
@@ -473,9 +492,10 @@ public class QuotaService implements QuotaSettlementGuard {
                 reservation.actualCredits(), reservation.unbilledCredits(), true);
     }
 
-    private void insertUsage(UsageCommand command, String key, long actual, long unbilled,
-                             String requestHash, PricingRule rule, LocalDateTime now) {
-        reservations.insertUsage(command.reservationNo(), command.outcome(),
+    private void insertUsage(long userId, UsageCommand command, String key, long actual,
+                             long unbilled, String requestHash, PricingRule rule,
+                             LocalDateTime now) {
+        reservations.insertUsage(command.reservationNo(), userId, command.outcome(),
                 command.promptTokens(), command.completionTokens(), command.reasoningTokens(),
                 command.cachedTokens(), command.cacheMissTokens(), command.llmCalls(),
                 command.toolCalls(), command.webCalls(), command.jobType(), actual, unbilled,
