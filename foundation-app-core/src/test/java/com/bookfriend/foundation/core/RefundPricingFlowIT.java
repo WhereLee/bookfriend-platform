@@ -486,10 +486,9 @@ class RefundPricingFlowIT {
     }
 
     @Test
-    void concurrentSameKeyRefundReturnsExistingRowViaDuplicateKeyReread() throws Exception {
-
+    void concurrentSameKeyRefundAcrossOrdersRejectsSecond() throws Exception {
         long uid = uid("bb3");
-        Product pack = products.create("rp-bb3", "同键并发包", 100, 1000);
+        Product pack = products.create("rp-bb3", "same-key", 100, 1000);
         Order firstOrder = orders.create(uid, pack.id(), 1, "ro-bb3-a");
         payments.pay(uid, firstOrder.id(), "rp-bb3-a");
         Order secondOrder = orders.create(uid, pack.id(), 1, "ro-bb3-b");
@@ -505,22 +504,34 @@ class RefundPricingFlowIT {
             results.add(pool.submit(() -> {
                 ready.countDown();
                 go.await();
-                return refunds.refund(uid, orderId, null, "同键并发", "rk-bb3-same");
+                return refunds.refund(uid, orderId, null, "same-key", "rk-bb3-same");
             }));
         }
         assertTrue(ready.await(5, TimeUnit.SECONDS));
         go.countDown();
-        Refund first = results.get(0).get(20, TimeUnit.SECONDS);
-        Refund second = results.get(1).get(20, TimeUnit.SECONDS);
+        Refund winner = null;
+        int rejected = 0;
+        for (Future<Refund> future : results) {
+            try {
+                Refund result = future.get(20, TimeUnit.SECONDS);
+                assertTrue(winner == null, "只能有一个订单使用同一幂等键");
+                winner = result;
+            } catch (java.util.concurrent.ExecutionException failure) {
+                assertTrue(failure.getCause() instanceof
+                        com.bookfriend.foundation.payment.service.PaymentExceptions.RefundNotAllowedException,
+                        String.valueOf(failure.getCause()));
+                rejected++;
+            }
+        }
         pool.shutdownNow();
 
-        assertEquals(first.id(), second.id());
-        assertEquals(first.refundNo(), second.refundNo());
-        assertEquals(1000, first.amountCents());
+        assertTrue(winner != null);
+        assertEquals(1, rejected);
+        assertEquals(1000, winner.amountCents());
         assertEquals(1L, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM pay_refunds WHERE user_id = ? AND idempotency_key = ?",
                 Long.class, uid, "rk-bb3-same"));
-        long refundedOrderId = first.orderId();
+        long refundedOrderId = winner.orderId();
         long untouchedOrderId = refundedOrderId == firstOrder.id() ? secondOrder.id() : firstOrder.id();
         assertEquals(OrderStatus.REFUNDED, orders.get(refundedOrderId).status());
         assertEquals(OrderStatus.FULFILLED, orders.get(untouchedOrderId).status());
