@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.bookfriend.foundation.catalog.service.ProductService;
+import com.bookfriend.foundation.core.catalog.CatalogCache;
 import com.jayway.jsonpath.JsonPath;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -70,6 +71,9 @@ class CatalogFlowIT {
     private ProductService products;
 
     @Autowired
+    private CatalogCache catalogCache;
+
+    @Autowired
     private JdbcTemplate jdbc;
 
     @Test
@@ -117,6 +121,7 @@ class CatalogFlowIT {
                 .andExpect(status().isBadRequest());
 
         products.create("pack-1", "体验包", 1000, 100);
+        catalogCache.evictActiveProducts();
         mvc.perform(get("/api/catalog/products").header("Authorization", "Bearer " + alice))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))

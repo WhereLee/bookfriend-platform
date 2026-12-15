@@ -61,17 +61,12 @@ public interface OrderMapper {
     @Select("SELECT " + COLUMNS + " FROM ord_orders WHERE user_id = #{userId} ORDER BY id DESC")
     List<Order> listByUser(long userId);
 
-    @Select("""
-            <script>
-            SELECT """ + COLUMNS + """
-             FROM ord_orders
-            WHERE user_id = #{userId}
-            <if test="status != null"> AND status = #{status}</if>
-            <if test="from != null"> AND created_at &gt;= #{from}</if>
-            <if test="to != null"> AND created_at &lt;= #{to}</if>
-            ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}
-            </script>
-            """)
+    @Select("<script>SELECT " + COLUMNS
+            + " FROM ord_orders WHERE user_id = #{userId}"
+            + "<if test='status != null'> AND status = #{status}</if>"
+            + "<if test='from != null'> AND created_at &gt;= #{from}</if>"
+            + "<if test='to != null'> AND created_at &lt;= #{to}</if>"
+            + " ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}</script>")
     List<Order> searchByUser(@Param("userId") long userId, @Param("status") String status,
                              @Param("from") LocalDateTime from, @Param("to") LocalDateTime to,
                              @Param("limit") int limit, @Param("offset") int offset);
@@ -88,19 +83,14 @@ public interface OrderMapper {
     long countByUser(@Param("userId") long userId, @Param("status") String status,
                      @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
 
-    @Select("""
-            <script>
-            SELECT """ + COLUMNS + """
-             FROM ord_orders
-            WHERE 1 = 1
-            <if test="userId != null"> AND user_id = #{userId}</if>
-            <if test="orderNo != null"> AND order_no = #{orderNo}</if>
-            <if test="status != null"> AND status = #{status}</if>
-            <if test="from != null"> AND created_at &gt;= #{from}</if>
-            <if test="to != null"> AND created_at &lt;= #{to}</if>
-            ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}
-            </script>
-            """)
+    @Select("<script>SELECT " + COLUMNS
+            + " FROM ord_orders WHERE 1 = 1"
+            + "<if test='userId != null'> AND user_id = #{userId}</if>"
+            + "<if test='orderNo != null'> AND order_no = #{orderNo}</if>"
+            + "<if test='status != null'> AND status = #{status}</if>"
+            + "<if test='from != null'> AND created_at &gt;= #{from}</if>"
+            + "<if test='to != null'> AND created_at &lt;= #{to}</if>"
+            + " ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}</script>")
     List<Order> searchAdmin(@Param("userId") Long userId, @Param("orderNo") String orderNo,
                             @Param("status") String status, @Param("from") LocalDateTime from,
                             @Param("to") LocalDateTime to, @Param("limit") int limit,
