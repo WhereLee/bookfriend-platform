@@ -15,8 +15,10 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
 import org.springframework.core.env.Environment;
@@ -34,10 +36,20 @@ public class InternalHmacFilter extends OncePerRequestFilter {
     private final String secret;
     private final boolean enforced;
     private final boolean localDirectPass;
-    private final Map<String, Long> nonces = new ConcurrentHashMap<>();
+    private final InternalNonceStore nonceStore;
 
+    @Autowired
     public InternalHmacFilter(@Value("${bookfriend.internal.secret:}") String secret,
-                              Environment environment) {
+                              Environment environment,
+                              ObjectProvider<InternalNonceStore> nonceStores) {
+        this(secret, environment, nonceStores.getIfAvailable(LocalNonceStore::new));
+    }
+
+    public InternalHmacFilter(String secret, Environment environment) {
+        this(secret, environment, new LocalNonceStore());
+    }
+
+    public InternalHmacFilter(String secret, Environment environment, InternalNonceStore store) {
         this.secret = secret == null ? "" : secret;
         this.enforced = !this.secret.isBlank();
         if (environment.matchesProfiles("prod") && DevSecrets.isPlaceholder(this.secret)) {
@@ -45,8 +57,8 @@ public class InternalHmacFilter extends OncePerRequestFilter {
                     "生产环境必须设置 BOOKFRIEND_INTERNAL_AUTH_SECRET，禁止使用空白或开发占位值"
                             + "（dev-secret/change-me/dev-only*）");
         }
-
         this.localDirectPass = !enforced && environment.matchesProfiles("local");
+        this.nonceStore = store;
     }
 
     @Override
@@ -55,7 +67,6 @@ public class InternalHmacFilter extends OncePerRequestFilter {
         return !decodePath(request.getRequestURI()).startsWith("/internal/")
                 || "OPTIONS".equalsIgnoreCase(request.getMethod());
     }
-
 
     private static String decodePath(String raw) {
         if (raw.indexOf('%') < 0) {
@@ -90,7 +101,14 @@ public class InternalHmacFilter extends OncePerRequestFilter {
             return;
         }
         byte[] body = request.getInputStream().readAllBytes();
-        if (!verified(request, body)) {
+        boolean verified;
+        try {
+            verified = verified(request, body);
+        } catch (NonceStoreUnavailableException unavailable) {
+            rejectUnavailable(response, request);
+            return;
+        }
+        if (!verified) {
             reject(response, request);
             return;
         }
@@ -121,40 +139,63 @@ public class InternalHmacFilter extends OncePerRequestFilter {
                 timestamp, nonce, body, signature)) {
             return false;
         }
-        return registerNonce(nonce);
-    }
-
-    private boolean registerNonce(String nonce) {
-        long now = Instant.now().getEpochSecond();
-        if (nonces.size() > 10_000) {
-            nonces.entrySet().removeIf(entry -> now - entry.getValue() > 600);
+        try {
+            return nonceStore.tryRegister(nonce);
+        } catch (RuntimeException storeFailure) {
+            throw new NonceStoreUnavailableException(storeFailure);
         }
-        return nonces.putIfAbsent(nonce, now) == null;
     }
 
     private static void reject(HttpServletResponse response, HttpServletRequest request)
             throws IOException {
-        writeUnauthorized(response, request, "内部签名校验失败", "");
+        writeError(response, request, HttpServletResponse.SC_UNAUTHORIZED, "UNAUTHORIZED",
+                "内部签名校验失败", "");
     }
-
 
     private static void rejectUnconfigured(HttpServletResponse response, HttpServletRequest request)
             throws IOException {
-        writeUnauthorized(response, request, "内部鉴权密钥未配置，非 local profile 禁止 /internal 直通",
+        writeError(response, request, HttpServletResponse.SC_UNAUTHORIZED, "UNAUTHORIZED",
+                "内部鉴权密钥未配置，非 local profile 禁止 /internal 直通",
                 "dev 本地直通仅限 local profile；请设置 BOOKFRIEND_INTERNAL_AUTH_SECRET");
     }
 
-    private static void writeUnauthorized(HttpServletResponse response, HttpServletRequest request,
-                                          String message, String detail) throws IOException {
+    private static void rejectUnavailable(HttpServletResponse response, HttpServletRequest request)
+            throws IOException {
+        writeError(response, request, HttpServletResponse.SC_SERVICE_UNAVAILABLE,
+                "SERVICE_UNAVAILABLE", "内部鉴权 nonce 存储不可用", "");
+    }
+
+    private static void writeError(HttpServletResponse response, HttpServletRequest request,
+                                   int status, String code, String message, String detail)
+            throws IOException {
         String requestId = request.getHeader("X-Request-Id");
         if (requestId == null || requestId.isBlank()) {
             requestId = UUID.randomUUID().toString();
         }
-        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        response.setStatus(status);
         response.setContentType("application/json");
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.getWriter().write("{\"code\":\"UNAUTHORIZED\",\"message\":\"" + message + "\","
+        response.getWriter().write("{\"code\":\"" + code + "\",\"message\":\"" + message + "\","
                 + "\"detail\":\"" + detail + "\",\"request_id\":\"" + requestId + "\"}");
+    }
+
+    private static final class NonceStoreUnavailableException extends RuntimeException {
+        NonceStoreUnavailableException(Throwable cause) {
+            super(cause);
+        }
+    }
+
+    private static final class LocalNonceStore implements InternalNonceStore {
+        private final Map<String, Long> nonces = new ConcurrentHashMap<>();
+
+        @Override
+        public boolean tryRegister(String nonce) {
+            long now = Instant.now().getEpochSecond();
+            if (nonces.size() > 10_000) {
+                nonces.entrySet().removeIf(entry -> now - entry.getValue() > 600);
+            }
+            return nonces.putIfAbsent(nonce, now) == null;
+        }
     }
 
     static final class CachedBodyRequest extends HttpServletRequestWrapper {

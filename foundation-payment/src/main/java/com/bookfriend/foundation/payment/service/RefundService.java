@@ -1,8 +1,11 @@
 package com.bookfriend.foundation.payment.service;
 
 import com.bookfriend.foundation.common.audit.AuditService;
+import com.bookfriend.foundation.common.idempotency.LegacyHashPolicy;
 import com.bookfriend.foundation.common.idempotency.RequestFingerprint;
 import com.bookfriend.foundation.common.outbox.OutboxWriter;
+import com.bookfriend.foundation.common.quota.QuotaSettlementGuard;
+import com.bookfriend.foundation.common.tx.DeadlockRetryTemplate;
 import com.bookfriend.foundation.order.domain.Order;
 import com.bookfriend.foundation.order.domain.OrderItem;
 import com.bookfriend.foundation.order.domain.OrderStatus;
@@ -15,6 +18,7 @@ import com.bookfriend.foundation.payment.persistence.RefundMapper;
 import com.bookfriend.foundation.wallet.domain.CreditLot;
 import com.bookfriend.foundation.wallet.service.WalletExceptions;
 import com.bookfriend.foundation.wallet.service.WalletService;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.math.BigInteger;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -22,6 +26,8 @@ import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -33,12 +39,18 @@ public class RefundService {
     private final WalletService wallet;
     private final AuditService audit;
     private final OutboxWriter outbox;
+    private final QuotaSettlementGuard quotaGuard;
+    private final LegacyHashPolicy legacyHashPolicy;
+    private final MeterRegistry metrics;
+    private final DeadlockRetryTemplate retry;
     private final Clock clock;
     private final int windowHours;
 
     @org.springframework.beans.factory.annotation.Autowired
     public RefundService(RefundMapper refunds, PaymentMapper payments, OrderService orders,
                          WalletService wallet, AuditService audit, OutboxWriter outbox,
+                         QuotaSettlementGuard quotaGuard, LegacyHashPolicy legacyHashPolicy,
+                         MeterRegistry metrics, PlatformTransactionManager transactionManager,
                          Clock clock,
                          @Value("${bookfriend.payment.refund-window-hours:168}") int windowHours) {
         if (windowHours < 1) {
@@ -50,28 +62,38 @@ public class RefundService {
         this.wallet = wallet;
         this.audit = audit;
         this.outbox = outbox;
+        this.quotaGuard = quotaGuard;
+        this.legacyHashPolicy = legacyHashPolicy;
+        this.metrics = metrics;
+        this.retry = new DeadlockRetryTemplate(transactionManager, 3,
+                (operation, error) -> metrics.counter("trade_deadlock_retry_total",
+                        "operation", operation).increment());
         this.clock = clock;
         this.windowHours = windowHours;
     }
 
-    public RefundService(RefundMapper refunds, PaymentMapper payments, OrderService orders,
-                         WalletService wallet, AuditService audit, Clock clock, int windowHours) {
-        this(refunds, payments, orders, wallet, audit, null, clock, windowHours);
-    }
-
-    @Transactional
     public Refund refund(long userId, long orderId, Long amountCents, String reason,
                          String idempotencyKey) {
+        return retry.execute("refund.create",
+                () -> doRefund(userId, orderId, amountCents, reason, idempotencyKey));
+    }
+
+    private Refund doRefund(long userId, long orderId, Long amountCents, String reason,
+                            String idempotencyKey) {
         String key = requireKey(idempotencyKey);
         String normalizedReason = truncate(reason);
         String requestHash = RequestFingerprint.of("refund", orderId, amountCents,
                 normalizedReason == null ? "" : normalizedReason);
+        LocalDateTime now = LocalDateTime.now(clock);
         Refund existing = refunds.findByUserAndKey(userId, key);
         if (existing != null) {
-            return verifyIdempotentReplay(existing, orderId, requestHash);
+            return verifyIdempotentReplay(existing, orderId, requestHash, now);
         }
-        orders.getOwned(userId, orderId);
-        Payment payment = payments.findSucceededByOrder(orderId);
+        Order order = orders.lockById(orderId);
+        if (order == null || order.userId() != userId) {
+            throw new OrderExceptions.OrderNotFoundException("订单不存在");
+        }
+        Payment payment = payments.findSucceededByOrderForShare(orderId);
         if (payment == null) {
             throw new PaymentExceptions.RefundNotAllowedException("未找到已成功的支付单");
         }
@@ -79,18 +101,13 @@ public class RefundService {
         if (lockedPayment == null) {
             throw new PaymentExceptions.RefundNotAllowedException("未找到已成功的支付单");
         }
-        Order order = orders.lockById(orderId);
-        if (order == null || order.userId() != userId) {
-            throw new OrderExceptions.OrderNotFoundException("订单不存在");
-        }
         if (order.status() != OrderStatus.PAID && order.status() != OrderStatus.FULFILLED) {
             Refund raced = refunds.findForShareByUserAndKey(userId, key);
             if (raced != null) {
-                return verifyIdempotentReplay(raced, orderId, requestHash);
+                return verifyIdempotentReplay(raced, orderId, requestHash, now);
             }
             throw new PaymentExceptions.RefundNotAllowedException("订单状态不允许退款");
         }
-        LocalDateTime now = LocalDateTime.now(clock);
         if (order.paidAt() == null || order.paidAt().isBefore(now.minusHours(windowHours))) {
             throw new PaymentExceptions.RefundNotAllowedException("已超过退款窗口");
         }
@@ -101,6 +118,10 @@ public class RefundService {
             totalCreditsIssued = item == null ? 0 : item.tokenAmount() * order.quantity();
         }
         wallet.lockAccount(userId);
+        if (quotaGuard.hasOpenReservations(userId)) {
+            throw new PaymentExceptions.RefundNotAllowedException(
+                    "存在未结算或未上报用量的额度预留，请先上报用量（零用量也需上报）后再退款");
+        }
         CreditLot lot = wallet.lockLotByOrder(orderId);
         long alreadyRefunded = lockedPayment.refundedCents();
         long maxMoneyRemaining = Math.max(0, lockedPayment.amountCents() - alreadyRefunded);
@@ -168,6 +189,7 @@ public class RefundService {
         return refunds.findByUserAndKey(userId, key);
     }
 
+    @Transactional(propagation = Propagation.MANDATORY)
     public Refund refundLatePayment(Order order, Payment payment, LocalDateTime now) {
         String key = "late-refund:" + payment.paymentNo();
         String reason = "LATE_PAYMENT_AUTO_REFUND";
@@ -175,7 +197,7 @@ public class RefundService {
         String requestHash = RequestFingerprint.of("late-refund", payment.paymentNo(), amount);
         Refund existing = refunds.findByUserAndKey(payment.userId(), key);
         if (existing != null) {
-            return verifyIdempotentReplay(existing, order.id(), requestHash);
+            return verifyIdempotentReplay(existing, order.id(), requestHash, now);
         }
         String refundNo = "REF-" + UUID.randomUUID();
         RefundClaim claim = claimRefund(refundNo, payment.userId(), order.id(), payment.id(),
@@ -210,20 +232,28 @@ public class RefundService {
             Refund winner = refunds.findForShareByUserAndKey(userId, key);
             if (winner != null) {
                 return new RefundClaim(false,
-                        verifyIdempotentReplay(winner, orderId, requestHash), 0L);
+                        verifyIdempotentReplay(winner, orderId, requestHash, now), 0L);
             }
             throw racedKey;
         }
     }
 
-    private static Refund verifyIdempotentReplay(Refund existing, long orderId,
-                                                  String requestHash) {
+    private Refund verifyIdempotentReplay(Refund existing, long orderId, String requestHash,
+                                          LocalDateTime now) {
         if (existing.orderId() != orderId) {
             throw new PaymentExceptions.RefundNotAllowedException("幂等键已用于其他订单");
         }
-        if (existing.requestHash() != null && !existing.requestHash().equals(requestHash)) {
-            throw new PaymentExceptions.RefundNotAllowedException("幂等键请求参数不一致");
+        if (existing.requestHash() != null) {
+            if (!existing.requestHash().equals(requestHash)) {
+                throw new PaymentExceptions.RefundNotAllowedException("幂等键请求参数不一致");
+            }
+            return existing;
         }
+        if (!legacyHashPolicy.allowsNullHash(now)) {
+            throw new PaymentExceptions.RefundNotAllowedException(
+                    "旧幂等记录已超过兼容截止时间，请更换 Idempotency-Key");
+        }
+        metrics.counter("idempotency_legacy_null_replay_total", "resource", "refund").increment();
         return existing;
     }
 

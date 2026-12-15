@@ -1,6 +1,9 @@
 package com.bookfriend.foundation.quota.service;
 
+import com.bookfriend.foundation.common.idempotency.LegacyHashPolicy;
 import com.bookfriend.foundation.common.idempotency.RequestFingerprint;
+import com.bookfriend.foundation.common.quota.QuotaSettlementGuard;
+import com.bookfriend.foundation.common.tx.DeadlockRetryTemplate;
 import com.bookfriend.foundation.quota.domain.PricingRule;
 import com.bookfriend.foundation.quota.domain.Reservation;
 import com.bookfriend.foundation.quota.domain.UsageRecord;
@@ -19,10 +22,10 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
 
 @Service
-public class QuotaService {
+public class QuotaService implements QuotaSettlementGuard {
 
     private static final Set<String> JOB_TYPES = Set.of("chat", "knowledge", "profile", "probe", "eval");
     private static final Set<String> OUTCOMES = Set.of("SUCCESS", "CANCELLED", "ERROR");
@@ -32,39 +35,65 @@ public class QuotaService {
     private final PricingMapper pricing;
     private final PricingCache pricingCache;
     private final WalletService wallet;
+    private final LegacyHashPolicy legacyHashPolicy;
+    private final DeadlockRetryTemplate retry;
     private final Clock clock;
     private final MeterRegistry metrics;
     private final long reserveEstimate;
     private final long reserveMax;
     private final int reservationTtlMinutes;
+    private final int maxLeaseMinutes;
+    private final int maxRenewals;
 
     public QuotaService(QuotaMapper reservations, PricingMapper pricing, PricingCache pricingCache,
-                        WalletService wallet, Clock clock, MeterRegistry metrics,
+                        WalletService wallet, LegacyHashPolicy legacyHashPolicy,
+                        PlatformTransactionManager transactionManager, Clock clock,
+                        MeterRegistry metrics,
                         @Value("${bookfriend.quota.reserve-estimate:500}") long reserveEstimate,
                         @Value("${bookfriend.quota.reserve-max:2000}") long reserveMax,
-                        @Value("${bookfriend.quota.reservation-ttl-minutes:30}") int reservationTtlMinutes) {
+                        @Value("${bookfriend.quota.reservation-ttl-minutes:30}") int reservationTtlMinutes,
+                        @Value("${bookfriend.quota.max-lease-minutes:240}") int maxLeaseMinutes,
+                        @Value("${bookfriend.quota.max-renewals:8}") int maxRenewals) {
+        if (reservationTtlMinutes < 1 || maxLeaseMinutes < reservationTtlMinutes) {
+            throw new IllegalStateException(
+                    "quota lease minutes must satisfy 1 <= reservation-ttl-minutes <= max-lease-minutes");
+        }
+        if (maxRenewals < 0) {
+            throw new IllegalStateException("bookfriend.quota.max-renewals must be >= 0");
+        }
         this.reservations = reservations;
         this.pricing = pricing;
         this.pricingCache = pricingCache;
         this.wallet = wallet;
+        this.legacyHashPolicy = legacyHashPolicy;
+        this.retry = new DeadlockRetryTemplate(transactionManager, 3,
+                (operation, error) -> metrics.counter("trade_deadlock_retry_total",
+                        "operation", operation).increment());
         this.clock = clock;
         this.metrics = metrics;
         this.reserveEstimate = reserveEstimate;
         this.reserveMax = reserveMax;
         this.reservationTtlMinutes = reservationTtlMinutes;
+        this.maxLeaseMinutes = maxLeaseMinutes;
+        this.maxRenewals = maxRenewals;
     }
 
-    @Transactional
     public Reservation reserve(long userId, String sessionId, String clientMessageId,
                                String jobType, long estimateCredits) {
         return reserve(userId, sessionId, clientMessageId, jobType, estimateCredits,
                 null, null, 0, 0);
     }
 
-    @Transactional
     public Reservation reserve(long userId, String sessionId, String clientMessageId,
                                String jobType, long estimateCredits, String provider, String model,
                                long promptTokens, long maxOutputTokens) {
+        return retry.execute("quota.reserve", () -> doReserve(userId, sessionId, clientMessageId,
+                jobType, estimateCredits, provider, model, promptTokens, maxOutputTokens));
+    }
+
+    private Reservation doReserve(long userId, String sessionId, String clientMessageId,
+                                  String jobType, long estimateCredits, String provider,
+                                  String model, long promptTokens, long maxOutputTokens) {
         if (clientMessageId == null || clientMessageId.isBlank() || clientMessageId.length() > 128) {
             throw new QuotaExceptions.QuotaValidationException("缺少或非法的 clientMessageId");
         }
@@ -77,13 +106,22 @@ public class QuotaService {
         String key = "reserve:" + userId + ":" + sessionId + ":" + clientMessageId;
         String requestHash = reserveFingerprint(sessionId, clientMessageId, jobType,
                 estimateCredits, provider, model, promptTokens, maxOutputTokens);
+        LocalDateTime now = LocalDateTime.now(clock);
         Reservation existing = reservations.findByKey(key);
         if (existing != null) {
-            verifyReservationReplay(existing, requestHash);
+            verifyReservationReplay(existing, requestHash, now);
             return existing;
         }
-        LocalDateTime now = LocalDateTime.now(clock);
-        WalletAccount account = wallet.ensureAccount(userId, now);
+        wallet.ensureAccount(userId, now);
+        WalletAccount account = wallet.lockAccount(userId);
+        if (account == null) {
+            throw new WalletExceptions.InsufficientCreditsException("账户 credits 不足，无法预留");
+        }
+        Reservation raced = reservations.findForShareByKey(key);
+        if (raced != null) {
+            verifyReservationReplay(raced, requestHash, now);
+            return raced;
+        }
         PricingEstimate estimate = estimateFor(provider, model, promptTokens, maxOutputTokens,
                 estimateCredits);
         long amount = Math.min(estimate.credits(), account.availableCredits());
@@ -92,15 +130,19 @@ public class QuotaService {
         }
         wallet.freezeForReservation(userId, key, amount, now);
         String reservationNo = "RSV-" + UUID.randomUUID();
+        LocalDateTime maxLeaseAt = now.plusMinutes(maxLeaseMinutes);
+        LocalDateTime expiresAt = now.plusMinutes(reservationTtlMinutes);
+        if (expiresAt.isAfter(maxLeaseAt)) {
+            expiresAt = maxLeaseAt;
+        }
         try {
             reservations.insert(reservationNo, userId, sessionId, clientMessageId, jobType,
-                    amount, key, requestHash, estimate.pricingRuleId(),
-                    now.plusMinutes(reservationTtlMinutes), now);
+                    amount, key, requestHash, estimate.pricingRuleId(), maxLeaseAt, expiresAt, now);
         } catch (DuplicateKeyException error) {
-            Reservation raced = reservations.findForShareByKey(key);
-            if (raced != null) {
-                verifyReservationReplay(raced, requestHash);
-                return raced;
+            Reservation winner = reservations.findForShareByKey(key);
+            if (winner != null) {
+                verifyReservationReplay(winner, requestHash, now);
+                return winner;
             }
             throw error;
         }
@@ -108,21 +150,30 @@ public class QuotaService {
         return reservations.findByNo(reservationNo);
     }
 
-    @Transactional
     public SettleResult settle(long userId, UsageCommand command) {
+        return retry.execute("quota.settle", () -> doSettle(userId, command));
+    }
+
+    private SettleResult doSettle(long userId, UsageCommand command) {
         validate(command);
         LocalDateTime now = LocalDateTime.now(clock);
         String key = "usage:" + command.reservationNo();
         String requestHash = usageFingerprint(command);
         UsageRecord existing = reservations.findUsageByKey(key);
         if (existing != null) {
-            return replayUsage(existing, requestHash);
+            return replayUsage(existing, requestHash, now);
         }
-        PricingCharge pricing = actualCredits(command, now);
-        long actual = pricing.credits();
-        PricingRule pricingRule = pricing.rule();
-        String usageJson = usageJson(command);
         if (command.reservationNo().startsWith(POSTPAID_PREFIX)) {
+            wallet.ensureAccount(userId, now);
+            wallet.lockAccount(userId);
+            UsageRecord current = reservations.findUsageForShareByKey(key);
+            if (current != null) {
+                return replayUsage(current, requestHash, now);
+            }
+            PricingCharge pricingCharge = actualCredits(command, now);
+            long actual = pricingCharge.credits();
+            PricingRule pricingRule = pricingCharge.rule();
+            String usageJson = usageJson(command);
             boolean charged = wallet.postpaidCharge(userId,
                     command.reservationNo().substring(POSTPAID_PREFIX.length()), actual, now);
             long billed = charged ? actual : 0;
@@ -132,27 +183,40 @@ public class QuotaService {
             } catch (DuplicateKeyException duplicate) {
                 UsageRecord winner = reservations.findUsageForShareByKey(key);
                 if (winner != null) {
-                    return replayUsage(winner, requestHash);
+                    return replayUsage(winner, requestHash, now);
                 }
                 throw duplicate;
             }
-            return new SettleResult(command.reservationNo(), "POSTPAID", billed, unbilled,
-                    charged);
+            if (unbilled > 0) {
+                metrics.counter("quota_unbilled_total").increment(unbilled);
+            }
+            return new SettleResult(command.reservationNo(), "POSTPAID", billed, unbilled, charged);
         }
+        Reservation snapshot = reservations.findByNo(command.reservationNo());
+        if (snapshot == null) {
+            throw new QuotaExceptions.ReservationNotFoundException("预留不存在");
+        }
+        wallet.ensureAccount(snapshot.userId(), now);
+        wallet.lockAccount(snapshot.userId());
         Reservation reservation = reservations.lockByNo(command.reservationNo());
         if (reservation == null) {
             throw new QuotaExceptions.ReservationNotFoundException("预留不存在");
         }
         UsageRecord concurrent = reservations.findUsageForShareByKey(key);
         if (concurrent != null) {
-            return replayUsage(concurrent, requestHash);
+            return replayUsage(concurrent, requestHash, now);
         }
+        PricingCharge pricingCharge = actualCredits(command, now);
+        long actual = pricingCharge.credits();
+        PricingRule pricingRule = pricingCharge.rule();
+        String usageJson = usageJson(command);
         if (!"RESERVED".equals(reservation.status())) {
             long charged = wallet.chargeAvailable(reservation.userId(),
                     "late:" + command.reservationNo(), actual, now);
             long billed = charged;
             long unbilled = actual - billed;
-            if (reservations.addLateUnbilled(command.reservationNo(), unbilled, usageJson, now) == 0) {
+            if (reservations.addLateUsage(command.reservationNo(), billed, unbilled, usageJson,
+                    now) == 0) {
                 throw new QuotaExceptions.QuotaConflictException("预留状态已变化");
             }
             insertUsage(command, key, billed, unbilled, requestHash, pricingRule, now);
@@ -190,29 +254,55 @@ public class QuotaService {
         return new SettleResult(command.reservationNo(), "SETTLED", billed, unbilled, true);
     }
 
-    @Transactional
     public Reservation renewLease(String reservationNo) {
+        return retry.execute("quota.renewLease", () -> doRenewLease(reservationNo));
+    }
+
+    private Reservation doRenewLease(String reservationNo) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        Reservation snapshot = reservations.findByNo(reservationNo);
+        if (snapshot == null) {
+            throw new QuotaExceptions.ReservationNotFoundException("预留不存在");
+        }
+        wallet.ensureAccount(snapshot.userId(), now);
+        wallet.lockAccount(snapshot.userId());
         Reservation reservation = reservations.lockByNo(reservationNo);
         if (reservation == null) {
             throw new QuotaExceptions.ReservationNotFoundException("预留不存在");
         }
         if (!"RESERVED".equals(reservation.status())) {
-            return reservation;
+            throw new QuotaExceptions.QuotaConflictException(
+                    "预留状态不可续期: " + reservation.status());
         }
-        LocalDateTime now = LocalDateTime.now(clock);
+        if (!now.isBefore(reservation.maxLeaseAt())
+                || reservation.renewCount() >= maxRenewals) {
+            throw new QuotaExceptions.QuotaConflictException("预留租约已达最大续期上限");
+        }
         LocalDateTime candidate = now.plusMinutes(reservationTtlMinutes);
-        LocalDateTime expiresAt = reservation.expiresAt() != null
+        LocalDateTime baseExpiry = reservation.expiresAt() != null
                 && reservation.expiresAt().isAfter(candidate)
                 ? reservation.expiresAt() : candidate;
-        if (reservations.extendExpiry(reservationNo, expiresAt, now) == 0) {
+        LocalDateTime expiresAt = baseExpiry.isAfter(reservation.maxLeaseAt())
+                ? reservation.maxLeaseAt() : baseExpiry;
+        if (reservations.renewLease(reservationNo, expiresAt, now, maxRenewals) == 0) {
             throw new QuotaExceptions.QuotaConflictException("预留状态已变化");
         }
         metrics.counter("quota_lease_renewed_total").increment();
         return reservations.findByNo(reservationNo);
     }
 
-    @Transactional
     public Reservation release(String reservationNo) {
+        return retry.execute("quota.release", () -> doRelease(reservationNo));
+    }
+
+    private Reservation doRelease(String reservationNo) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        Reservation snapshot = reservations.findByNo(reservationNo);
+        if (snapshot == null) {
+            throw new QuotaExceptions.ReservationNotFoundException("预留不存在");
+        }
+        wallet.ensureAccount(snapshot.userId(), now);
+        wallet.lockAccount(snapshot.userId());
         Reservation reservation = reservations.lockByNo(reservationNo);
         if (reservation == null) {
             throw new QuotaExceptions.ReservationNotFoundException("预留不存在");
@@ -220,7 +310,6 @@ public class QuotaService {
         if (!"RESERVED".equals(reservation.status())) {
             return reservation;
         }
-        LocalDateTime now = LocalDateTime.now(clock);
         if (reservations.markReleased(reservationNo, "RELEASED", now) > 0) {
             wallet.releaseReservation(reservation.userId(), reservationNo,
                     reservation.reservedCredits(), now);
@@ -229,14 +318,21 @@ public class QuotaService {
         return reservations.findByNo(reservationNo);
     }
 
-    @Transactional
     public int expireExpired(LocalDateTime now) {
+        return retry.execute("quota.expireExpired", () -> doExpireExpired(now));
+    }
+
+    private int doExpireExpired(LocalDateTime now) {
         List<Reservation> expired = reservations.findExpired(now, 100);
         int count = 0;
         for (Reservation candidate : expired) {
+            wallet.ensureAccount(candidate.userId(), now);
+            wallet.lockAccount(candidate.userId());
             Reservation reservation = reservations.lockByNo(candidate.reservationNo());
-            if (reservation != null && "RESERVED".equals(reservation.status())
-                    && reservations.markReleased(reservation.reservationNo(), "EXPIRED", now) > 0) {
+            if (reservation == null) {
+                continue;
+            }
+            if (reservations.markExpiredIfDue(reservation.reservationNo(), now) > 0) {
                 wallet.releaseReservation(reservation.userId(), reservation.reservationNo(),
                         reservation.reservedCredits(), now);
                 metrics.counter("quota_expired_total").increment();
@@ -246,10 +342,22 @@ public class QuotaService {
         return count;
     }
 
-    @Transactional
     @Scheduled(fixedDelayString = "${bookfriend.quota.expiry-poll-ms:60000}")
     public void expiryPoll() {
         expireExpired(LocalDateTime.now(clock));
+    }
+
+    @Override
+    public boolean hasOpenReservations(long userId) {
+        for (Reservation reservation : reservations.lockOpenByUser(userId)) {
+            if ("RESERVED".equals(reservation.status())) {
+                return true;
+            }
+            if (reservations.findUsageForShareByKey("usage:" + reservation.reservationNo()) == null) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public Reservation get(String reservationNo) {
@@ -280,15 +388,34 @@ public class QuotaService {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
-    private static void verifyReservationReplay(Reservation existing, String requestHash) {
-        if (existing.requestHash() != null && !existing.requestHash().equals(requestHash)) {
-            throw new QuotaExceptions.QuotaConflictException("幂等键请求参数不一致");
+    private void verifyReservationReplay(Reservation existing, String requestHash,
+                                         LocalDateTime now) {
+        if (existing.requestHash() != null) {
+            if (!existing.requestHash().equals(requestHash)) {
+                throw new QuotaExceptions.QuotaConflictException("幂等键请求参数不一致");
+            }
+            return;
         }
+        if (!legacyHashPolicy.allowsNullHash(now)) {
+            throw new QuotaExceptions.QuotaConflictException(
+                    "旧幂等记录已超过兼容截止时间，请更换幂等键");
+        }
+        metrics.counter("idempotency_legacy_null_replay_total", "resource", "reservation")
+                .increment();
     }
 
-    private SettleResult replayUsage(UsageRecord usage, String requestHash) {
-        if (usage.requestHash() != null && !usage.requestHash().equals(requestHash)) {
-            throw new QuotaExceptions.QuotaConflictException("幂等键请求参数不一致");
+    private SettleResult replayUsage(UsageRecord usage, String requestHash, LocalDateTime now) {
+        if (usage.requestHash() != null) {
+            if (!usage.requestHash().equals(requestHash)) {
+                throw new QuotaExceptions.QuotaConflictException("幂等键请求参数不一致");
+            }
+        } else {
+            if (!legacyHashPolicy.allowsNullHash(now)) {
+                throw new QuotaExceptions.QuotaConflictException(
+                        "旧幂等记录已超过兼容截止时间，请更换幂等键");
+            }
+            metrics.counter("idempotency_legacy_null_replay_total", "resource", "usage")
+                    .increment();
         }
         if (usage.reservationNo().startsWith(POSTPAID_PREFIX)) {
             boolean charged = usage.unbilledCredits() == 0;

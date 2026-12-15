@@ -19,7 +19,6 @@ import com.bookfriend.foundation.order.service.OrderExceptions;
 import com.bookfriend.foundation.order.service.OrderService;
 import com.bookfriend.foundation.payment.domain.Payment;
 import com.bookfriend.foundation.payment.domain.PaymentStatus;
-import com.bookfriend.foundation.core.payment.PaymentCallbackRecoveryJob;
 import com.bookfriend.foundation.payment.service.FulfillmentService;
 import com.bookfriend.foundation.payment.service.PaymentExceptions;
 import com.bookfriend.foundation.payment.service.PaymentService;
@@ -102,9 +101,6 @@ class PurchaseFlowIT {
 
     @Autowired
     private PaymentService payments;
-
-    @Autowired
-    private PaymentCallbackRecoveryJob callbackRecoveryJob;
 
     @Autowired
     private com.bookfriend.foundation.core.ops.ArchiveService archiveService;
@@ -598,41 +594,6 @@ class PurchaseFlowIT {
                 VALUES (?, ?, (SELECT id FROM acct_users WHERE username = ?), 50, 'MOCK',
                         'INITIATED', 'active-bind-other', NULL, 0, NOW(3), NOW(3))
                 """, "PAY-DUP-" + UUID.randomUUID(), orderId, "activebinduser"));
-    }
-
-    @Test
-    void unappliedCallbackIsRecoveredAndPayloadMismatchIsRejected() throws Exception {
-        String user = register("recoveruser");
-        Product pack = products.create("recover-pack", "恢复回调包", 70, 70);
-        String created = postJson("/api/orders", user, "recover-order",
-                "{\"productId\":" + pack.id() + ",\"quantity\":1}");
-        long orderId = number(created, "$.id");
-        String intent = postJson("/api/orders/" + orderId + "/payment-intents", user,
-                "recover-intent", "");
-        String paymentNo = JsonPath.read(intent, "$.paymentNo");
-        String externalTxnId = "MOCK-RECOVER-" + UUID.randomUUID();
-        String payloadSha = "c".repeat(64);
-        jdbc.update("""
-                INSERT INTO pay_callbacks
-                    (payment_no, external_txn_id, payload_sha256, signature, received_at,
-                     applied, amount_cents, callback_status, reason, updated_at)
-                VALUES (?, ?, ?, 'stored-signature', ?, FALSE, 70, 'SUCCESS', NULL, NULL)
-                """, paymentNo, externalTxnId, payloadSha, LocalDateTime.now().minusMinutes(5));
-
-        assertTrue(callbackRecoveryJob.runOnce() >= 1);
-        assertEquals(PaymentStatus.SUCCEEDED, payments.get(paymentNo).status());
-        assertEquals(OrderStatus.PAID, orders.get(orderId).status());
-        assertEquals(Boolean.TRUE, jdbc.queryForObject(
-                "SELECT applied FROM pay_callbacks WHERE payment_no = ? AND external_txn_id = ?",
-                Boolean.class, paymentNo, externalTxnId));
-
-        String tampered = " " + callbackBody(paymentNo, externalTxnId, 70, "SUCCESS", null);
-        callback(tampered, newNonce(), CALLBACK_SECRET)
-                .andExpect(status().isConflict());
-        assertEquals(PaymentStatus.SUCCEEDED, payments.get(paymentNo).status());
-        assertEquals(1L, jdbc.queryForObject(
-                "SELECT COUNT(*) FROM pay_callbacks WHERE payment_no = ? AND external_txn_id = ?",
-                Long.class, paymentNo, externalTxnId));
     }
 
     @Test

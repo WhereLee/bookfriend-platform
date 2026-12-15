@@ -1,8 +1,10 @@
 package com.bookfriend.foundation.payment.service;
 
 import com.bookfriend.foundation.common.audit.AuditService;
+import com.bookfriend.foundation.common.idempotency.LegacyHashPolicy;
 import com.bookfriend.foundation.common.idempotency.RequestFingerprint;
 import com.bookfriend.foundation.common.outbox.OutboxWriter;
+import com.bookfriend.foundation.common.tx.DeadlockRetryTemplate;
 import com.bookfriend.foundation.order.domain.Order;
 import com.bookfriend.foundation.order.domain.OrderStatus;
 import com.bookfriend.foundation.order.service.OrderExceptions;
@@ -22,12 +24,14 @@ import java.util.Objects;
 import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
 
 @Service
 public class PaymentService {
 
     private static final int MAX_PAGE_SIZE = 100;
+    private static final int STALE_BATCH = 200;
+    private static final int STALE_MAX_BATCHES = 100;
 
     private final PaymentMapper payments;
     private final PaymentCallbackMapper callbacks;
@@ -37,12 +41,15 @@ public class PaymentService {
     private final OutboxWriter outbox;
     private final AuditService audit;
     private final MeterRegistry metrics;
+    private final LegacyHashPolicy legacyHashPolicy;
+    private final DeadlockRetryTemplate retry;
     private final Clock clock;
 
     public PaymentService(PaymentMapper payments, PaymentCallbackMapper callbacks,
                           RefundService refunds, OrderService orders, WalletService wallet,
                           OutboxWriter outbox, AuditService audit, MeterRegistry metrics,
-                          Clock clock) {
+                          LegacyHashPolicy legacyHashPolicy,
+                          PlatformTransactionManager transactionManager, Clock clock) {
         this.payments = payments;
         this.callbacks = callbacks;
         this.refunds = refunds;
@@ -51,24 +58,31 @@ public class PaymentService {
         this.outbox = outbox;
         this.audit = audit;
         this.metrics = metrics;
+        this.legacyHashPolicy = legacyHashPolicy;
+        this.retry = new DeadlockRetryTemplate(transactionManager, 3,
+                (operation, error) -> metrics.counter("trade_deadlock_retry_total",
+                        "operation", operation).increment());
         this.clock = clock;
     }
 
-    @Transactional
     public Payment pay(long userId, long orderId, String idempotencyKey) {
+        return retry.execute("payment.pay", () -> doPay(userId, orderId, idempotencyKey));
+    }
+
+    private Payment doPay(long userId, long orderId, String idempotencyKey) {
         String key = requireKey(idempotencyKey);
         String requestHash = RequestFingerprint.of("payment.pay", orderId);
+        LocalDateTime now = LocalDateTime.now(clock);
         Payment existing = payments.findByUserAndKey(userId, key);
         if (existing != null) {
-            verifyPaymentReplay(existing, orderId, requestHash);
-            return completeExistingPayment(userId, existing);
+            verifyPaymentReplay(existing, orderId, requestHash, now);
+            return completeExistingPayment(userId, existing, now);
         }
-        LocalDateTime now = LocalDateTime.now(clock);
         Order order = lockPayableOrder(userId, orderId);
         Payment raced = payments.findForShareByUserAndKey(userId, key);
         if (raced != null) {
-            verifyPaymentReplay(raced, orderId, requestHash);
-            return completeExistingPayment(userId, raced);
+            verifyPaymentReplay(raced, orderId, requestHash, now);
+            return completeExistingPayment(userId, raced, now);
         }
         requireNoActivePayment(order.id());
         Payment intent = insertIntent(order, userId, key, requestHash, now);
@@ -80,28 +94,43 @@ public class PaymentService {
         return intent;
     }
 
-    @Transactional
     public Payment createIntent(long userId, long orderId, String idempotencyKey) {
+        return retry.execute("payment.createIntent",
+                () -> doCreateIntent(userId, orderId, idempotencyKey));
+    }
+
+    private Payment doCreateIntent(long userId, long orderId, String idempotencyKey) {
         String key = requireKey(idempotencyKey);
         String requestHash = RequestFingerprint.of("payment.intent", orderId);
+        LocalDateTime now = LocalDateTime.now(clock);
         Payment existing = payments.findByUserAndKey(userId, key);
         if (existing != null) {
-            verifyPaymentReplay(existing, orderId, requestHash);
+            verifyPaymentReplay(existing, orderId, requestHash, now);
             return existing;
         }
-        LocalDateTime now = LocalDateTime.now(clock);
         Order order = lockPayableOrder(userId, orderId);
         Payment raced = payments.findForShareByUserAndKey(userId, key);
         if (raced != null) {
-            verifyPaymentReplay(raced, orderId, requestHash);
+            verifyPaymentReplay(raced, orderId, requestHash, now);
             return raced;
         }
         requireNoActivePayment(order.id());
         return insertIntent(order, userId, key, requestHash, now);
     }
 
-    @Transactional
     public Payment confirmMock(long userId, String paymentNo) {
+        return retry.execute("payment.confirmMock", () -> doConfirmMock(userId, paymentNo));
+    }
+
+    private Payment doConfirmMock(long userId, String paymentNo) {
+        Payment snapshot = payments.findByPaymentNo(paymentNo);
+        if (snapshot == null || snapshot.userId() != userId) {
+            throw new PaymentExceptions.PaymentNotFoundException();
+        }
+        Order order = orders.lockById(snapshot.orderId());
+        if (order == null || order.userId() != userId) {
+            throw new OrderExceptions.OrderNotFoundException("订单不存在");
+        }
         Payment locked = payments.lockByPaymentNo(paymentNo);
         if (locked == null || locked.userId() != userId) {
             throw new PaymentExceptions.PaymentNotFoundException();
@@ -112,22 +141,23 @@ public class PaymentService {
         if (locked.status() != PaymentStatus.INITIATED && locked.status() != PaymentStatus.PAYING) {
             throw new PaymentExceptions.PaymentConflictException("支付单状态不允许支付");
         }
-        Order order = orders.lockById(locked.orderId());
-        if (order == null || order.userId() != userId) {
-            throw new OrderExceptions.OrderNotFoundException("订单不存在");
-        }
+        LocalDateTime now = LocalDateTime.now(clock);
         if (locked.status() == PaymentStatus.INITIATED) {
-            LocalDateTime now = LocalDateTime.now(clock);
             payments.markPaying(locked.id(), now);
             locked = payments.lockByPaymentNo(paymentNo);
         }
-        LocalDateTime now = LocalDateTime.now(clock);
         Applied applied = applySuccess(order, locked, "MOCK-" + UUID.randomUUID(), now);
         return applied.payment();
     }
 
-    @Transactional
-    public CallbackResult applyCallback(CallbackCommand command, String payloadSha256, String signature) {
+    public CallbackResult applyCallback(CallbackCommand command, String payloadSha256,
+                                        String signature) {
+        return retry.execute("payment.callback",
+                () -> doApplyCallback(command, payloadSha256, signature));
+    }
+
+    private CallbackResult doApplyCallback(CallbackCommand command, String payloadSha256,
+                                           String signature) {
         validateCallback(command, payloadSha256);
         String status = command.status().trim().toUpperCase(java.util.Locale.ROOT);
         if (!"SUCCESS".equals(status) && !"FAILED".equals(status)) {
@@ -150,7 +180,7 @@ public class PaymentService {
             throw new PaymentExceptions.PaymentConflictException("回调内容与已接收记录不一致");
         }
         if (callback.applied()) {
-            Payment current = payments.lockByPaymentNo(command.paymentNo());
+            Payment current = payments.findByPaymentNo(command.paymentNo());
             metrics.counter("payment_callback_duplicate_total").increment();
             return new CallbackResult(current == null ? existingPayment : current, true, false,
                     null);
@@ -158,9 +188,16 @@ public class PaymentService {
         if (existingPayment.amountCents() != command.amountCents()) {
             throw new PaymentExceptions.PaymentConflictException("回调金额不一致");
         }
+        Order order = orders.lockById(existingPayment.orderId());
+        if (order == null) {
+            throw new OrderExceptions.OrderNotFoundException("订单不存在");
+        }
         Payment locked = payments.lockByPaymentNo(command.paymentNo());
         if (locked == null) {
             throw new PaymentExceptions.PaymentNotFoundException();
+        }
+        if (locked.orderId() != order.id()) {
+            throw new PaymentExceptions.PaymentConflictException("支付单订单归属不一致");
         }
         if (locked.status() == PaymentStatus.SUCCEEDED) {
             if (!Objects.equals(locked.externalTxnId(), command.externalTxnId())) {
@@ -179,8 +216,8 @@ public class PaymentService {
                 markApplied(callback.id(), now);
                 outbox.append("payment", locked.id(), "payment.failed",
                         "{\"paymentNo\":\"" + locked.paymentNo() + "\",\"orderId\":"
-                                + existingPayment.orderId() + "}", now);
-                audit.append("SYSTEM", 0, "PAYMENT_FAILED", "order", existingPayment.orderId(),
+                                + order.id() + "}", now);
+                audit.append("SYSTEM", 0, "PAYMENT_FAILED", "order", order.id(),
                         "{\"paymentNo\":\"" + locked.paymentNo() + "\"}");
                 metrics.counter("payment_callback_failed_total").increment();
                 return new CallbackResult(payments.findByPaymentNo(locked.paymentNo()), false,
@@ -189,10 +226,6 @@ public class PaymentService {
             markApplied(callback.id(), now);
             metrics.counter("payment_callback_duplicate_total").increment();
             return new CallbackResult(locked, true, false, null);
-        }
-        Order order = orders.lockById(existingPayment.orderId());
-        if (order == null) {
-            throw new OrderExceptions.OrderNotFoundException("订单不存在");
         }
         Applied applied;
         try {
@@ -224,14 +257,32 @@ public class PaymentService {
         return trimmed.length() > 500 ? trimmed.substring(0, 500) : trimmed;
     }
 
-    @Transactional
     public int closeStalePayments(int timeoutMinutes) {
         if (timeoutMinutes < 0) {
             throw new IllegalArgumentException("timeoutMinutes 不能小于 0");
         }
         LocalDateTime now = LocalDateTime.now(clock);
-        int expired = payments.expireStale(now.minusMinutes(timeoutMinutes), now);
-        int closed = payments.closeForNonPendingOrders(now);
+        LocalDateTime cutoff = now.minusMinutes(timeoutMinutes);
+        int expired = 0;
+        int closed = 0;
+        for (int batch = 0; batch < STALE_MAX_BATCHES; batch++) {
+            List<Long> ids = payments.findStaleCandidateIds(cutoff, STALE_BATCH);
+            if (ids.isEmpty()) {
+                break;
+            }
+            for (Long id : ids) {
+                int outcome = retry.execute("payment.closeStale",
+                        () -> closeStaleCandidate(id, cutoff, now));
+                if (outcome == 1) {
+                    expired++;
+                } else if (outcome == 2) {
+                    closed++;
+                }
+            }
+            if (ids.size() < STALE_BATCH) {
+                break;
+            }
+        }
         if (expired > 0) {
             metrics.counter("payment_expired_total").increment(expired);
         }
@@ -239,6 +290,38 @@ public class PaymentService {
             metrics.counter("payment_closed_total").increment(closed);
         }
         return expired + closed;
+    }
+
+    private int closeStaleCandidate(long paymentId, LocalDateTime cutoff, LocalDateTime now) {
+        Payment snapshot = payments.findById(paymentId);
+        if (snapshot == null || !isActive(snapshot.status())) {
+            return 0;
+        }
+        Order order = orders.lockById(snapshot.orderId());
+        if (order == null) {
+            return 0;
+        }
+        Payment locked = payments.lockById(paymentId);
+        if (locked == null || !isActive(locked.status())) {
+            return 0;
+        }
+        if (locked.createdAt() != null && locked.createdAt().isBefore(cutoff)) {
+            if (payments.markExpiredIfStale(paymentId, cutoff, now) == 0) {
+                return 0;
+            }
+            return 1;
+        }
+        if (order.status() != OrderStatus.PENDING_PAYMENT) {
+            if (payments.markClosedIfActive(paymentId, now) == 0) {
+                return 0;
+            }
+            return 2;
+        }
+        return 0;
+    }
+
+    private static boolean isActive(PaymentStatus status) {
+        return status == PaymentStatus.INITIATED || status == PaymentStatus.PAYING;
     }
 
     public Payment getOwned(long userId, String paymentNo) {
@@ -282,34 +365,45 @@ public class PaymentService {
                 normalizedStatus, safeSize, (long) safePage * safeSize), safePage, safeSize, total);
     }
 
-    private Payment completeExistingPayment(long userId, Payment existing) {
-        if (existing.status() != PaymentStatus.INITIATED
-                && existing.status() != PaymentStatus.PAYING) {
+    private Payment completeExistingPayment(long userId, Payment existing, LocalDateTime now) {
+        if (!isActive(existing.status())) {
             return existing;
+        }
+        Order order = orders.lockById(existing.orderId());
+        if (order == null || order.userId() != userId) {
+            throw new OrderExceptions.OrderNotFoundException("订单不存在");
         }
         Payment locked = payments.lockByPaymentNo(existing.paymentNo());
         if (locked == null || locked.userId() != userId) {
             throw new PaymentExceptions.PaymentNotFoundException();
         }
-        if (locked.status() != PaymentStatus.INITIATED
-                && locked.status() != PaymentStatus.PAYING) {
+        if (!isActive(locked.status())) {
             return locked;
         }
-        Order order = orders.lockById(locked.orderId());
-        if (order == null || order.userId() != userId) {
-            throw new OrderExceptions.OrderNotFoundException("订单不存在");
-        }
-        return applySuccess(order, locked, "MOCK-" + UUID.randomUUID(),
-                LocalDateTime.now(clock)).payment();
+        return applySuccess(order, locked, "MOCK-" + UUID.randomUUID(), now).payment();
     }
 
-    private static void verifyPaymentReplay(Payment existing, long orderId, String requestHash) {
+    private void verifyPaymentReplay(Payment existing, long orderId, String requestHash,
+                                     LocalDateTime now) {
         if (existing.orderId() != orderId) {
             throw new PaymentExceptions.PaymentConflictException("幂等键已用于其他订单");
         }
-        if (existing.requestHash() != null && !existing.requestHash().equals(requestHash)) {
-            throw new PaymentExceptions.PaymentConflictException("幂等键请求参数不一致");
+        verifyStoredHash(existing.requestHash(), requestHash, now, "payment");
+    }
+
+    private void verifyStoredHash(String storedHash, String requestHash, LocalDateTime now,
+                                  String resource) {
+        if (storedHash != null) {
+            if (!storedHash.equals(requestHash)) {
+                throw new PaymentExceptions.PaymentConflictException("幂等键请求参数不一致");
+            }
+            return;
         }
+        if (!legacyHashPolicy.allowsNullHash(now)) {
+            throw new PaymentExceptions.PaymentConflictException(
+                    "旧幂等记录已超过兼容截止时间，请更换 Idempotency-Key");
+        }
+        metrics.counter("idempotency_legacy_null_replay_total", "resource", resource).increment();
     }
 
     private void requireNoActivePayment(long orderId) {
@@ -339,7 +433,7 @@ public class PaymentService {
         } catch (DuplicateKeyException error) {
             Payment raced = payments.findForShareByUserAndKey(userId, key);
             if (raced != null) {
-                verifyPaymentReplay(raced, order.id(), requestHash);
+                verifyPaymentReplay(raced, order.id(), requestHash, now);
                 return raced;
             }
             Payment active = payments.findActiveByOrderForShare(order.id());
@@ -365,8 +459,7 @@ public class PaymentService {
         if (externalTxnId == null || externalTxnId.isBlank()) {
             throw new PaymentExceptions.PaymentConflictException("缺少支付流水号");
         }
-        boolean active = lockedPayment.status() == PaymentStatus.INITIATED
-                || lockedPayment.status() == PaymentStatus.PAYING;
+        boolean active = isActive(lockedPayment.status());
         int updated = active
                 ? payments.markSucceeded(lockedPayment.id(), externalTxnId, now)
                 : payments.markLateSucceeded(lockedPayment.id(), externalTxnId, now);

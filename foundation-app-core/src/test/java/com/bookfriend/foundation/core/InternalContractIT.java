@@ -29,6 +29,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -79,6 +80,9 @@ class InternalContractIT {
     @Autowired
     private Clock clock;
 
+    @Autowired
+    private JdbcTemplate jdbc;
+
     @Test
     void internalContracts() throws Exception {
         String alice = register("alice");
@@ -95,9 +99,16 @@ class InternalContractIT {
                 .andExpect(jsonPath("$.reserved_credits").value(500))
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
         String reservationNo = JsonPath.read(reserved, "$.reservation_no");
+        assertEquals(1L, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM common_internal_nonces WHERE nonce = ?", Long.class, nonce));
+        assertTrue(jdbc.queryForObject(
+                "SELECT expires_at > created_at FROM common_internal_nonces WHERE nonce = ?",
+                Boolean.class, nonce));
 
         mvc.perform(signedWith(HttpMethod.POST, "/internal/quota/reservations", reserveBody, ts, nonce))
                 .andExpect(status().isUnauthorized());
+        assertEquals(1L, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM common_internal_nonces WHERE nonce = ?", Long.class, nonce));
         mvc.perform(signedWith(HttpMethod.POST, "/internal/quota/reservations", reserveBody,
                         Long.toString(Instant.now().getEpochSecond() - 1000), UUID.randomUUID().toString()))
                 .andExpect(status().isUnauthorized());

@@ -2,7 +2,6 @@ package com.bookfriend.foundation.payment.persistence;
 
 import com.bookfriend.foundation.payment.domain.PaymentCallbackRecord;
 import java.time.LocalDateTime;
-import java.util.List;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -19,7 +18,7 @@ public interface PaymentCallbackMapper {
             VALUES
                 (#{paymentNo}, #{externalTxnId}, #{payloadSha256}, #{signature}, #{receivedAt},
                  #{applied}, #{amountCents}, #{callbackStatus}, #{reason})
-            ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)
+            ON DUPLICATE KEY UPDATE pay_callbacks.updated_at = pay_callbacks.updated_at
             """)
     int claim(@Param("paymentNo") String paymentNo,
               @Param("externalTxnId") String externalTxnId,
@@ -49,17 +48,4 @@ public interface PaymentCallbackMapper {
             WHERE id = #{id} AND applied = FALSE
             """)
     int markApplied(@Param("id") long id, @Param("now") LocalDateTime now);
-
-    @Select("""
-            SELECT id, payment_no AS paymentNo, external_txn_id AS externalTxnId,
-                   payload_sha256 AS payloadSha256, signature, received_at AS receivedAt,
-                   applied, amount_cents AS amountCents, callback_status AS callbackStatus,
-                   reason
-            FROM pay_callbacks
-            WHERE applied = FALSE AND received_at < #{cutoff}
-              AND amount_cents IS NOT NULL AND callback_status IS NOT NULL
-            ORDER BY id LIMIT #{limit}
-            """)
-    List<PaymentCallbackRecord> findUnappliedBefore(@Param("cutoff") LocalDateTime cutoff,
-                                                    @Param("limit") int limit);
 }

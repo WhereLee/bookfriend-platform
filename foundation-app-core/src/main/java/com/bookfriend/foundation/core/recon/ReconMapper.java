@@ -139,12 +139,21 @@ public interface ReconMapper {
     @Select("""
             SELECT COUNT(*) FROM qt_reservations r
             LEFT JOIN qt_usages u ON u.reservation_no = r.reservation_no
-            WHERE r.status = 'SETTLED'
-              AND (u.id IS NULL
-                   OR u.actual_credits <> r.actual_credits
-                   OR u.unbilled_credits <> r.unbilled_credits)
+            WHERE (r.status = 'SETTLED' AND u.id IS NULL)
+               OR (u.id IS NOT NULL
+                   AND (u.actual_credits <> r.actual_credits
+                        OR u.unbilled_credits <> r.unbilled_credits))
             """)
     long usageDetailMismatchCount();
+
+    @Select("""
+            SELECT COUNT(*) FROM qt_reservations r
+            LEFT JOIN qt_usages u ON u.reservation_no = r.reservation_no
+            WHERE r.status IN ('EXPIRED','RELEASED') AND u.id IS NULL
+              AND r.settled_at IS NOT NULL AND r.settled_at < #{cutoff}
+            """)
+    long expiredUnreportedReservationCount(
+            @Param("cutoff") java.time.LocalDateTime cutoff);
 
     @Select("""
             SELECT COUNT(*) FROM (

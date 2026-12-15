@@ -144,6 +144,86 @@ class ReconFlowIT {
     }
 
     @Test
+    void concurrentDailyRunsOnlyOnceAcrossInstances() throws Exception {
+        Long before = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM recon_reports WHERE scope = 'daily'", Long.class);
+        java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(2);
+        java.util.concurrent.CountDownLatch ready = new java.util.concurrent.CountDownLatch(2);
+        java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+        java.util.List<java.util.concurrent.Future<?>> futures = new java.util.ArrayList<>();
+        try {
+            for (int index = 0; index < 2; index++) {
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    go.await();
+                    recon.daily();
+                    return null;
+                }));
+            }
+            assertTrue(ready.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            go.countDown();
+            for (java.util.concurrent.Future<?> future : futures) {
+                future.get(20, java.util.concurrent.TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        Long after = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM recon_reports WHERE scope = 'daily'", Long.class);
+        assertEquals(before + 1, after);
+    }
+
+    @Test
+    void reconDetectsTamperedLateUsageOnExpiredReservation() {
+        User user = accounts.register("reconlate", "Password123", "reconlate");
+        LocalDateTime now = LocalDateTime.now(clock);
+        wallet.issueOrderCredits(user.id(), 8831, 100, now);
+        var reservation = quota.reserve(user.id(), "s-recon-late", "m-1", "chat", 80);
+        jdbc.update("UPDATE qt_reservations SET expires_at = ? WHERE reservation_no = ?",
+                now.minusMinutes(1), reservation.reservationNo());
+        quota.expireExpired(now);
+        var settled = quota.settle(user.id(), new QuotaService.UsageCommand(
+                reservation.reservationNo(), "SUCCESS", 8000, 0, 0, 0, 0, 1, 0, 0,
+                "chat", now, null, null));
+        assertEquals("EXPIRED", settled.status());
+        assertEquals(8, settled.actualCredits());
+        ReconService.Report before = recon.run("test");
+        assertTrue(before.diffJson().contains("\"name\":\"usageDetailConsistency\",\"ok\":true"));
+        try {
+            jdbc.update("UPDATE qt_usages SET actual_credits = actual_credits + 1 WHERE reservation_no = ?",
+                    reservation.reservationNo());
+            ReconService.Report report = recon.run("test");
+            assertTrue(report.diffJson().contains("\"name\":\"usageDetailConsistency\",\"ok\":false"));
+        } finally {
+            jdbc.update("UPDATE qt_usages SET actual_credits = actual_credits - 1 WHERE reservation_no = ?",
+                    reservation.reservationNo());
+        }
+    }
+
+    @Test
+    void reconDetectsExpiredReservationWithoutReportedUsageAfterGrace() {
+        User user = accounts.register("reconunreported", "Password123", "reconunreported");
+        LocalDateTime now = LocalDateTime.now(clock);
+        wallet.issueOrderCredits(user.id(), 8832, 100, now);
+        var reservation = quota.reserve(user.id(), "s-recon-unreported", "m-1", "chat", 10);
+        try {
+            jdbc.update("UPDATE qt_reservations SET expires_at = ? WHERE reservation_no = ?",
+                    now.minusMinutes(1), reservation.reservationNo());
+            quota.expireExpired(now);
+            jdbc.update("UPDATE qt_reservations SET settled_at = ? WHERE reservation_no = ?",
+                    now.minusMinutes(11), reservation.reservationNo());
+            ReconService.Report report = recon.run("test");
+            assertEquals("MISMATCH", report.status());
+            assertTrue(report.diffJson().contains(
+                    "\"name\":\"expiredUnreportedReservations\",\"ok\":false"));
+        } finally {
+            jdbc.update("DELETE FROM qt_reservations WHERE reservation_no = ?",
+                    reservation.reservationNo());
+        }
+    }
+
+    @Test
     void reconDetectsUsageDetailMismatch() {
         User user = accounts.register("reconusage", "Password123", "reconusage");
         LocalDateTime now = LocalDateTime.now(clock);

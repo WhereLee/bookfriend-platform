@@ -1,0 +1,293 @@
+package com.bookfriend.foundation.core;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.bookfriend.foundation.account.domain.User;
+import com.bookfriend.foundation.account.service.AccountService;
+import com.bookfriend.foundation.catalog.domain.Product;
+import com.bookfriend.foundation.catalog.service.ProductService;
+import com.bookfriend.foundation.order.domain.Order;
+import com.bookfriend.foundation.order.domain.OrderStatus;
+import com.bookfriend.foundation.order.service.OrderService;
+import com.bookfriend.foundation.payment.domain.Payment;
+import com.bookfriend.foundation.payment.domain.Refund;
+import com.bookfriend.foundation.payment.domain.RefundStatus;
+import com.bookfriend.foundation.payment.service.FulfillmentService;
+import com.bookfriend.foundation.payment.service.PaymentExceptions;
+import com.bookfriend.foundation.payment.service.PaymentService;
+import com.bookfriend.foundation.payment.service.RefundService;
+import com.bookfriend.foundation.quota.domain.Reservation;
+import com.bookfriend.foundation.quota.persistence.QuotaMapper;
+import com.bookfriend.foundation.quota.service.QuotaExceptions;
+import com.bookfriend.foundation.quota.service.QuotaService;
+import com.bookfriend.foundation.wallet.domain.CreditLot;
+import com.bookfriend.foundation.wallet.persistence.PayLedgerMapper;
+import com.bookfriend.foundation.wallet.persistence.TokenLedgerMapper;
+import com.bookfriend.foundation.wallet.service.WalletService;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@Testcontainers
+class P0HardeningFlowIT {
+
+    static final Path UPLOAD_DIR;
+
+    static {
+        try {
+            UPLOAD_DIR = Files.createTempDirectory("bookfriend-p0-uploads-");
+        } catch (IOException error) {
+            throw new ExceptionInInitializerError(error);
+        }
+    }
+
+    @Container
+    static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.13");
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) {
+        RedisTestSupport.register(registry);
+        registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
+        registry.add("spring.datasource.username", MYSQL::getUsername);
+        registry.add("spring.datasource.password", MYSQL::getPassword);
+        registry.add("bookfriend.uploads.dir", UPLOAD_DIR::toString);
+    }
+
+    @Autowired
+    private AccountService accounts;
+
+    @Autowired
+    private ProductService products;
+
+    @Autowired
+    private OrderService orders;
+
+    @Autowired
+    private PaymentService paymentService;
+
+    @Autowired
+    private RefundService refundService;
+
+    @Autowired
+    private FulfillmentService fulfillment;
+
+    @Autowired
+    private QuotaService quota;
+
+    @Autowired
+    private QuotaMapper quotaMapper;
+
+    @Autowired
+    private WalletService wallet;
+
+    @Autowired
+    private PayLedgerMapper payLedger;
+
+    @Autowired
+    private TokenLedgerMapper tokenLedger;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @Autowired
+    private Clock clock;
+
+    @Test
+    void createIntentAndConfirmMockConcurrentlyNeverDeadlocksOrDuplicatesActivePayments()
+            throws Exception {
+        User user = accounts.register("p0payuser", "Password123", "p0payuser");
+        Product pack = products.create("p0-pay-pack", "P0 支付并发包", 100, 1000);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            for (int round = 0; round < 25; round++) {
+                Order order = orders.create(user.id(), pack.id(), 1, "p0-order-" + round);
+                Payment intent = paymentService.createIntent(user.id(), order.id(),
+                        "p0-intent-" + round);
+                CountDownLatch ready = new CountDownLatch(2);
+                CountDownLatch go = new CountDownLatch(1);
+                final int currentRound = round;
+                Future<Object> competingIntent = pool.submit(() -> {
+                    ready.countDown();
+                    go.await();
+                    try {
+                        return paymentService.createIntent(user.id(), order.id(),
+                                "p0-conflict-" + currentRound);
+                    } catch (PaymentExceptions.PaymentConflictException expected) {
+                        return "conflict";
+                    } catch (RuntimeException error) {
+                        return error;
+                    }
+                });
+                Future<Payment> confirmation = pool.submit(() -> {
+                    ready.countDown();
+                    go.await();
+                    return paymentService.confirmMock(user.id(), intent.paymentNo());
+                });
+                assertTrue(ready.await(5, TimeUnit.SECONDS));
+                go.countDown();
+
+                Object competingResult = competingIntent.get(20, TimeUnit.SECONDS);
+                assertTrue(!(competingResult instanceof RuntimeException),
+                        () -> "unexpected createIntent failure: " + competingResult);
+                Payment paid = confirmation.get(20, TimeUnit.SECONDS);
+                assertEquals("SUCCEEDED", paid.status().name());
+                assertEquals(OrderStatus.PAID, orders.get(order.id()).status());
+                assertEquals(1L, jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM pay_payments WHERE order_id = ?",
+                        Long.class, order.id()));
+                assertEquals(0L, jdbc.queryForObject("""
+                        SELECT COUNT(*) FROM pay_payments
+                        WHERE order_id = ? AND status IN ('INITIATED','PAYING')
+                        """, Long.class, order.id()));
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void expiredReservationBlocksRefundUntilUsageReportedAndLateUsageIsBilled() {
+        User user = accounts.register("p0refunduser", "Password123", "p0refunduser");
+        Product pack = products.create("p0-refund-pack", "P0 退款套利包", 100, 1000);
+        Order order = orders.create(user.id(), pack.id(), 1, "p0-refund-order");
+        paymentService.pay(user.id(), order.id(), "p0-refund-pay");
+        awaitFulfilled(order.id());
+        LocalDateTime now = LocalDateTime.now(clock);
+
+        Reservation reservation = quota.reserve(user.id(), "p0-session", "p0-msg", "chat", 80);
+        assertEquals(80, reservation.reservedCredits());
+        assertEquals(20, wallet.account(user.id()).availableCredits());
+        assertEquals(80, wallet.account(user.id()).frozenCredits());
+
+        jdbc.update("UPDATE qt_reservations SET expires_at = ? WHERE reservation_no = ?",
+                now.minusMinutes(1), reservation.reservationNo());
+        assertTrue(quota.expireExpired(now) >= 1);
+        assertEquals("EXPIRED", quota.get(reservation.reservationNo()).status());
+        assertEquals(100, wallet.account(user.id()).availableCredits());
+        assertEquals(0, wallet.account(user.id()).frozenCredits());
+
+        PaymentExceptions.RefundNotAllowedException blocked = assertThrows(
+                PaymentExceptions.RefundNotAllowedException.class,
+                () -> refundService.refund(user.id(), order.id(), null, "过期套利", "p0-refund-1"));
+        assertTrue(blocked.getMessage().contains("额度预留"));
+        assertEquals(0L, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM pay_refunds WHERE order_id = ?", Long.class, order.id()));
+        assertEquals(0L, jdbc.queryForObject(
+                "SELECT refunded_cents FROM pay_payments WHERE order_id = ?",
+                Long.class, order.id()));
+
+        var settled = quota.settle(user.id(), new QuotaService.UsageCommand(
+                reservation.reservationNo(), "SUCCESS", 80_000, 0, 0, 0, 0, 1, 0, 0,
+                "chat", now, null, null));
+        assertEquals("EXPIRED", settled.status());
+        assertEquals(80, settled.actualCredits());
+        assertEquals(0, settled.unbilledCredits());
+        assertTrue(settled.charged());
+        assertEquals(20, wallet.account(user.id()).availableCredits());
+        Reservation late = quota.get(reservation.reservationNo());
+        assertEquals("EXPIRED", late.status());
+        assertEquals(80, late.actualCredits());
+        assertEquals(0, late.unbilledCredits());
+        var usage = jdbc.queryForMap("""
+                SELECT actual_credits, unbilled_credits FROM qt_usages
+                WHERE reservation_no = ?
+                """, reservation.reservationNo());
+        assertEquals(80L, ((Number) usage.get("actual_credits")).longValue());
+        assertEquals(0L, ((Number) usage.get("unbilled_credits")).longValue());
+
+        assertThrows(PaymentExceptions.RefundNotAllowedException.class,
+                () -> refundService.refund(user.id(), order.id(), 1000L, "超额退款", "p0-refund-2"));
+        Refund refund = refundService.refund(user.id(), order.id(), null, "可退部分", "p0-refund-3");
+        assertEquals(RefundStatus.SUCCEEDED, refund.status());
+        assertEquals(200L, refund.amountCents());
+        CreditLot lot = wallet.lotByOrder(order.id());
+        assertNotNull(lot);
+        assertEquals(80L, lot.consumedCredits());
+        assertEquals(20L, lot.refundedCredits());
+        assertEquals(0L, lot.remaining());
+        assertEquals("REFUNDED", lot.status());
+        assertEquals(OrderStatus.FULFILLED, orders.get(order.id()).status());
+        assertEquals(200L, jdbc.queryForObject(
+                "SELECT refunded_cents FROM pay_payments WHERE order_id = ?",
+                Long.class, order.id()));
+        assertEquals(0, wallet.account(user.id()).availableCredits());
+        assertEquals(0L, payLedger.imbalance());
+        assertEquals(0L, tokenLedger.imbalance());
+    }
+
+    @Test
+    void renewLeaseRechecksExpiryAndRejectsTerminalAndUnboundedRenewals() {
+        User user = accounts.register("p0leaseuser", "Password123", "p0leaseuser");
+        LocalDateTime now = LocalDateTime.now(clock);
+        assertTrue(wallet.issueOrderCredits(user.id(), 99101, 1000, now));
+        Reservation reservation = quota.reserve(user.id(), "p0-lease", "m-1", "chat", 50);
+        jdbc.update("UPDATE qt_reservations SET expires_at = ? WHERE reservation_no = ?",
+                now.minusMinutes(1), reservation.reservationNo());
+        assertTrue(quotaMapper.findExpired(now, 100).stream()
+                .anyMatch(candidate -> candidate.reservationNo().equals(reservation.reservationNo())));
+
+        Reservation renewed = quota.renewLease(reservation.reservationNo());
+        assertEquals("RESERVED", renewed.status());
+        assertEquals(1, renewed.renewCount());
+        assertEquals(0, quotaMapper.markExpiredIfDue(reservation.reservationNo(), now));
+        assertEquals("RESERVED", quota.get(reservation.reservationNo()).status());
+        assertEquals(50, wallet.account(user.id()).frozenCredits());
+
+        for (int count = 1; count < 8; count++) {
+            assertEquals("RESERVED", quota.renewLease(reservation.reservationNo()).status());
+        }
+        assertEquals(8, quota.get(reservation.reservationNo()).renewCount());
+        QuotaExceptions.QuotaConflictException capped = assertThrows(
+                QuotaExceptions.QuotaConflictException.class,
+                () -> quota.renewLease(reservation.reservationNo()));
+        assertTrue(capped.getMessage().contains("上限"));
+        assertEquals("RESERVED", quota.release(reservation.reservationNo()).status());
+        assertThrows(QuotaExceptions.QuotaConflictException.class,
+                () -> quota.renewLease(reservation.reservationNo()));
+        assertEquals("RELEASED", quota.get(reservation.reservationNo()).status());
+        assertEquals(1000, wallet.account(user.id()).availableCredits());
+
+        Reservation expiredMax = quota.reserve(user.id(), "p0-lease", "m-2", "chat", 10);
+        jdbc.update("UPDATE qt_reservations SET max_lease_at = ? WHERE reservation_no = ?",
+                now.minusMinutes(1), expiredMax.reservationNo());
+        assertThrows(QuotaExceptions.QuotaConflictException.class,
+                () -> quota.renewLease(expiredMax.reservationNo()));
+        assertEquals("RESERVED", quota.get(expiredMax.reservationNo()).status());
+        quota.release(expiredMax.reservationNo());
+    }
+
+    private void awaitFulfilled(long orderId) {
+        for (int attempt = 0; attempt < 30; attempt++) {
+            fulfillment.runOnce();
+            if (orders.get(orderId).status() == OrderStatus.FULFILLED) {
+                return;
+            }
+        }
+        assertFalse(true, "order was not fulfilled: " + orderId);
+    }
+}

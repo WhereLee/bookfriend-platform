@@ -75,7 +75,7 @@ class WalletServiceTest {
     void chargeAvailableDuplicateKeyReturnsZeroWithoutConsumingBalance() {
         WalletAccount account = new WalletAccount(1L, 7L, 100, 0, 0);
         when(tokenLedger.countByKey("overage:r1")).thenReturn(0);
-        when(accounts.findByUserId(7L)).thenReturn(account);
+        when(accounts.lockByUserId(7L)).thenReturn(account);
         org.mockito.Mockito.doThrow(new DuplicateKeyException("uk_wlt_token_txns_idem"))
                 .when(tokenLedger).insertTxn(anyString(), anyString(), anyString(), anyLong(),
                         anyLong(), eq("overage:r1"), any());

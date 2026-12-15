@@ -13,6 +13,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.bookfriend.foundation.common.audit.AuditService;
+import com.bookfriend.foundation.common.idempotency.LegacyHashPolicy;
+import com.bookfriend.foundation.common.quota.QuotaSettlementGuard;
 import com.bookfriend.foundation.order.domain.Order;
 import com.bookfriend.foundation.order.domain.OrderItem;
 import com.bookfriend.foundation.order.domain.OrderStatus;
@@ -32,6 +34,8 @@ import java.time.ZoneOffset;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 class RefundServiceTest {
 
@@ -55,7 +59,15 @@ class RefundServiceTest {
         orders = mock(OrderService.class);
         wallet = mock(WalletService.class);
         audit = mock(AuditService.class);
-        service = new RefundService(refunds, payments, orders, wallet, audit, CLOCK, 168);
+        QuotaSettlementGuard quotaGuard = userId -> false;
+        LegacyHashPolicy legacyHashPolicy = new LegacyHashPolicy("2099-01-01T00:00:00");
+        PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
+        when(transactionManager.getTransaction(any()))
+                .thenReturn(new SimpleTransactionStatus());
+        service = new RefundService(refunds, payments, orders, wallet, audit, null,
+                quotaGuard, legacyHashPolicy,
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry(),
+                transactionManager, CLOCK, 168);
     }
 
     @Test
@@ -123,6 +135,23 @@ class RefundServiceTest {
     }
 
     @Test
+    void legacyNullHashReplayIsRejectedAfterGraceCutoff() {
+        Refund existing = refund("k-legacy", 1000L);
+        when(refunds.findByUserAndKey(USER, "k-legacy")).thenReturn(existing);
+        PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
+        when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        RefundService expiredPolicy = new RefundService(refunds, payments, orders, wallet, audit,
+                null, userId -> false, new LegacyHashPolicy("2026-01-01T00:00:00"),
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry(), transactionManager,
+                CLOCK, 168);
+
+        assertThrows(PaymentExceptions.RefundNotAllowedException.class,
+                () -> expiredPolicy.refund(USER, ORDER_ID, null, "重放", "k-legacy"));
+
+        verify(payments, never()).lockById(anyLong());
+    }
+
+    @Test
     void idempotencyKeyBoundToOriginalOrder() {
         Refund existing = new Refund(21L, "REF-1", USER, ORDER_ID + 1, PAYMENT_ID, 1000L,
                 "reason", RefundStatus.SUCCEEDED, "k9", NOW, null, NOW, null);
@@ -186,6 +215,7 @@ class RefundServiceTest {
                 paymentRefundedCents, "MOCK", PaymentStatus.SUCCEEDED, "MOCK-TXN", "p-1",
                 NOW.minusMinutes(1), null, 0, NOW.minusMinutes(2), null);
         when(payments.findSucceededByOrder(ORDER_ID)).thenReturn(payment);
+        when(payments.findSucceededByOrderForShare(ORDER_ID)).thenReturn(payment);
         when(payments.lockById(PAYMENT_ID)).thenReturn(payment);
         when(wallet.lockLotByOrder(ORDER_ID)).thenReturn(null);
     }

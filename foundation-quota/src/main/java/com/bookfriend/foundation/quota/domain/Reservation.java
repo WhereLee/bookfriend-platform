@@ -7,5 +7,7 @@ public record Reservation(long id, String reservationNo, long userId, String ses
                           long actualCredits, long unbilledCredits, String status,
                           String usageJson, String idempotencyKey, LocalDateTime expiresAt,
                           LocalDateTime settledAt, LocalDateTime createdAt,
-                          Long pricingRuleId, String requestHash) {
+                          Long pricingRuleId, String requestHash,
+                          LocalDateTime leaseStartedAt, LocalDateTime maxLeaseAt,
+                          int renewCount) {
 }

@@ -71,3 +71,17 @@ groups:
           severity: warning
         annotations:
           summary: "Kafka messages were routed to the dead letter topic"
+      - alert: QuotaUnbilledGrowing
+        expr: increase(quota_unbilled_total[10m]) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Quota usage was recorded as unbilled in the last 10 minutes"
+      - alert: QuotaExpiredUnreported
+        expr: bookfriend_quota_unreported_expired > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Expired/released reservations remain without reported usage"

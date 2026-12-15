@@ -3,6 +3,7 @@ package com.bookfriend.foundation.order.service;
 import com.bookfriend.foundation.catalog.domain.Product;
 import com.bookfriend.foundation.catalog.service.ProductService;
 import com.bookfriend.foundation.common.audit.AuditService;
+import com.bookfriend.foundation.common.idempotency.LegacyHashPolicy;
 import com.bookfriend.foundation.common.idempotency.RequestFingerprint;
 import com.bookfriend.foundation.common.outbox.OutboxWriter;
 import com.bookfriend.foundation.order.domain.Order;
@@ -27,15 +28,23 @@ public class OrderService {
     private final ProductService products;
     private final OutboxWriter outbox;
     private final AuditService audit;
+    private final LegacyHashPolicy legacyHashPolicy;
     private final Clock clock;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public OrderService(OrderMapper orders, ProductService products, OutboxWriter outbox,
-                        AuditService audit, Clock clock) {
+                        AuditService audit, LegacyHashPolicy legacyHashPolicy, Clock clock) {
         this.orders = orders;
         this.products = products;
         this.outbox = outbox;
         this.audit = audit;
+        this.legacyHashPolicy = legacyHashPolicy;
         this.clock = clock;
+    }
+
+    public OrderService(OrderMapper orders, ProductService products, OutboxWriter outbox,
+                        AuditService audit, Clock clock) {
+        this(orders, products, outbox, audit, new LegacyHashPolicy(""), clock);
     }
 
     @Transactional
@@ -63,15 +72,15 @@ public class OrderService {
         }
         String requestHash = RequestFingerprint.of("order", productId, quantity,
                 amountOverride, expiresAt == null ? null : expiresAt.toString());
+        LocalDateTime now = LocalDateTime.now(clock);
         Order existing = orders.findByUserAndKey(userId, key);
         if (existing != null) {
-            return verifyIdempotentReplay(existing, productId, quantity, requestHash);
+            return verifyIdempotentReplay(existing, productId, quantity, requestHash, now);
         }
         Product product = products.findActive(productId);
         if (product == null) {
             throw new OrderExceptions.ProductUnavailableException("商品不存在或已下架");
         }
-        LocalDateTime now = LocalDateTime.now(clock);
         long amountCents = amountOverride != null ? amountOverride : product.priceCents() * quantity;
         if (amountCents <= 0) {
             throw new OrderExceptions.OrderStateConflictException("订单金额必须为正");
@@ -85,7 +94,7 @@ public class OrderService {
         } catch (DuplicateKeyException error) {
             Order raced = orders.findForShareByUserAndKey(userId, key);
             if (raced != null) {
-                return verifyIdempotentReplay(raced, productId, quantity, requestHash);
+                return verifyIdempotentReplay(raced, productId, quantity, requestHash, now);
             }
             throw new OrderExceptions.OrderStateConflictException("订单号冲突");
         }
@@ -99,13 +108,20 @@ public class OrderService {
         return orders.findByUserAndKey(userId, key);
     }
 
-    private static Order verifyIdempotentReplay(Order existing, long productId, int quantity,
-                                                String requestHash) {
+    private Order verifyIdempotentReplay(Order existing, long productId, int quantity,
+                                         String requestHash, LocalDateTime now) {
         if (existing.productId() != productId || existing.quantity() != quantity) {
             throw new OrderExceptions.OrderStateConflictException("幂等键已用于其他订单");
         }
-        if (existing.requestHash() != null && !existing.requestHash().equals(requestHash)) {
-            throw new OrderExceptions.OrderStateConflictException("幂等键请求参数不一致");
+        if (existing.requestHash() != null) {
+            if (!existing.requestHash().equals(requestHash)) {
+                throw new OrderExceptions.OrderStateConflictException("幂等键请求参数不一致");
+            }
+            return existing;
+        }
+        if (!legacyHashPolicy.allowsNullHash(now)) {
+            throw new OrderExceptions.OrderStateConflictException(
+                    "旧幂等记录已超过兼容截止时间，请更换 Idempotency-Key");
         }
         return existing;
     }

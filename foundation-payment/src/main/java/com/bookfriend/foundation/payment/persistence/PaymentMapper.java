@@ -65,6 +65,13 @@ public interface PaymentMapper {
 
     @Select("SELECT " + COLUMNS + """
              FROM pay_payments
+            WHERE order_id = #{orderId} AND status = 'SUCCEEDED'
+            ORDER BY id ASC LIMIT 1 FOR SHARE
+            """)
+    Payment findSucceededByOrderForShare(long orderId);
+
+    @Select("SELECT " + COLUMNS + """
+             FROM pay_payments
             WHERE order_id = #{orderId} AND status IN ('INITIATED','PAYING')
             ORDER BY id ASC LIMIT 1
             """)
@@ -143,22 +150,34 @@ public interface PaymentMapper {
             """)
     int markFailed(@Param("id") long id, @Param("reason") String reason, @Param("now") LocalDateTime now);
 
+    @Select("""
+            SELECT p.id
+            FROM pay_payments p
+            JOIN ord_orders o ON o.id = p.order_id
+            WHERE p.status IN ('INITIATED','PAYING')
+              AND (p.created_at < #{cutoff} OR o.status <> 'PENDING_PAYMENT')
+            ORDER BY p.id
+            LIMIT #{limit}
+            """)
+    List<Long> findStaleCandidateIds(@Param("cutoff") LocalDateTime cutoff,
+                                     @Param("limit") int limit);
+
     @Update("""
             UPDATE pay_payments
             SET status = 'EXPIRED', failed_reason = 'PAYMENT_TIMEOUT', version = version + 1,
                 updated_at = #{now}
-            WHERE status IN ('INITIATED','PAYING') AND created_at < #{cutoff}
+            WHERE id = #{id} AND status IN ('INITIATED','PAYING') AND created_at < #{cutoff}
             """)
-    int expireStale(@Param("cutoff") LocalDateTime cutoff, @Param("now") LocalDateTime now);
+    int markExpiredIfStale(@Param("id") long id, @Param("cutoff") LocalDateTime cutoff,
+                           @Param("now") LocalDateTime now);
 
     @Update("""
-            UPDATE pay_payments p
-            JOIN ord_orders o ON o.id = p.order_id
-            SET p.status = 'CLOSED', p.failed_reason = 'ORDER_NOT_PAYABLE',
-                p.version = p.version + 1, p.updated_at = #{now}
-            WHERE p.status IN ('INITIATED','PAYING') AND o.status <> 'PENDING_PAYMENT'
+            UPDATE pay_payments
+            SET status = 'CLOSED', failed_reason = 'ORDER_NOT_PAYABLE',
+                version = version + 1, updated_at = #{now}
+            WHERE id = #{id} AND status IN ('INITIATED','PAYING')
             """)
-    int closeForNonPendingOrders(@Param("now") LocalDateTime now);
+    int markClosedIfActive(@Param("id") long id, @Param("now") LocalDateTime now);
 
     @Update("""
             UPDATE pay_payments

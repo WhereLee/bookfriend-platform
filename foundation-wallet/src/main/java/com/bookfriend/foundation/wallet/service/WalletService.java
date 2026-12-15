@@ -140,7 +140,10 @@ public class WalletService {
             return 0;
         }
         ensureAccount(userId, now);
-        WalletAccount account = accounts.findByUserId(userId);
+        WalletAccount account = accounts.lockByUserId(userId);
+        if (account == null) {
+            return 0;
+        }
         long charge = Math.min(amount, account.availableCredits());
         if (charge <= 0) {
             return 0;

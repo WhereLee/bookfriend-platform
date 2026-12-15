@@ -3,6 +3,7 @@ package com.bookfriend.foundation.payment.service;
 import com.bookfriend.foundation.common.audit.AuditService;
 import com.bookfriend.foundation.common.outbox.OutboxEvent;
 import com.bookfriend.foundation.common.outbox.OutboxMapper;
+import com.bookfriend.foundation.common.tx.DeadlockRetryTemplate;
 import com.bookfriend.foundation.order.domain.Order;
 import com.bookfriend.foundation.order.domain.OrderItem;
 import com.bookfriend.foundation.order.domain.OrderStatus;
@@ -21,7 +22,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class FulfillmentService {
@@ -32,7 +32,7 @@ public class FulfillmentService {
     private final OutboxMapper outbox;
     private final OrderService orders;
     private final WalletService wallet;
-    private final TransactionTemplate transaction;
+    private final DeadlockRetryTemplate retry;
     private final MeterRegistry metrics;
     private final Clock clock;
     private final AuditService audit;
@@ -49,7 +49,9 @@ public class FulfillmentService {
         this.outbox = outbox;
         this.orders = orders;
         this.wallet = wallet;
-        this.transaction = new TransactionTemplate(transactionManager);
+        this.retry = new DeadlockRetryTemplate(transactionManager, 3,
+                (operation, error) -> metrics.counter("trade_deadlock_retry_total",
+                        "operation", operation).increment());
         this.metrics = metrics;
         this.clock = clock;
         this.audit = audit;
@@ -96,14 +98,14 @@ public class FulfillmentService {
     }
 
     public void processEvent(OutboxEvent event) {
-        transaction.executeWithoutResult(status -> apply(event));
+        retry.executeWithoutResult("fulfillment", () -> apply(event));
     }
 
     private int processBatch(List<OutboxEvent> due) {
         int processed = 0;
         for (OutboxEvent event : due) {
             try {
-                transaction.executeWithoutResult(status -> apply(event));
+                retry.executeWithoutResult("fulfillment", () -> apply(event));
                 processed++;
             } catch (RuntimeException error) {
                 recordFailure(event, error);
@@ -125,24 +127,33 @@ public class FulfillmentService {
             outbox.markPublished(event.id(), now);
             return;
         }
-        Payment payment = payments.findSucceededByOrder(snapshot.id());
+        Order order = orders.lockById(snapshot.id());
+        if (order == null || order.status() != OrderStatus.PAID) {
+            skip(event, order == null ? "MISSING" : order.status().name());
+            outbox.markPublished(event.id(), now);
+            return;
+        }
+        Payment payment = payments.findSucceededByOrder(order.id());
         if (payment == null) {
             skip(event, "NO_PAYMENT");
             outbox.markPublished(event.id(), now);
             return;
         }
-
         Payment lockedPayment = payments.lockById(payment.id());
-        Order order = orders.lockById(snapshot.id());
-        if (order == null || order.status() != OrderStatus.PAID) {
-            skip(event, order == null ? "MISSING" : order.status().name());
-        } else if (lockedPayment != null && lockedPayment.refundedCents() > 0) {
+        if (lockedPayment == null) {
+            skip(event, "NO_PAYMENT");
+            outbox.markPublished(event.id(), now);
+            return;
+        }
+        if (lockedPayment.refundedCents() > 0) {
             skip(event, "REFUND_STARTED");
         } else if (!orders.markFulfilled(order.id())) {
             skip(event, "CLAIM_LOST");
         } else {
             OrderItem item = orders.item(order.id());
             long credits = item.tokenAmount() * order.quantity();
+            wallet.ensureAccount(order.userId(), now);
+            wallet.lockAccount(order.userId());
             wallet.issueOrderCredits(order.userId(), order.id(), credits, now);
             metrics.counter("order_fulfilled_total").increment();
         }

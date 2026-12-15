@@ -3,6 +3,10 @@ package com.bookfriend.foundation.core.internal;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.bookfriend.foundation.common.HmacSigner;
+import java.time.Instant;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -94,6 +98,54 @@ class InternalHmacFilterProfileTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("BOOKFRIEND_INTERNAL_AUTH_SECRET")
                 .hasMessageContaining("dev-secret");
+    }
+
+    @Test
+    void nonceStoreFailuresReturnServiceUnavailableInsteadOfPassingRequest() throws Exception {
+        String secret = "prod-secret-0123456789abcdef0123456789abcdef";
+        InternalHmacFilter filter = new InternalHmacFilter(secret, env("prod"), nonce -> {
+            throw new IllegalStateException("nonce db unavailable");
+        });
+        String timestamp = Long.toString(Instant.now().getEpochSecond());
+        String nonce = UUID.randomUUID().toString();
+        String target = "/internal/books/7";
+        MockHttpServletRequest request = internalRequest();
+        request.setMethod("GET");
+        request.addHeader(InternalHmacFilter.TS_HEADER, timestamp);
+        request.addHeader(InternalHmacFilter.NONCE_HEADER, nonce);
+        request.addHeader(InternalHmacFilter.SIG_HEADER,
+                HmacSigner.sign(secret, "GET", target, timestamp, nonce, new byte[0]));
+        MockFilterChain chain = new MockFilterChain();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        filter.doFilter(request, response, chain);
+
+        assertThat(chain.getRequest()).isNull();
+        assertThat(response.getStatus()).isEqualTo(503);
+        assertThat(response.getContentAsString()).contains("SERVICE_UNAVAILABLE");
+    }
+
+    @Test
+    void invalidSignatureDoesNotTouchNonceStore() throws Exception {
+        String secret = "prod-secret-0123456789abcdef0123456789abcdef";
+        AtomicInteger registrations = new AtomicInteger();
+        InternalHmacFilter filter = new InternalHmacFilter(secret, env("prod"), nonce -> {
+            registrations.incrementAndGet();
+            return true;
+        });
+        String timestamp = Long.toString(Instant.now().getEpochSecond());
+        MockHttpServletRequest request = internalRequest();
+        request.addHeader(InternalHmacFilter.TS_HEADER, timestamp);
+        request.addHeader(InternalHmacFilter.NONCE_HEADER, UUID.randomUUID().toString());
+        request.addHeader(InternalHmacFilter.SIG_HEADER, "bad-signature");
+        MockFilterChain chain = new MockFilterChain();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        filter.doFilter(request, response, chain);
+
+        assertThat(chain.getRequest()).isNull();
+        assertThat(response.getStatus()).isEqualTo(401);
+        assertThat(registrations.get()).isZero();
     }
 
     @Test

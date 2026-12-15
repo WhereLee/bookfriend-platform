@@ -114,9 +114,13 @@ bookfriend:
     relay-max-attempts: 10
     fallback-age-seconds: ${BOOKFRIEND_MQ_FALLBACK_AGE_SECONDS:60}
     send-timeout-seconds: 5
+  idempotency:
+    legacy-null-grace-until: ${BOOKFRIEND_LEGACY_HASH_GRACE_UNTIL:2027-01-15T00:00:00}
   quota:
     reserve-estimate: ${BOOKFRIEND_QUOTA_RESERVE_ESTIMATE:500}
     reservation-ttl-minutes: ${BOOKFRIEND_QUOTA_RESERVATION_TTL_MINUTES:30}
+    max-lease-minutes: ${BOOKFRIEND_QUOTA_MAX_LEASE_MINUTES:240}
+    max-renewals: ${BOOKFRIEND_QUOTA_MAX_RENEWALS:8}
     expiry-poll-ms: 60000
   flashsale:
     poll-ms: 30000

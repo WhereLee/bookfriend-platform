@@ -20,6 +20,8 @@ public interface QuotaMapper {
             unbilled_credits AS unbilledCredits, status, usage_json AS usageJson,
             idempotency_key AS idempotencyKey, request_hash AS requestHash,
             pricing_rule_id AS pricingRuleId,
+            lease_started_at AS leaseStartedAt, max_lease_at AS maxLeaseAt,
+            renew_count AS renewCount,
             expires_at AS expiresAt, settled_at AS settledAt, created_at AS createdAt
             """;
 
@@ -27,12 +29,13 @@ public interface QuotaMapper {
             INSERT INTO qt_reservations
                 (reservation_no, user_id, session_id, client_message_id, job_type,
                  reserved_credits, actual_credits, unbilled_credits, status,
-                 usage_json, idempotency_key, request_hash, pricing_rule_id, expires_at,
+                 usage_json, idempotency_key, request_hash, pricing_rule_id,
+                 lease_started_at, max_lease_at, renew_count, expires_at,
                  created_at, updated_at)
             VALUES
                 (#{reservationNo}, #{userId}, #{sessionId}, #{clientMessageId}, #{jobType},
                  #{reservedCredits}, 0, 0, 'RESERVED', NULL, #{idempotencyKey}, #{requestHash},
-                 #{pricingRuleId}, #{expiresAt}, #{now}, #{now})
+                 #{pricingRuleId}, #{now}, #{maxLeaseAt}, 0, #{expiresAt}, #{now}, #{now})
             """)
     void insert(@Param("reservationNo") String reservationNo, @Param("userId") long userId,
                 @Param("sessionId") String sessionId,
@@ -41,6 +44,7 @@ public interface QuotaMapper {
                 @Param("idempotencyKey") String idempotencyKey,
                 @Param("requestHash") String requestHash,
                 @Param("pricingRuleId") Long pricingRuleId,
+                @Param("maxLeaseAt") LocalDateTime maxLeaseAt,
                 @Param("expiresAt") LocalDateTime expiresAt, @Param("now") LocalDateTime now);
 
     @Select("SELECT " + COLUMNS + " FROM qt_reservations WHERE reservation_no = #{no}")
@@ -57,6 +61,15 @@ public interface QuotaMapper {
 
     @Select("SELECT " + COLUMNS + " FROM qt_reservations WHERE idempotency_key = #{key} FOR SHARE")
     Reservation findForShareByKey(String key);
+
+    @Select("SELECT " + COLUMNS + """
+             FROM qt_reservations
+            WHERE user_id = #{userId}
+              AND status IN ('RESERVED','RELEASED','EXPIRED')
+            ORDER BY id
+            FOR SHARE
+            """)
+    List<Reservation> lockOpenByUser(long userId);
 
     @Select("SELECT " + COLUMNS + """
              FROM qt_reservations
@@ -85,20 +98,32 @@ public interface QuotaMapper {
 
     @Update("""
             UPDATE qt_reservations
-            SET expires_at = #{expiresAt}, updated_at = #{now}
-            WHERE reservation_no = #{no} AND status = 'RESERVED'
+            SET status = 'EXPIRED', settled_at = #{now}, updated_at = #{now}
+            WHERE reservation_no = #{no} AND status = 'RESERVED' AND expires_at <= #{now}
             """)
-    int extendExpiry(@Param("no") String no, @Param("expiresAt") LocalDateTime expiresAt,
-                     @Param("now") LocalDateTime now);
+    int markExpiredIfDue(@Param("no") String no, @Param("now") LocalDateTime now);
 
     @Update("""
             UPDATE qt_reservations
-            SET unbilled_credits = unbilled_credits + #{unbilled}, usage_json = #{usageJson},
-                updated_at = #{now}
+            SET expires_at = #{expiresAt}, renew_count = renew_count + 1, updated_at = #{now}
+            WHERE reservation_no = #{no} AND status = 'RESERVED'
+              AND renew_count < #{maxRenewals}
+              AND max_lease_at >= #{now}
+            """)
+    int renewLease(@Param("no") String no, @Param("expiresAt") LocalDateTime expiresAt,
+                   @Param("now") LocalDateTime now,
+                   @Param("maxRenewals") int maxRenewals);
+
+    @Update("""
+            UPDATE qt_reservations
+            SET actual_credits = actual_credits + #{billed},
+                unbilled_credits = unbilled_credits + #{unbilled},
+                usage_json = #{usageJson}, updated_at = #{now}
             WHERE reservation_no = #{no} AND status IN ('RELEASED','EXPIRED')
             """)
-    int addLateUnbilled(@Param("no") String no, @Param("unbilled") long unbilled,
-                        @Param("usageJson") String usageJson, @Param("now") LocalDateTime now);
+    int addLateUsage(@Param("no") String no, @Param("billed") long billed,
+                     @Param("unbilled") long unbilled,
+                     @Param("usageJson") String usageJson, @Param("now") LocalDateTime now);
 
     @Insert("""
             INSERT INTO qt_usages

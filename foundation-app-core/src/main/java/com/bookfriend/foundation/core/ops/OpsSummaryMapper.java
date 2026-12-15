@@ -30,4 +30,12 @@ public interface OpsSummaryMapper {
             WHERE status = 'MISMATCH' AND created_at >= NOW() - INTERVAL 1 DAY
             """)
     long recentReconMismatchCount();
+
+    @Select("""
+            SELECT COUNT(*) FROM qt_reservations r
+            LEFT JOIN qt_usages u ON u.reservation_no = r.reservation_no
+            WHERE r.status IN ('EXPIRED','RELEASED') AND u.id IS NULL
+              AND r.settled_at IS NOT NULL AND r.settled_at < NOW() - INTERVAL 10 MINUTE
+            """)
+    long unreportedExpiredReservations();
 }
