@@ -134,6 +134,18 @@ public class ApiExceptionHandler {
         return error(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, "支付单不存在", error.getMessage(), request);
     }
 
+    @ExceptionHandler(PaymentExceptions.RefundNotFoundException.class)
+    public ResponseEntity<ApiError> refundNotFound(PaymentExceptions.RefundNotFoundException error,
+                                                   HttpServletRequest request) {
+        return error(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, "退款记录不存在", error.getMessage(), request);
+    }
+
+    @ExceptionHandler(QuotaExceptions.PricingRuleNotFoundException.class)
+    public ResponseEntity<ApiError> pricingNotFound(QuotaExceptions.PricingRuleNotFoundException error,
+                                                    HttpServletRequest request) {
+        return error(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, "定价规则不存在", error.getMessage(), request);
+    }
+
     @ExceptionHandler(PaymentExceptions.InvalidCallbackSignatureException.class)
     public ResponseEntity<ApiError> invalidCallbackSignature(
             PaymentExceptions.InvalidCallbackSignatureException error, HttpServletRequest request) {

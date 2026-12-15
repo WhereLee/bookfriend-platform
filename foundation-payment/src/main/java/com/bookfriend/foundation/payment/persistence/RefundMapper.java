@@ -71,4 +71,38 @@ public interface RefundMapper {
             WHERE id = #{id} AND status = 'REQUESTED'
             """)
     int markFailed(@Param("id") long id, @Param("reason") String reason, @Param("now") LocalDateTime now);
+
+    @Select("SELECT " + COLUMNS + " FROM pay_refunds WHERE refund_no = #{refundNo}")
+    Refund findByRefundNo(String refundNo);
+
+    @Select("SELECT " + COLUMNS + " FROM pay_refunds WHERE user_id = #{userId} ORDER BY id DESC")
+    java.util.List<Refund> listByUser(long userId);
+
+    @Select("<script>SELECT " + COLUMNS + " FROM pay_refunds WHERE 1 = 1"
+            + "<if test='userId != null'> AND user_id = #{userId}</if>"
+            + "<if test='orderId != null'> AND order_id = #{orderId}</if>"
+            + "<if test='paymentId != null'> AND payment_id = #{paymentId}</if>"
+            + "<if test='status != null'> AND status = #{status}</if>"
+            + "<if test='from != null'> AND created_at &gt;= #{from}</if>"
+            + "<if test='to != null'> AND created_at &lt;= #{to}</if>"
+            + " ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}</script>")
+    java.util.List<Refund> searchAdmin(@Param("userId") Long userId,
+                                       @Param("orderId") Long orderId,
+                                       @Param("paymentId") Long paymentId,
+                                       @Param("status") String status,
+                                       @Param("from") LocalDateTime from,
+                                       @Param("to") LocalDateTime to,
+                                       @Param("limit") int limit, @Param("offset") int offset);
+
+    @Select("<script>SELECT COUNT(*) FROM pay_refunds WHERE 1 = 1"
+            + "<if test='userId != null'> AND user_id = #{userId}</if>"
+            + "<if test='orderId != null'> AND order_id = #{orderId}</if>"
+            + "<if test='paymentId != null'> AND payment_id = #{paymentId}</if>"
+            + "<if test='status != null'> AND status = #{status}</if>"
+            + "<if test='from != null'> AND created_at &gt;= #{from}</if>"
+            + "<if test='to != null'> AND created_at &lt;= #{to}</if>"
+            + "</script>")
+    long countAdmin(@Param("userId") Long userId, @Param("orderId") Long orderId,
+                    @Param("paymentId") Long paymentId, @Param("status") String status,
+                    @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
 }

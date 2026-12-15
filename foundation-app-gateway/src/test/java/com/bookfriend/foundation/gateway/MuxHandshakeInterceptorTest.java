@@ -55,7 +55,8 @@ class MuxHandshakeInterceptorTest {
         int calls;
 
         RecordingTickets() {
-            super(60);
+            super(org.mockito.Mockito.mock(
+                    org.springframework.data.redis.core.StringRedisTemplate.class), 60);
         }
 
         @Override

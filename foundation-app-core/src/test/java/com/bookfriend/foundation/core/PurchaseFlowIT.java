@@ -575,6 +575,78 @@ class PurchaseFlowIT {
         assertEquals(0L, tokenLedger.imbalance());
     }
 
+    @Test
+    void adminPricingUsageAndRefundQueries() throws Exception {
+        String user = register("adminquser");
+        register("adminqadmin");
+        jdbc.update("UPDATE acct_users SET role = 'ADMIN' WHERE username = 'adminqadmin'");
+        String admin = login("adminqadmin");
+
+        String createdRule = mvc.perform(post("/api/admin/pricing-rules")
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"provider":"adminq","model":"m1","inputCreditsPerK":1,
+                                 "outputCreditsPerK":2,"reasoningCreditsPerK":2,
+                                 "cachedCreditsPerK":0,"effectiveFrom":"2026-01-01T00:00:00"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.active").value(true))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        long ruleId = number(createdRule, "$.id");
+        mvc.perform(post("/api/admin/pricing-rules/" + ruleId + "/deactivate")
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.active").value(false));
+        mvc.perform(get("/api/admin/pricing-rules")
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray());
+        mvc.perform(post("/api/admin/pricing-rules/999999/deactivate")
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isNotFound());
+
+        Product pack = products.create("adminq-pack", "管理查询包", 200, 20);
+        String createdOrder = postJson("/api/orders", user, "adminq-order-1",
+                "{\"productId\":" + pack.id() + ",\"quantity\":1}");
+        long orderId = number(createdOrder, "$.id");
+        postJson("/api/orders/" + orderId + "/payments", user, "adminq-pay-1", "");
+        awaitFulfilled(user, orderId);
+        String refund = postJson("/api/orders/" + orderId + "/refunds", user, "adminq-refund-1",
+                "{\"reason\":\"查询测试\"}");
+        String refundNo = JsonPath.read(refund, "$.refundNo");
+        mvc.perform(get("/api/refunds").header("Authorization", "Bearer " + user))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(get("/api/refunds/" + refundNo).header("Authorization", "Bearer " + user))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.refundNo").value(refundNo));
+        mvc.perform(get("/api/admin/refunds?orderId=" + orderId)
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].refundNo").value(refundNo));
+        mvc.perform(get("/api/admin/refunds/" + refundNo)
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.refundNo").value(refundNo));
+        mvc.perform(get("/api/admin/refunds")
+                        .header("Authorization", "Bearer " + user))
+                .andExpect(status().isForbidden());
+
+        mvc.perform(get("/api/usage").header("Authorization", "Bearer " + user))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isArray())
+                .andExpect(jsonPath("$.summary.totalReservations").isNumber());
+        mvc.perform(get("/api/admin/usage?userId=1")
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.page").value(0));
+        mvc.perform(get("/api/admin/usage")
+                        .header("Authorization", "Bearer " + user))
+                .andExpect(status().isForbidden());
+    }
+
     private ResultActions callback(String body, String nonce, String secret) throws Exception {
         String timestamp = String.valueOf(Instant.now().getEpochSecond());
         String signature = HmacSigner.sign(secret, "POST", CALLBACK_TARGET, timestamp, nonce,

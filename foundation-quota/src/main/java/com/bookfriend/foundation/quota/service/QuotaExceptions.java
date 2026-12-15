@@ -16,4 +16,10 @@ public final class QuotaExceptions {
             super(message);
         }
     }
+
+    public static class PricingRuleNotFoundException extends RuntimeException {
+        public PricingRuleNotFoundException() {
+            super("定价规则不存在");
+        }
+    }
 }

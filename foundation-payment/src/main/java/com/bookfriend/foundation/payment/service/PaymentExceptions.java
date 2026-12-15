@@ -23,6 +23,12 @@ public final class PaymentExceptions {
         }
     }
 
+    public static class RefundNotFoundException extends RuntimeException {
+        public RefundNotFoundException() {
+            super("退款记录不存在");
+        }
+    }
+
     public static class RefundNotAllowedException extends RuntimeException {
         public RefundNotAllowedException(String message) {
             super(message);

@@ -65,6 +65,12 @@ public class CoreInternalClient {
         }
     }
 
+    public TokenVersion tokenVersion(long userId) {
+        JsonNode body = call("GET", "/internal/token-version/" + userId, null);
+        return new TokenVersion(body.path("exists").asBoolean(false), body.path("version").asInt(0),
+                body.path("status").asText(""));
+    }
+
     public SessionOwner sessionOwner(String sessionId) {
         JsonNode body = call("GET", "/internal/session-owners/" + sessionId, null);
         return new SessionOwner(body.path("owned").asBoolean(false),
@@ -209,6 +215,9 @@ public class CoreInternalClient {
     }
 
     public record BookOwner(boolean exists, Long ownerUserId) {
+    }
+
+    public record TokenVersion(boolean exists, int version, String status) {
     }
 
     public static class CoreUnavailableException extends RuntimeException {

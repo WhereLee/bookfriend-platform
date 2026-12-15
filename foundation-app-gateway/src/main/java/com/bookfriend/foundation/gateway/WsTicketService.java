@@ -4,23 +4,26 @@ import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
-
 
 @Service
 public class WsTicketService {
 
-    private static final int MAX_ENTRIES = 10_000;
+    private static final Logger log = LoggerFactory.getLogger(WsTicketService.class);
+    private static final String KEY_PREFIX = "bf:gw:ws-ticket:";
 
     private final SecureRandom random = new SecureRandom();
-    private final Map<String, Ticket> tickets = new ConcurrentHashMap<>();
+    private final StringRedisTemplate redis;
     private final Duration ttl;
 
-    public WsTicketService(@Value("${bookfriend.gateway.ws-ticket-ttl-seconds:60}") long ttlSeconds) {
-        this.ttl = Duration.ofSeconds(ttlSeconds);
+    public WsTicketService(StringRedisTemplate redis,
+                           @Value("${bookfriend.gateway.ws-ticket-ttl-seconds:60}") long ttlSeconds) {
+        this.redis = redis;
+        this.ttl = Duration.ofSeconds(Math.max(1L, ttlSeconds));
     }
 
     public long ttlSeconds() {
@@ -28,28 +31,51 @@ public class WsTicketService {
     }
 
     public String issue(long userId, String sessionId) {
-        purge();
         byte[] raw = new byte[24];
         random.nextBytes(raw);
         String value = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
-        tickets.put(value, new Ticket(userId, sessionId, Instant.now().plus(ttl)));
+        long expiresAt = Instant.now().plus(ttl).toEpochMilli();
+        try {
+            redis.opsForValue().set(key(value),
+                    userId + "|" + expiresAt + "|" + sessionId, ttl);
+        } catch (RuntimeException error) {
+            throw new IllegalStateException("WS ticket store unavailable", error);
+        }
         return value;
     }
 
     public Ticket consume(String value) {
-        Ticket ticket = tickets.remove(value);
-        if (ticket == null || Instant.now().isAfter(ticket.expiresAt())) {
+        if (value == null || value.isBlank()) {
             return null;
         }
-        return ticket;
+        String stored;
+        try {
+            stored = redis.opsForValue().getAndDelete(key(value));
+        } catch (RuntimeException error) {
+            log.warn("WS ticket consume degraded error={}", error.getClass().getSimpleName());
+            return null;
+        }
+        if (stored == null) {
+            return null;
+        }
+        String[] parts = stored.split("\\|", 3);
+        if (parts.length != 3) {
+            return null;
+        }
+        try {
+            long userId = Long.parseLong(parts[0]);
+            long expiresAt = Long.parseLong(parts[1]);
+            if (Instant.now().toEpochMilli() >= expiresAt) {
+                return null;
+            }
+            return new Ticket(userId, parts[2], Instant.ofEpochMilli(expiresAt));
+        } catch (NumberFormatException invalid) {
+            return null;
+        }
     }
 
-    private void purge() {
-        if (tickets.size() < MAX_ENTRIES) {
-            return;
-        }
-        Instant now = Instant.now();
-        tickets.entrySet().removeIf(entry -> now.isAfter(entry.getValue().expiresAt()));
+    private static String key(String value) {
+        return KEY_PREFIX + value;
     }
 
     public record Ticket(long userId, String sessionId, Instant expiresAt) {

@@ -2,6 +2,7 @@ package com.bookfriend.foundation.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -124,6 +125,8 @@ class AccountFlowIT {
                 .content("""
                         {"currentPassword":"Password123","newPassword":"Password456"}
                         """), 204);
+        mvc.perform(get("/api/orders").header("Authorization", "Bearer " + loginAccess))
+                .andExpect(status().isUnauthorized());
 
         perform(post("/api/auth/login")
                 .contentType(MediaType.APPLICATION_JSON).content(loginBody), 401);
@@ -167,6 +170,8 @@ class AccountFlowIT {
         String bobAccess = JsonPath.read(bob, "$.accessToken");
         perform(post("/api/auth/logout")
                 .header("Authorization", "Bearer " + bobAccess), 204);
+        mvc.perform(get("/api/orders").header("Authorization", "Bearer " + bobAccess))
+                .andExpect(status().isUnauthorized());
     }
 
     private String perform(MockHttpServletRequestBuilder request, int expectedStatus) throws Exception {

@@ -11,6 +11,7 @@ import jakarta.validation.constraints.Size;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -29,16 +30,24 @@ public class AuthController {
     private final RefreshTokenService refreshTokens;
     private final JwtIssuer jwt;
     private final LoginAttemptGuard loginGuard;
+    private final TokenVersionService tokenVersions;
     private final boolean registrationEnabled;
 
+    @Autowired
     public AuthController(AccountService accounts, RefreshTokenService refreshTokens, JwtIssuer jwt,
-                          LoginAttemptGuard loginGuard,
+                          LoginAttemptGuard loginGuard, TokenVersionService tokenVersions,
                           @Value("${bookfriend.auth.registration-enabled:true}") boolean registrationEnabled) {
         this.accounts = accounts;
         this.refreshTokens = refreshTokens;
         this.jwt = jwt;
         this.loginGuard = loginGuard;
+        this.tokenVersions = tokenVersions;
         this.registrationEnabled = registrationEnabled;
+    }
+
+    public AuthController(AccountService accounts, RefreshTokenService refreshTokens, JwtIssuer jwt,
+                          LoginAttemptGuard loginGuard, boolean registrationEnabled) {
+        this(accounts, refreshTokens, jwt, loginGuard, null, registrationEnabled);
     }
 
     @PostMapping("/register")
@@ -81,13 +90,19 @@ public class AuthController {
                                                Authentication authentication) {
         long userId = Long.parseLong(((JwtAuthenticationToken) authentication).getToken().getSubject());
         accounts.changePassword(userId, body.currentPassword(), body.newPassword());
+        if (tokenVersions != null) {
+            tokenVersions.evict(userId);
+        }
         return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/logout")
     public ResponseEntity<Void> logout(Authentication authentication) {
         long userId = Long.parseLong(((JwtAuthenticationToken) authentication).getToken().getSubject());
-        refreshTokens.revokeAll(userId);
+        accounts.logout(userId);
+        if (tokenVersions != null) {
+            tokenVersions.evict(userId);
+        }
         return ResponseEntity.noContent().build();
     }
 
@@ -104,9 +119,6 @@ public class AuthController {
     }
 
     private static String ipHash(HttpServletRequest request) {
-
-
-
         return hash(request.getRemoteAddr());
     }
 

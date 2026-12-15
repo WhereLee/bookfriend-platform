@@ -42,7 +42,8 @@ public class PricingCache {
         try {
             redis.delete("bf:cache:pricing:default");
             if (provider != null && model != null) {
-                redis.delete("pricing:model:" + provider.trim().toLowerCase(java.util.Locale.ROOT)
+                redis.delete("bf:cache:pricing:model:"
+                        + provider.trim().toLowerCase(java.util.Locale.ROOT)
                         + ":" + model.trim().toLowerCase(java.util.Locale.ROOT));
             }
         } catch (RuntimeException error) {

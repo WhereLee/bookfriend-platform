@@ -12,5 +12,6 @@ public record User(
         boolean mustChangePassword,
         LocalDateTime lastLoginAt,
         LocalDateTime createdAt,
-        LocalDateTime updatedAt) {
+        LocalDateTime updatedAt,
+        int tokenVersion) {
 }

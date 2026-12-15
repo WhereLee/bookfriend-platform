@@ -102,4 +102,39 @@ public interface QuotaMapper {
 
     @Select("SELECT COUNT(*) FROM qt_usages WHERE idempotency_key = #{key}")
     int countUsageByKey(String key);
+
+    @Select("<script>SELECT " + COLUMNS + " FROM qt_reservations WHERE 1 = 1"
+            + "<if test='userId != null'> AND user_id = #{userId}</if>"
+            + "<if test='status != null'> AND status = #{status}</if>"
+            + "<if test='from != null'> AND created_at &gt;= #{from}</if>"
+            + "<if test='to != null'> AND created_at &lt;= #{to}</if>"
+            + " ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}</script>")
+    List<Reservation> searchReservations(@Param("userId") Long userId,
+                                         @Param("status") String status,
+                                         @Param("from") LocalDateTime from,
+                                         @Param("to") LocalDateTime to,
+                                         @Param("limit") int limit, @Param("offset") int offset);
+
+    @Select("<script>SELECT COUNT(*) FROM qt_reservations WHERE 1 = 1"
+            + "<if test='userId != null'> AND user_id = #{userId}</if>"
+            + "<if test='status != null'> AND status = #{status}</if>"
+            + "<if test='from != null'> AND created_at &gt;= #{from}</if>"
+            + "<if test='to != null'> AND created_at &lt;= #{to}</if>"
+            + "</script>")
+    long countReservations(@Param("userId") Long userId, @Param("status") String status,
+                           @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
+
+    @Select("<script>SELECT COUNT(*) AS totalReservations,"
+            + " COALESCE(SUM(reserved_credits), 0) AS totalReservedCredits,"
+            + " COALESCE(SUM(actual_credits), 0) AS totalActualCredits,"
+            + " COALESCE(SUM(unbilled_credits), 0) AS totalUnbilledCredits"
+            + " FROM qt_reservations WHERE 1 = 1"
+            + "<if test='userId != null'> AND user_id = #{userId}</if>"
+            + "<if test='status != null'> AND status = #{status}</if>"
+            + "<if test='from != null'> AND created_at &gt;= #{from}</if>"
+            + "<if test='to != null'> AND created_at &lt;= #{to}</if>"
+            + "</script>")
+    com.bookfriend.foundation.quota.domain.UsageSummary summarizeReservations(
+            @Param("userId") Long userId, @Param("status") String status,
+            @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
 }

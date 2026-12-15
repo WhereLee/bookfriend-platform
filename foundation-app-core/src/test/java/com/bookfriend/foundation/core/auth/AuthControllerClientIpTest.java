@@ -31,7 +31,7 @@ import org.springframework.web.filter.ForwardedHeaderFilter;
 class AuthControllerClientIpTest {
 
     private static final User USER = new User(42, "u", "hash", "U", Role.USER, UserStatus.ACTIVE,
-            false, null, null, null);
+            false, null, null, null, 0);
 
     private static String capturedIpHash(String remoteAddr, String forwardedFor) throws Exception {
         AccountService accounts = mock(AccountService.class);

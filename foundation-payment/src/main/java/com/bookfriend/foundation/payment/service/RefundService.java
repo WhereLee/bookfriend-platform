@@ -141,6 +141,57 @@ public class RefundService {
         return refunds.findByUserAndKey(userId, key);
     }
 
+    public Refund getOwned(long userId, String refundNo) {
+        Refund refund = refunds.findByRefundNo(refundNo);
+        if (refund == null || refund.userId() != userId) {
+            throw new PaymentExceptions.RefundNotFoundException();
+        }
+        return refund;
+    }
+
+    public Refund get(String refundNo) {
+        Refund refund = refunds.findByRefundNo(refundNo);
+        if (refund == null) {
+            throw new PaymentExceptions.RefundNotFoundException();
+        }
+        return refund;
+    }
+
+    public java.util.List<Refund> listByUser(long userId) {
+        return refunds.listByUser(userId);
+    }
+
+    public com.bookfriend.foundation.payment.domain.RefundPage searchAdmin(
+            Long userId, Long orderId, Long paymentId, String status,
+            java.time.LocalDateTime from, java.time.LocalDateTime to, int page, int size) {
+        if (page < 0) {
+            throw new IllegalArgumentException("page 不能小于 0");
+        }
+        if (size < 1 || size > 100) {
+            throw new IllegalArgumentException("size 需在 1-100 之间");
+        }
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new IllegalArgumentException("时间范围不合法");
+        }
+        String normalized = normalizeStatus(status);
+        long total = refunds.countAdmin(userId, orderId, paymentId, normalized, from, to);
+        java.util.List<Refund> items = refunds.searchAdmin(userId, orderId, paymentId, normalized,
+                from, to, size, page * size);
+        return new com.bookfriend.foundation.payment.domain.RefundPage(items, page, size, total);
+    }
+
+    private static String normalizeStatus(String status) {
+        if (status == null || status.isBlank()) {
+            return null;
+        }
+        String normalized = status.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!normalized.equals("REQUESTED") && !normalized.equals("SUCCEEDED")
+                && !normalized.equals("FAILED")) {
+            throw new IllegalArgumentException("非法退款状态: " + status);
+        }
+        return normalized;
+    }
+
     private static String requireKey(String key) {
         if (key == null || key.isBlank() || key.length() > 64) {
             throw new PaymentExceptions.RefundNotAllowedException("缺少或非法的 Idempotency-Key");

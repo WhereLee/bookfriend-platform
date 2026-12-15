@@ -15,7 +15,8 @@ public interface UserMapper {
     String COLUMNS = """
             id, username, password_hash AS passwordHash, display_name AS displayName,
             role, status, must_change_password AS mustChangePassword,
-            last_login_at AS lastLoginAt, created_at AS createdAt, updated_at AS updatedAt
+            last_login_at AS lastLoginAt, created_at AS createdAt, updated_at AS updatedAt,
+            token_version AS tokenVersion
             """;
 
     @Select("SELECT " + COLUMNS + " FROM acct_users WHERE username = #{username}")
@@ -47,7 +48,8 @@ public interface UserMapper {
 
     @Update("""
             UPDATE acct_users
-               SET password_hash = #{passwordHash}, must_change_password = #{mustChangePassword}, updated_at = #{now}
+               SET password_hash = #{passwordHash}, must_change_password = #{mustChangePassword},
+                   token_version = token_version + 1, updated_at = #{now}
              WHERE id = #{id}
             """)
     void updatePassword(
@@ -55,6 +57,13 @@ public interface UserMapper {
             @Param("passwordHash") String passwordHash,
             @Param("mustChangePassword") boolean mustChangePassword,
             @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE acct_users
+               SET token_version = token_version + 1, updated_at = #{now}
+             WHERE id = #{id}
+            """)
+    void incrementTokenVersion(@Param("id") long id, @Param("now") LocalDateTime now);
 
     default Optional<User> findOptionalByUsername(String username) {
         return Optional.ofNullable(findByUsername(username));

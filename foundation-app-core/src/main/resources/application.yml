@@ -107,3 +107,10 @@ bookfriend:
     payment-timeout-minutes: ${BOOKFRIEND_FLASHSALE_PAYMENT_TIMEOUT_MINUTES:5}
   recon:
     cron: "${BOOKFRIEND_RECON_CRON:0 0 2 * * *}"
+  retention:
+    cron: "${BOOKFRIEND_RETENTION_CRON:0 30 3 * * *}"
+    outbox-days: ${BOOKFRIEND_RETENTION_OUTBOX_DAYS:7}
+    consumed-days: ${BOOKFRIEND_RETENTION_CONSUMED_DAYS:14}
+    audit-days: ${BOOKFRIEND_RETENTION_AUDIT_DAYS:90}
+    recon-days: ${BOOKFRIEND_RETENTION_RECON_DAYS:90}
+    batch-size: 500

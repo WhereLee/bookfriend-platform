@@ -88,6 +88,12 @@ public class AccountService {
         return Optional.ofNullable(users.findById(userId));
     }
 
+    @Transactional
+    public void logout(long userId) {
+        refreshTokens.revokeAll(userId);
+        users.incrementTokenVersion(userId, LocalDateTime.now(clock));
+    }
+
     public boolean anyAdminExists() {
         return users.countAdmins() > 0;
     }

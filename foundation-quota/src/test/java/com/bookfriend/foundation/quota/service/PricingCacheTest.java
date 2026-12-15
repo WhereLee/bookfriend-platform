@@ -42,6 +42,16 @@ class PricingCacheTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void evictDeletesCorrectPrefixedKeys() {
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        PricingCache cache = new PricingCache(redis, new SimpleMeterRegistry(), 60);
+        cache.evict("MiMo", "T");
+        verify(redis).delete("bf:cache:pricing:default");
+        verify(redis).delete("bf:cache:pricing:model:mimo:t");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void redisFailureFallsBackToDatabase() {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
         ValueOperations<String, String> ops = mock(ValueOperations.class);
