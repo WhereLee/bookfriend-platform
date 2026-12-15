@@ -8,9 +8,11 @@ import com.bookfriend.foundation.payment.service.RefundService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDateTime;
+import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -38,6 +40,21 @@ public class PaymentController {
         return ResponseEntity.status(HttpStatus.CREATED).body(PaymentView.from(payment));
     }
 
+    @PostMapping("/payment-intents")
+    public ResponseEntity<PaymentView> createIntent(@PathVariable long orderId,
+                                                    @RequestHeader("Idempotency-Key") String idempotencyKey,
+                                                    Authentication authentication) {
+        Payment payment = payments.createIntent(CurrentUser.id(authentication), orderId,
+                idempotencyKey);
+        return ResponseEntity.status(HttpStatus.CREATED).body(PaymentView.from(payment));
+    }
+
+    @GetMapping("/payments")
+    public List<PaymentView> list(@PathVariable long orderId, Authentication authentication) {
+        return payments.listByOrder(CurrentUser.id(authentication), orderId).stream()
+                .map(PaymentView::from).toList();
+    }
+
     @PostMapping("/refunds")
     public ResponseEntity<RefundView> refund(@PathVariable long orderId,
                                              @Valid @RequestBody(required = false) RefundRequest body,
@@ -52,12 +69,15 @@ public class PaymentController {
     public record RefundRequest(@Size(max = 500) String reason, Long amountCents) {
     }
 
-    public record PaymentView(long id, String paymentNo, long orderId, long amountCents,
-                              String status, String externalTxnId, LocalDateTime succeededAt) {
+    public record PaymentView(long id, String paymentNo, long orderId, long userId,
+                              long amountCents, long refundedCents, String channel, String status,
+                              String externalTxnId, LocalDateTime succeededAt,
+                              String failedReason, LocalDateTime createdAt) {
         static PaymentView from(Payment payment) {
             return new PaymentView(payment.id(), payment.paymentNo(), payment.orderId(),
-                    payment.amountCents(), payment.status().name(), payment.externalTxnId(),
-                    payment.succeededAt());
+                    payment.userId(), payment.amountCents(), payment.refundedCents(),
+                    payment.channel(), payment.status().name(), payment.externalTxnId(),
+                    payment.succeededAt(), payment.failedReason(), payment.createdAt());
         }
     }
 

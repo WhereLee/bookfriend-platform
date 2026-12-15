@@ -10,11 +10,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.bookfriend.foundation.catalog.domain.Product;
 import com.bookfriend.foundation.catalog.service.ProductService;
+import com.bookfriend.foundation.common.HmacSigner;
 import com.bookfriend.foundation.common.audit.AuditMapper;
 import com.bookfriend.foundation.order.domain.Order;
 import com.bookfriend.foundation.order.domain.OrderStatus;
 import com.bookfriend.foundation.order.service.OrderExceptions;
 import com.bookfriend.foundation.order.service.OrderService;
+import com.bookfriend.foundation.payment.domain.Payment;
+import com.bookfriend.foundation.payment.domain.PaymentStatus;
 import com.bookfriend.foundation.payment.service.FulfillmentService;
 import com.bookfriend.foundation.payment.service.PaymentExceptions;
 import com.bookfriend.foundation.payment.service.PaymentService;
@@ -25,9 +28,11 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -42,6 +47,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
@@ -51,6 +57,8 @@ import org.testcontainers.mysql.MySQLContainer;
 @Testcontainers
 class PurchaseFlowIT {
 
+    static final String CALLBACK_SECRET = "test-payment-callback-secret-0123456789";
+    static final String CALLBACK_TARGET = "/api/payments/mock/callback";
     static final Path UPLOAD_DIR;
 
     static {
@@ -317,6 +325,230 @@ class PurchaseFlowIT {
                         || finalOrder.status() == OrderStatus.FULFILLED);
             }
         }
+    }
+
+    @Test
+    void asyncPaymentIntentConfirmCallbackAndAdminQuery() throws Exception {
+        String user = register("payuser");
+        String other = register("payother");
+        register("payadmin");
+        jdbc.update("UPDATE acct_users SET role = 'ADMIN' WHERE username = 'payadmin'");
+        String admin = login("payadmin");
+        Product pack = products.create("async-pack", "异步支付包", 700, 70);
+
+        String orderJson = postJson("/api/orders", user, "async-order-1",
+                "{\"productId\":" + pack.id() + ",\"quantity\":1}");
+        long orderId = number(orderJson, "$.id");
+        String intent = postJson("/api/orders/" + orderId + "/payment-intents", user,
+                "async-intent-1", "");
+        String paymentNo = JsonPath.read(intent, "$.paymentNo");
+        assertEquals("INITIATED", JsonPath.read(intent, "$.status"));
+        String intentAgain = postJson("/api/orders/" + orderId + "/payment-intents", user,
+                "async-intent-1", "");
+        assertEquals(paymentNo, JsonPath.read(intentAgain, "$.paymentNo"));
+
+        mvc.perform(get("/api/payments/" + paymentNo).header("Authorization", "Bearer " + user))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("INITIATED"));
+        mvc.perform(get("/api/payments/" + paymentNo).header("Authorization", "Bearer " + other))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/orders/" + orderId + "/payments")
+                        .header("Authorization", "Bearer " + user))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1));
+        mvc.perform(get("/api/orders/" + orderId + "/payments")
+                        .header("Authorization", "Bearer " + other))
+                .andExpect(status().isNotFound());
+
+        String confirmed = mvc.perform(post("/api/payments/" + paymentNo + "/mock-confirm")
+                        .header("Authorization", "Bearer " + user))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("SUCCEEDED"))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        String externalTxnId = JsonPath.read(confirmed, "$.externalTxnId");
+        mvc.perform(post("/api/payments/" + paymentNo + "/mock-confirm")
+                        .header("Authorization", "Bearer " + user))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("SUCCEEDED"));
+        awaitFulfilled(user, orderId);
+        mvc.perform(get("/api/wallet").header("Authorization", "Bearer " + user))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.availableCredits").value(700));
+
+        String duplicateBody = callbackBody(paymentNo, externalTxnId, 70, "SUCCESS", null);
+        callback(duplicateBody, newNonce(), CALLBACK_SECRET)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.duplicate").value(true))
+                .andExpect(jsonPath("$.lateRefund").value(false))
+                .andExpect(jsonPath("$.payment.status").value("SUCCEEDED"));
+        callback(duplicateBody, newNonce(), CALLBACK_SECRET)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.duplicate").value(true));
+        mvc.perform(get("/api/wallet").header("Authorization", "Bearer " + user))
+                .andExpect(jsonPath("$.availableCredits").value(700));
+
+        mvc.perform(get("/api/admin/payments?orderId=" + orderId)
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].paymentNo").value(paymentNo));
+        mvc.perform(get("/api/admin/payments/" + paymentNo)
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paymentNo").value(paymentNo));
+        mvc.perform(get("/api/admin/payments").header("Authorization", "Bearer " + user))
+                .andExpect(status().isForbidden());
+        assertEquals(0L, payLedger.imbalance());
+        assertEquals(0L, tokenLedger.imbalance());
+    }
+
+    @Test
+    void signedCallbackValidationFailureAndRetry() throws Exception {
+        String user = register("cbuser");
+        Product pack = products.create("cb-pack", "回调包", 70, 70);
+        String orderJson = postJson("/api/orders", user, "cb-order-1",
+                "{\"productId\":" + pack.id() + ",\"quantity\":1}");
+        long orderId = number(orderJson, "$.id");
+        String intent = postJson("/api/orders/" + orderId + "/payment-intents", user,
+                "cb-intent-1", "");
+        String paymentNo = JsonPath.read(intent, "$.paymentNo");
+        String failBody = callbackBody(paymentNo, "MOCK-FAIL-" + UUID.randomUUID(), 70,
+                "FAILED", "CARD_DECLINED");
+
+        callback(failBody, "nonce-0123456789abcdef", "wrong-secret")
+                .andExpect(status().isUnauthorized());
+        callback(failBody, "nonce-0123456789abcdef", CALLBACK_SECRET)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payment.status").value("FAILED"));
+        callback(failBody, "nonce-0123456789abcdef", CALLBACK_SECRET)
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/payments/" + paymentNo + "/mock-confirm")
+                        .header("Authorization", "Bearer " + user))
+                .andExpect(status().isConflict());
+
+        String intent2 = postJson("/api/orders/" + orderId + "/payment-intents", user,
+                "cb-intent-2", "");
+        String paymentNo2 = JsonPath.read(intent2, "$.paymentNo");
+        String wrongAmount = callbackBody(paymentNo2, "MOCK-TXN-" + UUID.randomUUID(), 71,
+                "SUCCESS", null);
+        callback(wrongAmount, newNonce(), CALLBACK_SECRET)
+                .andExpect(status().isConflict());
+        mvc.perform(get("/api/payments/" + paymentNo2).header("Authorization", "Bearer " + user))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("INITIATED"));
+
+        String successBody = callbackBody(paymentNo2, "MOCK-TXN-" + UUID.randomUUID(), 70,
+                "SUCCESS", null);
+        callback(successBody, newNonce(), CALLBACK_SECRET)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.duplicate").value(false))
+                .andExpect(jsonPath("$.lateRefund").value(false))
+                .andExpect(jsonPath("$.payment.status").value("SUCCEEDED"));
+        callback(successBody, newNonce(), CALLBACK_SECRET)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.duplicate").value(true));
+        awaitFulfilled(user, orderId);
+        mvc.perform(get("/api/wallet").header("Authorization", "Bearer " + user))
+                .andExpect(jsonPath("$.availableCredits").value(70));
+
+        String orderJson2 = postJson("/api/orders", user, "cb-order-2",
+                "{\"productId\":" + pack.id() + ",\"quantity\":1}");
+        long orderId2 = number(orderJson2, "$.id");
+        String intent3 = postJson("/api/orders/" + orderId2 + "/payment-intents", user,
+                "cb-intent-3", "");
+        String paymentNo3 = JsonPath.read(intent3, "$.paymentNo");
+        Thread.sleep(20);
+        assertTrue(payments.closeStalePayments(0) >= 1);
+        assertEquals(PaymentStatus.EXPIRED, payments.get(paymentNo3).status());
+        String expiredBody = callbackBody(paymentNo3, "MOCK-TXN-" + UUID.randomUUID(), 70,
+                "SUCCESS", null);
+        callback(expiredBody, newNonce(), CALLBACK_SECRET)
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void lateCallbackAfterCancelIsAutoRefunded() throws Exception {
+        String user = register("lateuser");
+        Product pack = products.create("late-pack", "延迟包", 120, 90);
+        String orderJson = postJson("/api/orders", user, "late-order-1",
+                "{\"productId\":" + pack.id() + ",\"quantity\":1}");
+        long orderId = number(orderJson, "$.id");
+        String intent = postJson("/api/orders/" + orderId + "/payment-intents", user,
+                "late-intent-1", "");
+        String paymentNo = JsonPath.read(intent, "$.paymentNo");
+        mvc.perform(post("/api/orders/" + orderId + "/cancel")
+                        .header("Authorization", "Bearer " + user))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CLOSED"));
+
+        String callbackBody = callbackBody(paymentNo, "MOCK-LATE-" + UUID.randomUUID(), 90,
+                "SUCCESS", null);
+        String response = callback(callbackBody, newNonce(), CALLBACK_SECRET)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.duplicate").value(false))
+                .andExpect(jsonPath("$.lateRefund").value(true))
+                .andExpect(jsonPath("$.refundNo").isNotEmpty())
+                .andExpect(jsonPath("$.payment.status").value("SUCCEEDED"))
+                .andExpect(jsonPath("$.payment.refundedCents").value(90))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        String refundNo = JsonPath.read(response, "$.refundNo");
+        callback(callbackBody, newNonce(), CALLBACK_SECRET)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.duplicate").value(true));
+
+        mvc.perform(get("/api/orders/" + orderId).header("Authorization", "Bearer " + user))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CLOSED"))
+                .andExpect(jsonPath("$.payments.length()").value(1))
+                .andExpect(jsonPath("$.payments[0].status").value("SUCCEEDED"))
+                .andExpect(jsonPath("$.payments[0].refundedCents").value(90))
+                .andExpect(jsonPath("$.refunds.length()").value(1))
+                .andExpect(jsonPath("$.refunds[0].refundNo").value(refundNo))
+                .andExpect(jsonPath("$.refunds[0].status").value("SUCCEEDED"));
+        mvc.perform(get("/api/wallet").header("Authorization", "Bearer " + user))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.availableCredits").value(0));
+        assertEquals(0L, payLedger.imbalance());
+        assertEquals(0L, tokenLedger.imbalance());
+
+        String orderJson2 = postJson("/api/orders", user, "late-order-2",
+                "{\"productId\":" + pack.id() + ",\"quantity\":1}");
+        long orderId2 = number(orderJson2, "$.id");
+        String intent2 = postJson("/api/orders/" + orderId2 + "/payment-intents", user,
+                "late-intent-2", "");
+        String paymentNo2 = JsonPath.read(intent2, "$.paymentNo");
+        mvc.perform(post("/api/orders/" + orderId2 + "/cancel")
+                        .header("Authorization", "Bearer " + user))
+                .andExpect(status().isOk());
+        payments.closeStalePayments(15);
+        assertEquals(PaymentStatus.CLOSED, payments.get(paymentNo2).status());
+        String closedBody = callbackBody(paymentNo2, "MOCK-CLOSED-" + UUID.randomUUID(), 90,
+                "SUCCESS", null);
+        callback(closedBody, newNonce(), CALLBACK_SECRET)
+                .andExpect(status().isConflict());
+    }
+
+    private ResultActions callback(String body, String nonce, String secret) throws Exception {
+        String timestamp = String.valueOf(Instant.now().getEpochSecond());
+        String signature = HmacSigner.sign(secret, "POST", CALLBACK_TARGET, timestamp, nonce,
+                body.getBytes(StandardCharsets.UTF_8));
+        return mvc.perform(post(CALLBACK_TARGET)
+                .header("X-Payment-Timestamp", timestamp)
+                .header("X-Payment-Nonce", nonce)
+                .header("X-Payment-Signature", signature)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body));
+    }
+
+    private static String newNonce() {
+        return "nonce-" + UUID.randomUUID().toString().replace("-", "");
+    }
+
+    private static String callbackBody(String paymentNo, String externalTxnId, long amountCents,
+                                       String status, String reason) {
+        return "{\"paymentNo\":\"" + paymentNo + "\",\"externalTxnId\":\"" + externalTxnId
+                + "\",\"amountCents\":" + amountCents + ",\"status\":\"" + status
+                + "\",\"reason\":" + (reason == null ? "null" : "\"" + reason + "\"") + "}";
     }
 
     private String login(String username) throws Exception {

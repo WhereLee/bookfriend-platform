@@ -319,6 +319,9 @@ public class GatewayProxyController {
         copyHeader(request, headers, "Authorization");
         copyHeader(request, headers, "Idempotency-Key");
         copyHeader(request, headers, "X-Request-Id");
+        copyHeader(request, headers, "X-Payment-Timestamp");
+        copyHeader(request, headers, "X-Payment-Nonce");
+        copyHeader(request, headers, "X-Payment-Signature");
 
 
         if (request.getRemoteAddr() != null && !request.getRemoteAddr().isBlank()) {

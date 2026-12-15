@@ -1,5 +1,10 @@
 package com.bookfriend.foundation.payment.domain;
 
 public enum PaymentStatus {
-    INITIATED, SUCCEEDED, FAILED, EXPIRED
+    INITIATED,
+    PAYING,
+    SUCCEEDED,
+    FAILED,
+    EXPIRED,
+    CLOSED
 }

@@ -163,6 +163,7 @@ public class GatewaySecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/refresh")
                         .permitAll()
+                        .requestMatchers("/commerce/payments/mock/callback").permitAll()
                         .requestMatchers("/actuator/health/**").permitAll()
                         .requestMatchers("/api/remote.mux").permitAll()
                         .anyRequest().authenticated())

@@ -41,6 +41,8 @@ class ApplicationConfigYamlTest {
         assertThat(yaml.getProperty("bookfriend.security.jwt-secret")).isEqualTo("${BOOKFRIEND_JWT_SECRET:}");
         assertThat(yaml.getProperty("bookfriend.internal.secret"))
                 .isEqualTo("${BOOKFRIEND_INTERNAL_AUTH_SECRET:}");
+        assertThat(yaml.getProperty("bookfriend.payment.mock-callback.secret"))
+                .isEqualTo("${BOOKFRIEND_PAYMENT_CALLBACK_SECRET:}");
     }
 
     @Test

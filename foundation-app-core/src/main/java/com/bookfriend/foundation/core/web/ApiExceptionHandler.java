@@ -128,6 +128,19 @@ public class ApiExceptionHandler {
         return error(HttpStatus.CONFLICT, ErrorCode.STATE_CONFLICT, "状态冲突", error.getMessage(), request);
     }
 
+    @ExceptionHandler(PaymentExceptions.PaymentNotFoundException.class)
+    public ResponseEntity<ApiError> paymentNotFound(PaymentExceptions.PaymentNotFoundException error,
+                                                    HttpServletRequest request) {
+        return error(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, "支付单不存在", error.getMessage(), request);
+    }
+
+    @ExceptionHandler(PaymentExceptions.InvalidCallbackSignatureException.class)
+    public ResponseEntity<ApiError> invalidCallbackSignature(
+            PaymentExceptions.InvalidCallbackSignatureException error, HttpServletRequest request) {
+        return error(HttpStatus.UNAUTHORIZED, ErrorCode.UNAUTHORIZED, "回调签名校验失败",
+                error.getMessage(), request);
+    }
+
     @ExceptionHandler(WalletExceptions.InsufficientCreditsException.class)
     public ResponseEntity<ApiError> insufficientCredits(WalletExceptions.InsufficientCreditsException error,
                                                         HttpServletRequest request) {

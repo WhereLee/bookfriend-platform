@@ -64,6 +64,11 @@ bookfriend:
     timeout-poll-ms: 60000
   payment:
     refund-window-hours: ${BOOKFRIEND_REFUND_WINDOW_HOURS:168}
+    timeout-minutes: ${BOOKFRIEND_PAYMENT_TIMEOUT_MINUTES:15}
+    timeout-poll-ms: 30000
+    mock-callback:
+      secret: ${BOOKFRIEND_PAYMENT_CALLBACK_SECRET:dev-only-payment-callback-secret-change-me-0123456789abcdef}
+      max-skew-seconds: ${BOOKFRIEND_PAYMENT_CALLBACK_MAX_SKEW_SECONDS:300}
   outbox:
     poll-ms: 2000
   quota:

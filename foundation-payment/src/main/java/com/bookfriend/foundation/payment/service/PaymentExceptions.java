@@ -11,6 +11,18 @@ public final class PaymentExceptions {
         }
     }
 
+    public static class PaymentNotFoundException extends RuntimeException {
+        public PaymentNotFoundException() {
+            super("支付单不存在");
+        }
+    }
+
+    public static class InvalidCallbackSignatureException extends RuntimeException {
+        public InvalidCallbackSignatureException(String message) {
+            super(message);
+        }
+    }
+
     public static class RefundNotAllowedException extends RuntimeException {
         public RefundNotAllowedException(String message) {
             super(message);

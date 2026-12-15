@@ -2,6 +2,7 @@ package com.bookfriend.foundation.payment.persistence;
 
 import com.bookfriend.foundation.payment.domain.Payment;
 import java.time.LocalDateTime;
+import java.util.List;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -34,11 +35,20 @@ public interface PaymentMapper {
     @Select("SELECT LAST_INSERT_ID()")
     long lastInsertId();
 
-    @Select("SELECT " + COLUMNS + " FROM pay_payments WHERE user_id = #{userId} AND idempotency_key = #{key}")
-    Payment findByUserAndKey(@Param("userId") long userId, @Param("key") String key);
+    @Select("SELECT " + COLUMNS + " FROM pay_payments WHERE id = #{id}")
+    Payment findById(long id);
 
     @Select("SELECT " + COLUMNS + " FROM pay_payments WHERE id = #{id} FOR UPDATE")
     Payment lockById(@Param("id") long id);
+
+    @Select("SELECT " + COLUMNS + " FROM pay_payments WHERE payment_no = #{paymentNo}")
+    Payment findByPaymentNo(String paymentNo);
+
+    @Select("SELECT " + COLUMNS + " FROM pay_payments WHERE payment_no = #{paymentNo} FOR UPDATE")
+    Payment lockByPaymentNo(String paymentNo);
+
+    @Select("SELECT " + COLUMNS + " FROM pay_payments WHERE user_id = #{userId} AND idempotency_key = #{key}")
+    Payment findByUserAndKey(@Param("userId") long userId, @Param("key") String key);
 
     @Select("SELECT " + COLUMNS + """
              FROM pay_payments
@@ -48,13 +58,51 @@ public interface PaymentMapper {
     Payment findSucceededByOrder(long orderId);
 
     @Select("SELECT " + COLUMNS + " FROM pay_payments WHERE order_id = #{orderId} ORDER BY id DESC")
-    java.util.List<Payment> listByOrder(long orderId);
+    List<Payment> listByOrder(long orderId);
+
+    @Select("SELECT " + COLUMNS + """
+             FROM pay_payments
+            WHERE user_id = #{userId}
+            ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}
+            """)
+    List<Payment> listByUser(@Param("userId") long userId, @Param("limit") int limit,
+                             @Param("offset") int offset);
+
+    @Select("SELECT COUNT(*) FROM pay_payments WHERE user_id = #{userId}")
+    long countByUser(long userId);
+
+    @Select("<script>SELECT " + COLUMNS
+            + " FROM pay_payments WHERE 1 = 1"
+            + "<if test='userId != null'> AND user_id = #{userId}</if>"
+            + "<if test='orderId != null'> AND order_id = #{orderId}</if>"
+            + "<if test='paymentNo != null'> AND payment_no = #{paymentNo}</if>"
+            + "<if test='status != null'> AND status = #{status}</if>"
+            + " ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}</script>")
+    List<Payment> searchAdmin(@Param("userId") Long userId, @Param("orderId") Long orderId,
+                              @Param("paymentNo") String paymentNo, @Param("status") String status,
+                              @Param("limit") int limit, @Param("offset") int offset);
+
+    @Select("<script>SELECT COUNT(*) FROM pay_payments WHERE 1 = 1"
+            + "<if test='userId != null'> AND user_id = #{userId}</if>"
+            + "<if test='orderId != null'> AND order_id = #{orderId}</if>"
+            + "<if test='paymentNo != null'> AND payment_no = #{paymentNo}</if>"
+            + "<if test='status != null'> AND status = #{status}</if>"
+            + "</script>")
+    long countAdmin(@Param("userId") Long userId, @Param("orderId") Long orderId,
+                    @Param("paymentNo") String paymentNo, @Param("status") String status);
+
+    @Update("""
+            UPDATE pay_payments
+            SET status = 'PAYING', version = version + 1, updated_at = #{now}
+            WHERE id = #{id} AND status = 'INITIATED'
+            """)
+    int markPaying(@Param("id") long id, @Param("now") LocalDateTime now);
 
     @Update("""
             UPDATE pay_payments
             SET status = 'SUCCEEDED', external_txn_id = #{externalTxnId}, succeeded_at = #{now},
                 version = version + 1, updated_at = #{now}
-            WHERE id = #{id} AND status = 'INITIATED'
+            WHERE id = #{id} AND status IN ('INITIATED','PAYING')
             """)
     int markSucceeded(@Param("id") long id, @Param("externalTxnId") String externalTxnId,
                       @Param("now") LocalDateTime now);
@@ -62,10 +110,26 @@ public interface PaymentMapper {
     @Update("""
             UPDATE pay_payments
             SET status = 'FAILED', failed_reason = #{reason}, version = version + 1, updated_at = #{now}
-            WHERE id = #{id} AND status = 'INITIATED'
+            WHERE id = #{id} AND status IN ('INITIATED','PAYING')
             """)
     int markFailed(@Param("id") long id, @Param("reason") String reason, @Param("now") LocalDateTime now);
 
+    @Update("""
+            UPDATE pay_payments
+            SET status = 'EXPIRED', failed_reason = 'PAYMENT_TIMEOUT', version = version + 1,
+                updated_at = #{now}
+            WHERE status IN ('INITIATED','PAYING') AND created_at < #{cutoff}
+            """)
+    int expireStale(@Param("cutoff") LocalDateTime cutoff, @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE pay_payments p
+            JOIN ord_orders o ON o.id = p.order_id
+            SET p.status = 'CLOSED', p.failed_reason = 'ORDER_NOT_PAYABLE',
+                p.version = p.version + 1, p.updated_at = #{now}
+            WHERE p.status IN ('INITIATED','PAYING') AND o.status <> 'PENDING_PAYMENT'
+            """)
+    int closeForNonPendingOrders(@Param("now") LocalDateTime now);
 
     @Update("""
             UPDATE pay_payments
