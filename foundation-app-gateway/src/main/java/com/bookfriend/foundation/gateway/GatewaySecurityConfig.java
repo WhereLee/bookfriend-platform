@@ -27,7 +27,11 @@ import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.ExceptionTranslationFilter;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
@@ -156,7 +160,21 @@ public class GatewaySecurityConfig {
     }
 
     @Bean
-    SecurityFilterChain gatewayChain(HttpSecurity http, GatewayRateLimitFilter rateLimitFilter) throws Exception {
+    SecurityFilterChain gatewayChain(
+            HttpSecurity http,
+            CoreInternalClient coreInternalClient,
+            StringRedisTemplate redis,
+            MeterRegistry metrics,
+            Environment environment,
+            @Value("${bookfriend.gateway.rate-limit.max-requests:120}") int rateLimitMaxRequests,
+            @Value("${bookfriend.gateway.rate-limit.auth-max-requests:20}") int rateLimitAuthMaxRequests,
+            @Value("${bookfriend.gateway.rate-limit.window-seconds:60}") long rateLimitWindowSeconds)
+            throws Exception {
+        GatewayRateLimitFilter rateLimitFilter = new GatewayRateLimitFilter(redis, metrics,
+                rateLimitMaxRequests, rateLimitAuthMaxRequests, rateLimitWindowSeconds);
+        GatewayTokenVersionFilter tokenVersionFilter = new GatewayTokenVersionFilter(coreInternalClient,
+                redis, metrics, environment);
+        GatewayMustChangePasswordFilter mustChangePasswordFilter = new GatewayMustChangePasswordFilter();
         http.csrf(AbstractHttpConfigurer::disable)
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -176,7 +194,9 @@ public class GatewaySecurityConfig {
                             response.getWriter().write("{\"code\":\"UNAUTHORIZED\",\"message\":\"未认证\","
                                     + "\"detail\":\"\",\"request_id\":\"" + requestId(request) + "\"}");
                         }));
-        http.addFilterAfter(rateLimitFilter, AuthorizationFilter.class);
+        http.addFilterAfter(tokenVersionFilter, BearerTokenAuthenticationFilter.class)
+                .addFilterAfter(mustChangePasswordFilter, ExceptionTranslationFilter.class)
+                .addFilterAfter(rateLimitFilter, AuthorizationFilter.class);
         return http.build();
     }
 

@@ -187,6 +187,18 @@ class GatewayProxyIT {
     private final HttpClient client = HttpClient.newHttpClient();
 
     @Test
+    void enforcesTokenVersionAndForcedPasswordChange() throws Exception {
+        HttpResponse<String> revoked = get("/api/harness/ping", jwtWith("42", "\"ver\":1"));
+        assertEquals(401, revoked.statusCode(), revoked.body());
+        assertTrue(revoked.body().contains("token_version_revoked"), revoked.body());
+
+        HttpResponse<String> mustChange = get("/api/harness/ping",
+                jwtWith("42", "\"ver\":0,\"must_change_password\":true"));
+        assertEquals(403, mustChange.statusCode(), mustChange.body());
+        assertTrue(mustChange.body().contains("PASSWORD_CHANGE_REQUIRED"), mustChange.body());
+    }
+
+    @Test
     void gatewayContracts() throws Exception {
         HttpResponse<String> anonymous = get("/api/harness/ping", null);
         assertEquals(401, anonymous.statusCode());
@@ -423,11 +435,16 @@ class GatewayProxyIT {
     }
 
     private static String jwt(String subject) throws Exception {
+        return jwtWith(subject, null);
+    }
+
+    private static String jwtWith(String subject, String extraClaims) throws Exception {
         Base64.Encoder url = Base64.getUrlEncoder().withoutPadding();
         String header = url.encodeToString(
                 "{\"alg\":\"HS256\",\"typ\":\"JWT\"}".getBytes(StandardCharsets.UTF_8));
         String payload = url.encodeToString(
-                ("{\"sub\":\"" + subject + "\",\"roles\":[\"USER\"],\"exp\":"
+                ("{\"sub\":\"" + subject + "\",\"roles\":[\"USER\"]"
+                        + (extraClaims == null ? "" : "," + extraClaims) + ",\"exp\":"
                         + Instant.now().plusSeconds(300).getEpochSecond() + "}")
                         .getBytes(StandardCharsets.UTF_8));
         String signingInput = header + "." + payload;
