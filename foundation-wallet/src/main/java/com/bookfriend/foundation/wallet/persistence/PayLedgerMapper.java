@@ -13,12 +13,14 @@ public interface PayLedgerMapper {
     int countByKey(String key);
 
     @Insert("""
-            INSERT INTO wlt_pay_txns (txn_no, type, ref_type, ref_id, idempotency_key, status, created_at)
-            VALUES (#{txnNo}, #{type}, #{refType}, #{refId}, #{key}, 'POSTED', #{now})
+            INSERT INTO wlt_pay_txns
+                (txn_no, type, ref_type, ref_id, user_id, idempotency_key, status, created_at)
+            VALUES (#{txnNo}, #{type}, #{refType}, #{refId}, #{userId}, #{key}, 'POSTED', #{now})
             """)
     void insertTxn(@Param("txnNo") String txnNo, @Param("type") String type,
                    @Param("refType") String refType, @Param("refId") long refId,
-                   @Param("key") String key, @Param("now") LocalDateTime now);
+                   @Param("userId") long userId, @Param("key") String key,
+                   @Param("now") LocalDateTime now);
 
     @Select("SELECT LAST_INSERT_ID()")
     long lastInsertId();

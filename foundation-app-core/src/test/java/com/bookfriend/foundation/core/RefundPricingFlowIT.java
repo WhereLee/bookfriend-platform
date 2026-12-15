@@ -869,6 +869,67 @@ class RefundPricingFlowIT {
         assertEquals(0L, tokenLedger.imbalance());
     }
 
+    @Test
+    void pricingSnapshotIsStoredOnReservationAndUsage() {
+        long uid = uid("snap1");
+        wallet.issueOrderCredits(uid, LOT_SEQ.incrementAndGet(), 1000, LocalDateTime.now(clock));
+        insertRule("mimo", "t-snap", 10, 20, 30, 40, "2026-01-01 00:00:00");
+        Long ruleId = jdbc.queryForObject("""
+                SELECT id FROM qt_pricing_rules WHERE provider = 'mimo' AND model = 't-snap'
+                ORDER BY id DESC LIMIT 1
+                """, Long.class);
+        var reservation = quota.reserve(uid, "ss-snap", "sm-snap", "chat", 0,
+                "mimo", "t-snap", 1000, 0);
+        assertEquals(ruleId, reservation.pricingRuleId());
+        var settled = quota.settle(uid, usage(reservation.reservationNo(), 2000, 1000,
+                "mimo", "t-snap"));
+        assertEquals(40L, settled.actualCredits());
+        var row = jdbc.queryForMap("""
+                SELECT pricing_rule_id, input_credits_per_k, output_credits_per_k,
+                       reasoning_credits_per_k, cached_credits_per_k, actual_credits
+                FROM qt_usages WHERE reservation_no = ?
+                """, reservation.reservationNo());
+        assertEquals(ruleId.longValue(), ((Number) row.get("pricing_rule_id")).longValue());
+        assertEquals(10L, ((Number) row.get("input_credits_per_k")).longValue());
+        assertEquals(20L, ((Number) row.get("output_credits_per_k")).longValue());
+        assertEquals(30L, ((Number) row.get("reasoning_credits_per_k")).longValue());
+        assertEquals(40L, ((Number) row.get("cached_credits_per_k")).longValue());
+        assertEquals(40L, ((Number) row.get("actual_credits")).longValue());
+    }
+
+    @Test
+    void leaseRenewalExtendsReservationAndExpiredUsageIsRecovered() {
+        long uid = uid("lease1");
+        LocalDateTime now = LocalDateTime.now(clock);
+        wallet.issueOrderCredits(uid, LOT_SEQ.incrementAndGet(), 1000, now);
+        var reservation = quota.reserve(uid, "ss-lease", "sm-lease", "chat", 100);
+        String reservationNo = reservation.reservationNo();
+        jdbc.update("UPDATE qt_reservations SET expires_at = ? WHERE reservation_no = ?",
+                now.minusMinutes(1), reservationNo);
+        var renewed = quota.renewLease(reservationNo);
+        assertEquals("RESERVED", renewed.status());
+        assertTrue(renewed.expiresAt().isAfter(now));
+        quota.expireExpired(now);
+        assertEquals("RESERVED", quota.get(reservationNo).status());
+
+        jdbc.update("UPDATE qt_reservations SET expires_at = ? WHERE reservation_no = ?",
+                now.minusMinutes(1), reservationNo);
+        quota.expireExpired(now);
+        assertEquals("EXPIRED", quota.get(reservationNo).status());
+        assertEquals(1000L, wallet.account(uid).availableCredits());
+
+        var late = quota.settle(uid, usage(reservationNo, 2000, 1000, null, null));
+        assertEquals("EXPIRED", late.status());
+        assertEquals(4L, late.actualCredits());
+        assertEquals(0L, late.unbilledCredits());
+        assertTrue(late.charged());
+        assertEquals(996L, wallet.account(uid).availableCredits());
+        assertEquals(0L, wallet.account(uid).frozenCredits());
+        assertEquals(1L, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM qt_usages WHERE reservation_no = ?", Long.class,
+                reservationNo));
+    }
+
     private void insertRule(String provider, String model, long inputPerK, long outputPerK,
                             long reasoningPerK, long cachedPerK, String effectiveFrom) {
         jdbc.update("""

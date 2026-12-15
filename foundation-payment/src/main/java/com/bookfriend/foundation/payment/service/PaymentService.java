@@ -9,6 +9,7 @@ import com.bookfriend.foundation.order.service.OrderExceptions;
 import com.bookfriend.foundation.order.service.OrderService;
 import com.bookfriend.foundation.payment.domain.Payment;
 import com.bookfriend.foundation.payment.domain.PaymentPage;
+import com.bookfriend.foundation.payment.domain.PaymentCallbackRecord;
 import com.bookfriend.foundation.payment.domain.PaymentStatus;
 import com.bookfriend.foundation.payment.persistence.PaymentCallbackMapper;
 import com.bookfriend.foundation.payment.persistence.PaymentMapper;
@@ -133,15 +134,26 @@ public class PaymentService {
             throw new IllegalArgumentException("非法回调的状态: " + command.status());
         }
         LocalDateTime now = LocalDateTime.now(clock);
-        int inserted = callbacks.insertIgnore(command.paymentNo(), command.externalTxnId(),
-                payloadSha256, signature, now, false);
         Payment existingPayment = payments.findByPaymentNo(command.paymentNo());
         if (existingPayment == null) {
             throw new PaymentExceptions.PaymentNotFoundException();
         }
-        if (inserted == 0) {
+        callbacks.insertIgnore(command.paymentNo(), command.externalTxnId(), payloadSha256,
+                signature, now, false, command.amountCents(), status,
+                truncateCallbackReason(command.reason()));
+        PaymentCallbackRecord callback = callbacks.lockByPaymentAndExternal(command.paymentNo(),
+                command.externalTxnId());
+        if (callback == null) {
+            throw new PaymentExceptions.PaymentConflictException("回调幂等记录冲突");
+        }
+        if (!Objects.equals(callback.payloadSha256(), payloadSha256)) {
+            throw new PaymentExceptions.PaymentConflictException("回调内容与已接收记录不一致");
+        }
+        if (callback.applied()) {
+            Payment current = payments.lockByPaymentNo(command.paymentNo());
             metrics.counter("payment_callback_duplicate_total").increment();
-            return new CallbackResult(existingPayment, true, false, null);
+            return new CallbackResult(current == null ? existingPayment : current, true, false,
+                    null);
         }
         if (existingPayment.amountCents() != command.amountCents()) {
             throw new PaymentExceptions.PaymentConflictException("回调金额不一致");
@@ -154,7 +166,7 @@ public class PaymentService {
             if (!Objects.equals(locked.externalTxnId(), command.externalTxnId())) {
                 throw new PaymentExceptions.PaymentConflictException("支付流水不一致");
             }
-            callbacks.markApplied(command.externalTxnId(), payloadSha256);
+            markApplied(callback.id(), now);
             metrics.counter("payment_callback_duplicate_total").increment();
             return new CallbackResult(locked, true, false, null);
         }
@@ -164,7 +176,7 @@ public class PaymentService {
                 if (payments.markFailed(locked.id(), truncate(command.reason()), now) == 0) {
                     throw new PaymentExceptions.PaymentConflictException("支付单状态异常");
                 }
-                callbacks.markApplied(command.externalTxnId(), payloadSha256);
+                markApplied(callback.id(), now);
                 outbox.append("payment", locked.id(), "payment.failed",
                         "{\"paymentNo\":\"" + locked.paymentNo() + "\",\"orderId\":"
                                 + existingPayment.orderId() + "}", now);
@@ -174,7 +186,7 @@ public class PaymentService {
                 return new CallbackResult(payments.findByPaymentNo(locked.paymentNo()), false,
                         false, null);
             }
-            callbacks.markApplied(command.externalTxnId(), payloadSha256);
+            markApplied(callback.id(), now);
             metrics.counter("payment_callback_duplicate_total").increment();
             return new CallbackResult(locked, true, false, null);
         }
@@ -188,11 +200,28 @@ public class PaymentService {
         } catch (DuplicateKeyException duplicate) {
             throw new PaymentExceptions.PaymentConflictException("支付流水号重复");
         }
-        callbacks.markApplied(command.externalTxnId(), payloadSha256);
+        markApplied(callback.id(), now);
         metrics.counter("payment_callback_total", "result",
                 applied.lateRefund() ? "late_refund" : "success").increment();
         return new CallbackResult(applied.payment(), false, applied.lateRefund(),
                 applied.refundNo());
+    }
+
+    private void markApplied(long callbackId, LocalDateTime now) {
+        if (callbacks.markApplied(callbackId, now) == 0) {
+            throw new PaymentExceptions.PaymentConflictException("回调状态异常");
+        }
+    }
+
+    private static String truncateCallbackReason(String reason) {
+        if (reason == null) {
+            return null;
+        }
+        String trimmed = reason.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        return trimmed.length() > 500 ? trimmed.substring(0, 500) : trimmed;
     }
 
     @Transactional
@@ -350,7 +379,7 @@ public class PaymentService {
             } catch (OrderExceptions.OrderStateConflictException error) {
                 throw new PaymentExceptions.PaymentConflictException("订单已被关闭或已支付");
             }
-            wallet.postPaymentSuccess(lockedPayment.paymentNo(), order.id(),
+            wallet.postPaymentSuccess(order.userId(), lockedPayment.paymentNo(), order.id(),
                     lockedPayment.amountCents(), "pay:" + lockedPayment.paymentNo(), now);
             outbox.append("order", order.id(), "order.paid",
                     "{\"orderId\":" + order.id() + ",\"paymentNo\":\""
@@ -368,8 +397,8 @@ public class PaymentService {
     }
 
     private Applied compensateLatePayment(Order order, Payment payment, LocalDateTime now) {
-        wallet.postPaymentSuccess(payment.paymentNo(), order.id(), payment.amountCents(),
-                "pay:" + payment.paymentNo(), now);
+        wallet.postPaymentSuccess(payment.userId(), payment.paymentNo(), order.id(),
+                payment.amountCents(), "pay:" + payment.paymentNo(), now);
         var refund = refunds.refundLatePayment(order, payment, now);
         outbox.append("payment", payment.id(), "payment.succeeded",
                 "{\"paymentNo\":\"" + payment.paymentNo() + "\",\"orderId\":" + order.id()

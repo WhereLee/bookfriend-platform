@@ -50,9 +50,9 @@ class WalletServiceTest {
         when(payLedger.countByKey("pay:1")).thenReturn(0);
         org.mockito.Mockito.doThrow(new DuplicateKeyException("uk_wlt_pay_txns_idem"))
                 .when(payLedger).insertTxn(anyString(), anyString(), anyString(), anyLong(),
-                        eq("pay:1"), any());
+                        anyLong(), eq("pay:1"), any());
 
-        wallet.postPaymentSuccess("P1", 1L, 1000, "pay:1", NOW);
+        wallet.postPaymentSuccess(7L, "P1", 1L, 1000, "pay:1", NOW);
 
         verify(payLedger, never()).insertEntry(anyLong(), anyString(), anyString(), anyLong());
         verify(payLedger, never()).lastInsertId();
@@ -63,9 +63,10 @@ class WalletServiceTest {
         when(payLedger.countByKey("pay:1")).thenReturn(0);
         when(payLedger.lastInsertId()).thenReturn(5L);
 
-        wallet.postPaymentSuccess("P1", 1L, 1000, "pay:1", NOW);
+        wallet.postPaymentSuccess(7L, "P1", 1L, 1000, "pay:1", NOW);
 
-        verify(payLedger).insertTxn(anyString(), eq("PAYMENT"), eq("order"), eq(1L), eq("pay:1"), eq(NOW));
+        verify(payLedger).insertTxn(anyString(), eq("PAYMENT"), eq("order"), eq(1L), eq(7L),
+                eq("pay:1"), eq(NOW));
         verify(payLedger).insertEntry(5L, WalletService.PAY_CLEARING, "D", 1000);
         verify(payLedger).insertEntry(5L, WalletService.SALES_PAYABLE, "C", 1000);
     }
@@ -77,7 +78,7 @@ class WalletServiceTest {
         when(accounts.findByUserId(7L)).thenReturn(account);
         org.mockito.Mockito.doThrow(new DuplicateKeyException("uk_wlt_token_txns_idem"))
                 .when(tokenLedger).insertTxn(anyString(), anyString(), anyString(), anyLong(),
-                        eq("overage:r1"), any());
+                        anyLong(), eq("overage:r1"), any());
 
         long charged = wallet.chargeAvailable(7L, "overage:r1", 50, NOW);
 
@@ -93,7 +94,7 @@ class WalletServiceTest {
         when(accounts.findByUserId(7L)).thenReturn(new WalletAccount(1L, 7L, 0, 0, 0));
         org.mockito.Mockito.doThrow(new DuplicateKeyException("dup"))
                 .when(tokenLedger).insertTxn(anyString(), anyString(), anyString(), anyLong(),
-                        eq("issue:order:9"), any());
+                        anyLong(), eq("issue:order:9"), any());
 
         boolean issued = wallet.issueOrderCredits(7L, 9L, 100, NOW);
 
@@ -108,7 +109,7 @@ class WalletServiceTest {
         when(accounts.lockByUserId(7L)).thenReturn(new WalletAccount(1L, 7L, 100, 0, 0));
         org.mockito.Mockito.doThrow(new DuplicateKeyException("dup"))
                 .when(tokenLedger).insertTxn(anyString(), anyString(), anyString(), anyLong(),
-                        eq("postpaid:job1"), any());
+                        anyLong(), eq("postpaid:job1"), any());
 
         boolean charged = wallet.postpaidCharge(7L, "job1", 20, NOW);
 
@@ -126,7 +127,7 @@ class WalletServiceTest {
 
         assertFalse(charged);
         verify(tokenLedger, never()).insertTxn(anyString(), anyString(), anyString(), anyLong(),
-                anyString(), any());
+                anyLong(), anyString(), any());
         verify(accounts, never()).consumeAvailable(anyLong(), anyLong(), any());
         verify(tokenLedger, never()).insertEntry(anyLong(), anyString(), anyString(), anyLong());
     }

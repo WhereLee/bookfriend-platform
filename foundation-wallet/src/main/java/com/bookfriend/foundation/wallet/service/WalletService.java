@@ -77,32 +77,32 @@ public class WalletService {
     }
 
     @Transactional
-    public void postPaymentSuccess(String orderNo, long orderId, long amountCents,
+    public void postPaymentSuccess(long userId, String orderNo, long orderId, long amountCents,
                                    String idempotencyKey, LocalDateTime now) {
         if (payLedger.countByKey(idempotencyKey) > 0) {
             return;
         }
-        postPayTxn("PAYMENT", "order", orderId, idempotencyKey, now,
+        postPayTxn(userId, "PAYMENT", "order", orderId, idempotencyKey, now,
                 PAY_CLEARING, SALES_PAYABLE, amountCents);
     }
 
     @Transactional
-    public void postPaymentRefund(String refundNo, long orderId, long amountCents,
+    public void postPaymentRefund(long userId, String refundNo, long orderId, long amountCents,
                                   String idempotencyKey, LocalDateTime now) {
         if (payLedger.countByKey(idempotencyKey) > 0) {
             return;
         }
-        postPayTxn("REFUND", "order", orderId, idempotencyKey, now,
+        postPayTxn(userId, "REFUND", "order", orderId, idempotencyKey, now,
                 SALES_PAYABLE, PAY_CLEARING, amountCents);
     }
 
-    private void postPayTxn(String type, String refType, long refId, String key, LocalDateTime now,
-                            String debitCode, String creditCode, long amount) {
+    private void postPayTxn(long userId, String type, String refType, long refId, String key,
+                            LocalDateTime now, String debitCode, String creditCode, long amount) {
         if (amount <= 0) {
             throw new IllegalStateException("ledger amount must be positive");
         }
         try {
-            payLedger.insertTxn("PT-" + UUID.randomUUID(), type, refType, refId, key, now);
+            payLedger.insertTxn("PT-" + UUID.randomUUID(), type, refType, refId, userId, key, now);
         } catch (DuplicateKeyException concurrentSameKey) {
 
             return;
@@ -118,7 +118,7 @@ public class WalletService {
             return false;
         }
         ensureAccount(userId, now);
-        long txnId = claimTokenTxn("ISSUE", "order", orderId, "issue:order:" + orderId, now);
+        long txnId = claimTokenTxn(userId, "ISSUE", "order", orderId, "issue:order:" + orderId, now);
         if (txnId < 0) {
 
             return false;
@@ -145,7 +145,7 @@ public class WalletService {
         if (charge <= 0) {
             return 0;
         }
-        long txnId = claimTokenTxn("OVERAGE", "reservation", 0, idempotencyKey, now);
+        long txnId = claimTokenTxn(userId, "OVERAGE", "reservation", 0, idempotencyKey, now);
         if (txnId < 0) {
 
             return 0;
@@ -162,7 +162,7 @@ public class WalletService {
     public void refundCreditsFromLot(long userId, long orderId, String refundNo, long credits,
                                      LocalDateTime now) {
         ensureAccount(userId, now);
-        long txnId = claimTokenTxn("REFUND", "order", orderId, "refundcredits:" + refundNo, now);
+        long txnId = claimTokenTxn(userId, "REFUND", "order", orderId, "refundcredits:" + refundNo, now);
         if (txnId < 0) {
 
             return;
@@ -191,7 +191,7 @@ public class WalletService {
             return accounts.lockByUserId(userId);
         }
         ensureAccount(userId, now);
-        long txnId = claimTokenTxn("FREEZE", "reservation", 0, "freeze:" + reservationNo, now);
+        long txnId = claimTokenTxn(userId, "FREEZE", "reservation", 0, "freeze:" + reservationNo, now);
         if (txnId < 0) {
             return accounts.lockByUserId(userId);
         }
@@ -211,7 +211,7 @@ public class WalletService {
         if (actual < 0 || actual > reserved) {
             throw new IllegalArgumentException("actual credits must be within [0, reserved]");
         }
-        long txnId = claimTokenTxn("SETTLE", "reservation", 0, "settle:" + reservationNo, now);
+        long txnId = claimTokenTxn(userId, "SETTLE", "reservation", 0, "settle:" + reservationNo, now);
         if (txnId < 0) {
             return;
         }
@@ -245,7 +245,7 @@ public class WalletService {
         if (tokenLedger.countByKey("release:" + reservationNo) > 0) {
             return;
         }
-        long txnId = claimTokenTxn("RELEASE", "reservation", 0, "release:" + reservationNo, now);
+        long txnId = claimTokenTxn(userId, "RELEASE", "reservation", 0, "release:" + reservationNo, now);
         if (txnId < 0) {
             return;
         }
@@ -273,7 +273,7 @@ public class WalletService {
         }
         long txnId;
         try {
-            tokenLedger.insertTxn("TT-" + UUID.randomUUID(), "POSTPAID", "job", 0, key, now);
+            tokenLedger.insertTxn("TT-" + UUID.randomUUID(), "POSTPAID", "job", 0, userId, key, now);
             txnId = tokenLedger.lastInsertId();
         } catch (DuplicateKeyException concurrentSameKey) {
             return true;
@@ -310,9 +310,10 @@ public class WalletService {
     }
 
 
-    private long claimTokenTxn(String type, String refType, long refId, String key, LocalDateTime now) {
+    private long claimTokenTxn(long userId, String type, String refType, long refId, String key,
+                               LocalDateTime now) {
         try {
-            tokenLedger.insertTxn("TT-" + UUID.randomUUID(), type, refType, refId, key, now);
+            tokenLedger.insertTxn("TT-" + UUID.randomUUID(), type, refType, refId, userId, key, now);
         } catch (DuplicateKeyException concurrentSameKey) {
             return -1L;
         }

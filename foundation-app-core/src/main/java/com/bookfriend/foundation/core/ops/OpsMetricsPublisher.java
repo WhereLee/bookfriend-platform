@@ -18,6 +18,8 @@ public class OpsMetricsPublisher {
     private final AtomicLong outboxDead = new AtomicLong();
     private final AtomicLong consumedEvents = new AtomicLong();
     private final AtomicLong reconOk = new AtomicLong();
+    private final AtomicLong reconLastOkEpoch = new AtomicLong();
+    private final AtomicLong reconMismatch24h = new AtomicLong();
 
     public OpsMetricsPublisher(OpsSummaryMapper summary, MeterRegistry metrics) {
         this.summary = summary;
@@ -26,6 +28,10 @@ public class OpsMetricsPublisher {
         Gauge.builder("bookfriend_consumed_events", consumedEvents, AtomicLong::get)
                 .register(metrics);
         Gauge.builder("bookfriend_recon_ok", reconOk, AtomicLong::get).register(metrics);
+        Gauge.builder("bookfriend_recon_last_ok_timestamp_seconds", reconLastOkEpoch,
+                AtomicLong::get).register(metrics);
+        Gauge.builder("bookfriend_recon_mismatch_24h", reconMismatch24h, AtomicLong::get)
+                .register(metrics);
     }
 
     @Scheduled(initialDelayString = "${bookfriend.ops.metrics-initial-delay-ms:15000}",
@@ -37,6 +43,8 @@ public class OpsMetricsPublisher {
             consumedEvents.set(summary.consumedEvents());
             String reconStatus = summary.latestReconStatus();
             reconOk.set("OK".equals(reconStatus) ? 1L : "MISMATCH".equals(reconStatus) ? 0L : -1L);
+            reconLastOkEpoch.set(summary.latestReconOkEpochSeconds());
+            reconMismatch24h.set(summary.recentReconMismatchCount());
         } catch (RuntimeException error) {
             log.warn("ops metrics refresh failed error={}", error.getClass().getSimpleName());
         }

@@ -71,7 +71,8 @@ class RefundServiceTest {
         assertEquals(400L, result.amountCents());
         assertEquals(RefundStatus.SUCCEEDED, result.status());
         verify(payments).addRefunded(eq(PAYMENT_ID), eq(400L), any());
-        verify(wallet).postPaymentRefund(anyString(), eq(ORDER_ID), eq(400L), anyString(), any());
+        verify(wallet).postPaymentRefund(eq(USER), anyString(), eq(ORDER_ID), eq(400L),
+                anyString(), any());
         verify(orders, never()).markRefunded(anyLong());
         verify(refunds).markSucceeded(eq(21L), any());
         verify(refunds, never()).findForShareByUserAndKey(anyLong(), anyString());
@@ -148,7 +149,8 @@ class RefundServiceTest {
         assertEquals(winner, result);
         verify(refunds).findForShareByUserAndKey(USER, "k5");
         verify(payments, never()).addRefunded(anyLong(), anyLong(), any());
-        verify(wallet, never()).postPaymentRefund(anyString(), anyLong(), anyLong(), anyString(), any());
+        verify(wallet, never()).postPaymentRefund(anyLong(), anyString(), anyLong(), anyLong(),
+                anyString(), any());
         verify(wallet, never()).refundCreditsFromLot(anyLong(), anyLong(), anyString(), anyLong(), any());
         verify(orders, never()).markRefunded(anyLong());
         verify(refunds, never()).markSucceeded(anyLong(), any());

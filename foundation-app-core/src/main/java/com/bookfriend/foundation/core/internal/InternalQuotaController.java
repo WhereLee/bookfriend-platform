@@ -40,6 +40,13 @@ public class InternalQuotaController {
         return new ReleaseResponse(reservation.reservationNo(), reservation.status());
     }
 
+    @PostMapping("/reservations/{no}/renew")
+    public RenewResponse renew(@PathVariable String no) {
+        Reservation reservation = quota.renewLease(no);
+        return new RenewResponse(reservation.reservationNo(), reservation.status(),
+                reservation.expiresAt());
+    }
+
     @PostMapping("/usages")
     public SettleResponse reportUsage(@RequestBody UsageRequest body) {
         QuotaService.UsageCommand command = new QuotaService.UsageCommand(body.reservation_no(),
@@ -64,6 +71,9 @@ public class InternalQuotaController {
     }
 
     public record ReleaseResponse(String reservation_no, String status) {
+    }
+
+    public record RenewResponse(String reservation_no, String status, LocalDateTime expires_at) {
     }
 
     public record UsageRequest(long user_id, String reservation_no, String outcome,

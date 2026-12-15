@@ -17,4 +17,17 @@ public interface OpsSummaryMapper {
 
     @Select("SELECT COALESCE((SELECT status FROM recon_reports ORDER BY id DESC LIMIT 1), 'NONE')")
     String latestReconStatus();
+
+    @Select("""
+            SELECT CAST(COALESCE(
+                UNIX_TIMESTAMP((SELECT run_at FROM recon_reports
+                                WHERE status = 'OK' ORDER BY id DESC LIMIT 1)), 0) AS SIGNED)
+            """)
+    long latestReconOkEpochSeconds();
+
+    @Select("""
+            SELECT COUNT(*) FROM recon_reports
+            WHERE status = 'MISMATCH' AND created_at >= NOW() - INTERVAL 1 DAY
+            """)
+    long recentReconMismatchCount();
 }

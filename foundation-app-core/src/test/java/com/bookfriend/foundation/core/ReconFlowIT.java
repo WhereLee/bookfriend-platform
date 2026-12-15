@@ -92,4 +92,74 @@ class ReconFlowIT {
         assertEquals("MISMATCH", recon.latestStatus());
         assertEquals(96, wallet.account(user.id()).availableCredits());
     }
+
+    @Test
+    void reconDetectsPerUserMismatchThatCancelsGlobally() {
+        User first = accounts.register("recona", "Password123", "recona");
+        User second = accounts.register("reconb", "Password123", "reconb");
+        LocalDateTime now = LocalDateTime.now(clock);
+        wallet.issueOrderCredits(first.id(), 8811, 100, now);
+        wallet.issueOrderCredits(second.id(), 8812, 100, now);
+        try {
+            jdbc.update("UPDATE wlt_accounts SET available_credits = available_credits - 50 WHERE user_id = ?", first.id());
+            jdbc.update("UPDATE wlt_accounts SET available_credits = available_credits + 50 WHERE user_id = ?", second.id());
+            ReconService.Report report = recon.run("test");
+            assertEquals("MISMATCH", report.status());
+            assertTrue(report.diffJson().contains("\"name\":\"userCreditLedgerConsistency\",\"ok\":false"));
+            assertTrue(report.diffJson().contains("\"name\":\"userCreditLotConsistency\",\"ok\":false"));
+        } finally {
+            jdbc.update("UPDATE wlt_accounts SET available_credits = available_credits + 50 WHERE user_id = ?", first.id());
+            jdbc.update("UPDATE wlt_accounts SET available_credits = available_credits - 50 WHERE user_id = ?", second.id());
+        }
+    }
+
+    @Test
+    void reconDetectsPerTxnImbalanceEvenWhenGlobalNetIsZero() {
+        User user = accounts.register("recontxn", "Password123", "recontxn");
+        LocalDateTime now = LocalDateTime.now(clock);
+        String txnA = "RECON-A-" + System.nanoTime();
+        String txnB = "RECON-B-" + System.nanoTime();
+        try {
+            jdbc.update("""
+                    INSERT INTO wlt_token_txns
+                        (txn_no, type, ref_type, ref_id, user_id, idempotency_key, status, created_at)
+                    VALUES (?, 'TEST', 'order', 0, ?, ?, 'POSTED', ?)
+                    """, txnA, user.id(), "recon-a:" + txnA, now);
+            long aId = jdbc.queryForObject("SELECT id FROM wlt_token_txns WHERE txn_no = ?", Long.class, txnA);
+            jdbc.update("INSERT INTO wlt_token_entries (txn_id, account_code, direction, amount_credits) VALUES (?, 'USER_CREDIT', 'D', 100)", aId);
+            jdbc.update("""
+                    INSERT INTO wlt_token_txns
+                        (txn_no, type, ref_type, ref_id, user_id, idempotency_key, status, created_at)
+                    VALUES (?, 'TEST', 'order', 0, ?, ?, 'POSTED', ?)
+                    """, txnB, user.id(), "recon-b:" + txnB, now);
+            long bId = jdbc.queryForObject("SELECT id FROM wlt_token_txns WHERE txn_no = ?", Long.class, txnB);
+            jdbc.update("INSERT INTO wlt_token_entries (txn_id, account_code, direction, amount_credits) VALUES (?, 'USER_CREDIT', 'C', 100)", bId);
+            ReconService.Report report = recon.run("test");
+            assertEquals("MISMATCH", report.status());
+            assertTrue(report.diffJson().contains("\"name\":\"tokenTxnsBalanced\",\"ok\":false"));
+        } finally {
+            jdbc.update("DELETE e FROM wlt_token_entries e JOIN wlt_token_txns t ON e.txn_id = t.id WHERE t.txn_no IN (?, ?)", txnA, txnB);
+            jdbc.update("DELETE FROM wlt_token_txns WHERE txn_no IN (?, ?)", txnA, txnB);
+        }
+    }
+
+    @Test
+    void reconDetectsUsageDetailMismatch() {
+        User user = accounts.register("reconusage", "Password123", "reconusage");
+        LocalDateTime now = LocalDateTime.now(clock);
+        wallet.issueOrderCredits(user.id(), 8821, 100, now);
+        var reservation = quota.reserve(user.id(), "s-recon-usage", "m-1", "chat", 10);
+        quota.settle(user.id(), new QuotaService.UsageCommand(reservation.reservationNo(),
+                "SUCCESS", 1000, 0, 0, 0, 0, 1, 0, 0, "chat", now, null, null));
+        try {
+            jdbc.update("UPDATE qt_usages SET actual_credits = actual_credits + 1 WHERE reservation_no = ?",
+                    reservation.reservationNo());
+            ReconService.Report report = recon.run("test");
+            assertEquals("MISMATCH", report.status());
+            assertTrue(report.diffJson().contains("\"name\":\"usageDetailConsistency\",\"ok\":false"));
+        } finally {
+            jdbc.update("UPDATE qt_usages SET actual_credits = actual_credits - 1 WHERE reservation_no = ?",
+                    reservation.reservationNo());
+        }
+    }
 }

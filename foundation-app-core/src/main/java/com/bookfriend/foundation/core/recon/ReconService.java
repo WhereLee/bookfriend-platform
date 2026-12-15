@@ -38,6 +38,16 @@ public class ReconService {
                 recon.paymentsSucceeded() - recon.refundsSucceeded()));
         checks.add(new Check("settledReservationUsage", recon.settledUsages(),
                 recon.settledReservations()));
+        checks.add(new Check("tokenTxnsBalanced", recon.tokenTxnImbalanceCount(), 0));
+        checks.add(new Check("payTxnsBalanced", recon.payTxnImbalanceCount(), 0));
+        checks.add(new Check("userCreditLedgerConsistency",
+                recon.userCreditLedgerMismatchCount(), 0));
+        checks.add(new Check("userFrozenLedgerConsistency",
+                recon.userFrozenLedgerMismatchCount(), 0));
+        checks.add(new Check("userCreditLotConsistency", recon.userLotMismatchCount(), 0));
+        checks.add(new Check("usageDetailConsistency", recon.usageDetailMismatchCount(), 0));
+        checks.add(new Check("duplicateReservationUsage",
+                recon.duplicateReservationUsageCount(), 0));
         boolean ok = checks.stream().allMatch(Check::ok);
         if (!ok) {
             metrics.counter("recon_mismatch_total").increment();

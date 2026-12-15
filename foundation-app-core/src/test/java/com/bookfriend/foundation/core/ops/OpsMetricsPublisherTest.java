@@ -15,6 +15,8 @@ class OpsMetricsPublisherTest {
         when(summary.pendingOutbox()).thenReturn(2L);
         when(summary.deadOutbox()).thenReturn(1L);
         when(summary.consumedEvents()).thenReturn(5L);
+        when(summary.latestReconOkEpochSeconds()).thenReturn(1_700_000_000L);
+        when(summary.recentReconMismatchCount()).thenReturn(2L);
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         OpsMetricsPublisher publisher = new OpsMetricsPublisher(summary, registry);
 
@@ -32,5 +34,8 @@ class OpsMetricsPublisherTest {
         assertEquals(2.0, registry.get("bookfriend_outbox_new").gauge().value());
         assertEquals(1.0, registry.get("bookfriend_outbox_dead").gauge().value());
         assertEquals(5.0, registry.get("bookfriend_consumed_events").gauge().value());
+        assertEquals(1_700_000_000.0,
+                registry.get("bookfriend_recon_last_ok_timestamp_seconds").gauge().value());
+        assertEquals(2.0, registry.get("bookfriend_recon_mismatch_24h").gauge().value());
     }
 }

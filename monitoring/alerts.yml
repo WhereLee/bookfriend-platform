@@ -36,6 +36,20 @@ groups:
           severity: critical
         annotations:
           summary: "Latest reconciliation status is not OK"
+      - alert: ReconciliationMismatchRecent
+        expr: bookfriend_recon_mismatch_24h > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Reconciliation mismatch recorded within the last 24 hours"
+      - alert: ReconciliationStale
+        expr: bookfriend_recon_last_ok_timestamp_seconds == 0 or (time() - bookfriend_recon_last_ok_timestamp_seconds) > 90000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "No successful reconciliation report within 25 hours"
       - alert: PaymentCallbackFailures
         expr: increase(payment_callback_failed_total[10m]) > 5
         for: 2m

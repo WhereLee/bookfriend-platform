@@ -147,7 +147,7 @@ public class RefundService {
         if (payments.addRefunded(payment.id(), amount, now) == 0) {
             throw new PaymentExceptions.RefundNotAllowedException("超过可退上限");
         }
-        wallet.postPaymentRefund(refundNo, orderId, amount, "refund:" + refundNo, now);
+        wallet.postPaymentRefund(userId, refundNo, orderId, amount, "refund:" + refundNo, now);
         if (wasFulfilled && clawCredits > 0) {
             wallet.refundCreditsFromLot(userId, orderId, refundNo, clawCredits, now);
         }
@@ -186,7 +186,8 @@ public class RefundService {
         if (payments.addRefunded(payment.id(), amount, now) == 0) {
             throw new PaymentExceptions.RefundNotAllowedException("超过可退上限");
         }
-        wallet.postPaymentRefund(refundNo, order.id(), amount, "refund:" + refundNo, now);
+        wallet.postPaymentRefund(payment.userId(), refundNo, order.id(), amount,
+                "refund:" + refundNo, now);
         if (refunds.markSucceeded(claim.refundId(), now) == 0) {
             throw new PaymentExceptions.RefundNotAllowedException("退款状态异常");
         }

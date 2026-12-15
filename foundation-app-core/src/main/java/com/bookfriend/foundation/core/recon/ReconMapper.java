@@ -64,6 +64,96 @@ public interface ReconMapper {
             """)
     long settledUsages();
 
+    @Select("""
+            SELECT COUNT(*) FROM (
+                SELECT t.id
+                FROM wlt_token_txns t
+                LEFT JOIN wlt_token_entries e ON e.txn_id = t.id
+                GROUP BY t.id
+                HAVING COALESCE(SUM(CASE WHEN e.direction = 'D' THEN e.amount_credits ELSE 0 END), 0)
+                    <> COALESCE(SUM(CASE WHEN e.direction = 'C' THEN e.amount_credits ELSE 0 END), 0)
+            ) broken
+            """)
+    long tokenTxnImbalanceCount();
+
+    @Select("""
+            SELECT COUNT(*) FROM (
+                SELECT t.id
+                FROM wlt_pay_txns t
+                LEFT JOIN wlt_pay_entries e ON e.txn_id = t.id
+                GROUP BY t.id
+                HAVING COALESCE(SUM(CASE WHEN e.direction = 'D' THEN e.amount_cents ELSE 0 END), 0)
+                    <> COALESCE(SUM(CASE WHEN e.direction = 'C' THEN e.amount_cents ELSE 0 END), 0)
+            ) broken
+            """)
+    long payTxnImbalanceCount();
+
+    @Select("""
+            SELECT COUNT(*) FROM (
+                SELECT a.user_id
+                FROM wlt_accounts a
+                LEFT JOIN (
+                    SELECT t.user_id,
+                           SUM(CASE WHEN e.direction = 'C' THEN e.amount_credits
+                                    ELSE -e.amount_credits END) AS ledger_balance
+                    FROM wlt_token_txns t
+                    JOIN wlt_token_entries e ON e.txn_id = t.id
+                    WHERE e.account_code = 'USER_CREDIT' AND t.user_id IS NOT NULL
+                    GROUP BY t.user_id
+                ) led ON led.user_id = a.user_id
+                WHERE a.available_credits <> COALESCE(led.ledger_balance, 0)
+            ) broken
+            """)
+    long userCreditLedgerMismatchCount();
+
+    @Select("""
+            SELECT COUNT(*) FROM (
+                SELECT a.user_id
+                FROM wlt_accounts a
+                LEFT JOIN (
+                    SELECT t.user_id,
+                           SUM(CASE WHEN e.direction = 'C' THEN e.amount_credits
+                                    ELSE -e.amount_credits END) AS ledger_balance
+                    FROM wlt_token_txns t
+                    JOIN wlt_token_entries e ON e.txn_id = t.id
+                    WHERE e.account_code = 'USER_FROZEN' AND t.user_id IS NOT NULL
+                    GROUP BY t.user_id
+                ) led ON led.user_id = a.user_id
+                WHERE a.frozen_credits <> COALESCE(led.ledger_balance, 0)
+            ) broken
+            """)
+    long userFrozenLedgerMismatchCount();
+
+    @Select("""
+            SELECT COUNT(*) FROM (
+                SELECT a.user_id
+                FROM wlt_accounts a
+                LEFT JOIN wlt_credit_lots l ON l.user_id = a.user_id AND l.status = 'ACTIVE'
+                GROUP BY a.user_id, a.available_credits, a.frozen_credits
+                HAVING a.available_credits + a.frozen_credits
+                       <> COALESCE(SUM(l.granted_credits - l.consumed_credits - l.refunded_credits), 0)
+            ) broken
+            """)
+    long userLotMismatchCount();
+
+    @Select("""
+            SELECT COUNT(*) FROM qt_reservations r
+            LEFT JOIN qt_usages u ON u.reservation_no = r.reservation_no
+            WHERE r.status = 'SETTLED'
+              AND (u.id IS NULL
+                   OR u.actual_credits <> r.actual_credits
+                   OR u.unbilled_credits <> r.unbilled_credits)
+            """)
+    long usageDetailMismatchCount();
+
+    @Select("""
+            SELECT COUNT(*) FROM (
+                SELECT reservation_no FROM qt_usages
+                GROUP BY reservation_no HAVING COUNT(*) > 1
+            ) broken
+            """)
+    long duplicateReservationUsageCount();
+
     @Insert("""
             INSERT INTO recon_reports (run_at, scope, diff_json, status, created_at)
             VALUES (#{runAt}, #{scope}, #{diffJson}, #{status}, #{runAt})
