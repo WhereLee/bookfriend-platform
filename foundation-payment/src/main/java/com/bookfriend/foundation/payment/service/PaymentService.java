@@ -58,6 +58,9 @@ public class PaymentService {
         String key = requireKey(idempotencyKey);
         Payment existing = payments.findByUserAndKey(userId, key);
         if (existing != null) {
+            if (existing.orderId() != orderId) {
+                throw new PaymentExceptions.PaymentConflictException("幂等键已用于其他订单");
+            }
             if (existing.status() == PaymentStatus.INITIATED
                     || existing.status() == PaymentStatus.PAYING) {
                 Order order = orders.lockById(existing.orderId());
@@ -74,6 +77,9 @@ public class PaymentService {
         Order order = lockPayableOrder(userId, orderId);
         Payment raced = payments.findByUserAndKey(userId, key);
         if (raced != null) {
+            if (raced.orderId() != orderId) {
+                throw new PaymentExceptions.PaymentConflictException("幂等键已用于其他订单");
+            }
             return raced;
         }
         requireNoActivePayment(order.id());
@@ -88,12 +94,18 @@ public class PaymentService {
         String key = requireKey(idempotencyKey);
         Payment existing = payments.findByUserAndKey(userId, key);
         if (existing != null) {
+            if (existing.orderId() != orderId) {
+                throw new PaymentExceptions.PaymentConflictException("幂等键已用于其他订单");
+            }
             return existing;
         }
         LocalDateTime now = LocalDateTime.now(clock);
         Order order = lockPayableOrder(userId, orderId);
         Payment raced = payments.findByUserAndKey(userId, key);
         if (raced != null) {
+            if (raced.orderId() != orderId) {
+                throw new PaymentExceptions.PaymentConflictException("幂等键已用于其他订单");
+            }
             return raced;
         }
         requireNoActivePayment(order.id());

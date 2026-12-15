@@ -120,6 +120,19 @@ class RefundServiceTest {
     }
 
     @Test
+    void idempotencyKeyBoundToOriginalOrder() {
+        Refund existing = new Refund(21L, "REF-1", USER, ORDER_ID + 1, PAYMENT_ID, 1000L,
+                "reason", RefundStatus.SUCCEEDED, "k9", NOW, null, NOW);
+        when(refunds.findByUserAndKey(USER, "k9")).thenReturn(existing);
+
+        assertThrows(PaymentExceptions.RefundNotAllowedException.class,
+                () -> service.refund(USER, ORDER_ID, null, "replay", "k9"));
+
+        verify(payments, never()).lockById(anyLong());
+        verify(orders, never()).lockById(anyLong());
+    }
+
+    @Test
     void duplicateKeyOnClaimReadsWinnerFromCurrentReadWithoutSideEffects() {
         stubOrderAndPayment(OrderStatus.PAID, 1000L, 0L);
         Refund winner = refund("k5", 1000L);

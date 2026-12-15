@@ -62,6 +62,9 @@ public class OrderService {
         }
         Order existing = orders.findByUserAndKey(userId, key);
         if (existing != null) {
+            if (existing.productId() != productId || existing.quantity() != quantity) {
+                throw new OrderExceptions.OrderStateConflictException("幂等键已用于其他订单");
+            }
             return existing;
         }
         Product product = products.findActive(productId);
@@ -82,6 +85,9 @@ public class OrderService {
         } catch (DuplicateKeyException error) {
             Order raced = orders.findByUserAndKey(userId, key);
             if (raced != null) {
+                if (raced.productId() != productId || raced.quantity() != quantity) {
+                    throw new OrderExceptions.OrderStateConflictException("幂等键已用于其他订单");
+                }
                 return raced;
             }
             throw new OrderExceptions.OrderStateConflictException("订单号冲突");

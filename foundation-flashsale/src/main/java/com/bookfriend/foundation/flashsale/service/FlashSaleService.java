@@ -251,6 +251,10 @@ public class FlashSaleService {
         }
         Order existing = orders.findByUserAndKey(userId, idempotencyKey);
         if (existing != null) {
+            Allocation allocation = allocations.findByOrderId(existing.id());
+            if (allocation == null || allocation.activityId() != activityId) {
+                throw new OrderExceptions.OrderStateConflictException("幂等键已用于其他订单");
+            }
             return existing;
         }
         Activity activity = get(activityId);

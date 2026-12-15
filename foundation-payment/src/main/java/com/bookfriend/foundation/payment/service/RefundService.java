@@ -63,6 +63,9 @@ public class RefundService {
 
         Refund existing = refunds.findByUserAndKey(userId, key);
         if (existing != null) {
+            if (existing.orderId() != orderId) {
+                throw new PaymentExceptions.RefundNotAllowedException("幂等键已用于其他订单");
+            }
             return existing;
         }
         orders.getOwned(userId, orderId);
@@ -84,6 +87,9 @@ public class RefundService {
 
             Refund raced = refunds.findForShareByUserAndKey(userId, key);
             if (raced != null) {
+                if (raced.orderId() != orderId) {
+                    throw new PaymentExceptions.RefundNotAllowedException("幂等键已用于其他订单");
+                }
                 return raced;
             }
             throw new PaymentExceptions.RefundNotAllowedException("订单状态不允许退款");
@@ -128,6 +134,9 @@ public class RefundService {
         } catch (DuplicateKeyException racedKey) {
             Refund winner = refunds.findForShareByUserAndKey(userId, key);
             if (winner != null) {
+                if (winner.orderId() != orderId) {
+                    throw new PaymentExceptions.RefundNotAllowedException("幂等键已用于其他订单");
+                }
                 return winner;
             }
             throw racedKey;
