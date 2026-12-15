@@ -28,6 +28,7 @@ public class QuotaService {
 
     private final QuotaMapper reservations;
     private final PricingMapper pricing;
+    private final PricingCache pricingCache;
     private final WalletService wallet;
     private final Clock clock;
     private final MeterRegistry metrics;
@@ -35,13 +36,14 @@ public class QuotaService {
     private final long reserveMax;
     private final int reservationTtlMinutes;
 
-    public QuotaService(QuotaMapper reservations, PricingMapper pricing, WalletService wallet,
-                        Clock clock, MeterRegistry metrics,
+    public QuotaService(QuotaMapper reservations, PricingMapper pricing, PricingCache pricingCache,
+                        WalletService wallet, Clock clock, MeterRegistry metrics,
                         @Value("${bookfriend.quota.reserve-estimate:500}") long reserveEstimate,
                         @Value("${bookfriend.quota.reserve-max:2000}") long reserveMax,
                         @Value("${bookfriend.quota.reservation-ttl-minutes:30}") int reservationTtlMinutes) {
         this.reservations = reservations;
         this.pricing = pricing;
+        this.pricingCache = pricingCache;
         this.wallet = wallet;
         this.clock = clock;
         this.metrics = metrics;
@@ -226,9 +228,10 @@ public class QuotaService {
     }
 
     private long actualCredits(UsageCommand command, LocalDateTime now) {
-        PricingRule rule = pricing.findDefault(now);
+        PricingRule rule = pricingCache.findDefault(pricing, now);
         if (hasModelInfo(command)) {
-            PricingRule modelRule = pricing.findForModel(command.provider(), command.model(), now);
+            PricingRule modelRule = pricingCache.findForModel(pricing, command.provider(),
+                    command.model(), now);
             if (modelRule != null) {
                 rule = modelRule;
             }
@@ -247,10 +250,11 @@ public class QuotaService {
                              long estimateCredits) {
         boolean hasTokens = promptTokens > 0 || maxOutputTokens > 0;
         if (hasTokens) {
-            PricingRule rule = pricing.findDefault(LocalDateTime.now(clock));
+            LocalDateTime pricingNow = LocalDateTime.now(clock);
+            PricingRule rule = pricingCache.findDefault(pricing, pricingNow);
             if (provider != null && !provider.isBlank() && model != null && !model.isBlank()) {
-                PricingRule modelRule = pricing.findForModel(provider, model,
-                        LocalDateTime.now(clock));
+                PricingRule modelRule = pricingCache.findForModel(pricing, provider, model,
+                        pricingNow);
                 if (modelRule != null) {
                     rule = modelRule;
                 }

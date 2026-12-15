@@ -28,6 +28,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -155,7 +156,7 @@ public class GatewaySecurityConfig {
     }
 
     @Bean
-    SecurityFilterChain gatewayChain(HttpSecurity http) throws Exception {
+    SecurityFilterChain gatewayChain(HttpSecurity http, GatewayRateLimitFilter rateLimitFilter) throws Exception {
         http.csrf(AbstractHttpConfigurer::disable)
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -174,6 +175,7 @@ public class GatewaySecurityConfig {
                             response.getWriter().write("{\"code\":\"UNAUTHORIZED\",\"message\":\"未认证\","
                                     + "\"detail\":\"\",\"request_id\":\"" + requestId(request) + "\"}");
                         }));
+        http.addFilterAfter(rateLimitFilter, AuthorizationFilter.class);
         return http.build();
     }
 

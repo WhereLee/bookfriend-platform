@@ -13,6 +13,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -35,6 +36,15 @@ public class ApiExceptionHandler {
     public ResponseEntity<ApiError> invalidCredentials(AccountExceptions.InvalidCredentialsException error,
                                                        HttpServletRequest request) {
         return error(HttpStatus.UNAUTHORIZED, ErrorCode.AUTH_FAILED, "认证失败", error.getMessage(), request);
+    }
+
+    @ExceptionHandler(AccountExceptions.LoginRateLimitedException.class)
+    public ResponseEntity<ApiError> loginRateLimited(AccountExceptions.LoginRateLimitedException error,
+                                                     HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, Long.toString(error.retryAfterSeconds()))
+                .body(new ApiError(ErrorCode.RATE_LIMITED.name(), "登录尝试过于频繁", error.getMessage(),
+                        requestId(request)));
     }
 
     @ExceptionHandler(AccountExceptions.TokenReuseException.class)

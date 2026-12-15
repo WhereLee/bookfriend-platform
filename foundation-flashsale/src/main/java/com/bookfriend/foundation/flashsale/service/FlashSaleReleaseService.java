@@ -15,6 +15,8 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class FlashSaleReleaseService {
@@ -27,16 +29,19 @@ public class FlashSaleReleaseService {
     private final ActivityMapper activities;
     private final UserQuotaMapper userQuotas;
     private final TransactionTemplate transaction;
+    private final FlashSaleStockCache stockCache;
     private final Clock clock;
 
     public FlashSaleReleaseService(OutboxMapper outbox, AllocationMapper allocations,
                                    ActivityMapper activities, UserQuotaMapper userQuotas,
-                                   PlatformTransactionManager transactionManager, Clock clock) {
+                                   PlatformTransactionManager transactionManager,
+                                   FlashSaleStockCache stockCache, Clock clock) {
         this.outbox = outbox;
         this.allocations = allocations;
         this.activities = activities;
         this.userQuotas = userQuotas;
         this.transaction = new TransactionTemplate(transactionManager);
+        this.stockCache = stockCache;
         this.clock = clock;
     }
 
@@ -71,8 +76,22 @@ public class FlashSaleReleaseService {
         if (allocation != null && allocations.markReleased(orderId, now) > 0) {
             activities.releaseSold(allocation.activityId(), now);
             userQuotas.releaseUsed(allocation.activityId(), allocation.userId(), now);
+            invalidateAfterCommit(allocation.activityId(), allocation.userId());
         }
         outbox.markPublished(event.id(), now);
+    }
+
+    private void invalidateAfterCommit(long activityId, long userId) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    stockCache.invalidate(activityId, userId);
+                }
+            });
+        } else {
+            stockCache.invalidate(activityId, userId);
+        }
     }
 
     private void recordFailure(OutboxEvent event, RuntimeException error) {

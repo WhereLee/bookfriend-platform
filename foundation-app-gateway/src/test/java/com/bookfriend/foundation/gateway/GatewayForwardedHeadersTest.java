@@ -46,6 +46,7 @@ class GatewayForwardedHeadersTest {
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
+        RedisTestSupport.register(registry);
         registry.add("bookfriend.gateway.commerce-base-url",
                 () -> "http://127.0.0.1:" + CORE.getAddress().getPort());
     }

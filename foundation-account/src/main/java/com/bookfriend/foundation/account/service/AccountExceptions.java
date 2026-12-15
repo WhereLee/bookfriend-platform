@@ -34,4 +34,17 @@ public final class AccountExceptions {
             super("注册已关闭");
         }
     }
+
+    public static class LoginRateLimitedException extends RuntimeException {
+        private final long retryAfterSeconds;
+
+        public LoginRateLimitedException(long retryAfterSeconds) {
+            super("登录尝试过于频繁，请稍后再试");
+            this.retryAfterSeconds = Math.max(1L, retryAfterSeconds);
+        }
+
+        public long retryAfterSeconds() {
+            return retryAfterSeconds;
+        }
+    }
 }

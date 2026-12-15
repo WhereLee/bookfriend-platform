@@ -37,11 +37,12 @@ class AuthControllerClientIpTest {
         AccountService accounts = mock(AccountService.class);
         RefreshTokenService refreshTokens = mock(RefreshTokenService.class);
         JwtIssuer jwt = mock(JwtIssuer.class);
+        LoginAttemptGuard loginGuard = mock(LoginAttemptGuard.class);
         when(accounts.authenticate("u", "p")).thenReturn(USER);
         when(jwt.issue(USER)).thenReturn(new JwtIssuer.Issued("access", 900));
         when(refreshTokens.issue(anyLong(), any(), any()))
                 .thenReturn(new RefreshTokenService.IssuedToken("raw", LocalDateTime.now()));
-        AuthController controller = new AuthController(accounts, refreshTokens, jwt, true);
+        AuthController controller = new AuthController(accounts, refreshTokens, jwt, loginGuard, true);
 
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/auth/login");
         request.setRemoteAddr(remoteAddr);

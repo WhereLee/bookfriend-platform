@@ -1,6 +1,7 @@
 package com.bookfriend.foundation.gateway;
 
 import com.bookfriend.foundation.common.HmacSigner;
+import io.micrometer.core.instrument.MeterRegistry;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import java.io.IOException;
@@ -14,7 +15,10 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
 
@@ -31,30 +35,68 @@ public class CoreInternalClient {
     private final JsonMapper json;
     private final String baseUrl;
     private final String secret;
+    private final StringRedisTemplate redis;
+    private final MeterRegistry metrics;
+    private final long cacheTtlSeconds;
 
     public CoreInternalClient(JsonMapper json,
                               org.springframework.core.env.Environment environment,
+                              String baseUrl,
+                              String secret) {
+        this(json, environment, baseUrl, secret, null, null, 30);
+    }
+
+    @Autowired
+    public CoreInternalClient(JsonMapper json,
+                              org.springframework.core.env.Environment environment,
                               @Value("${bookfriend.gateway.commerce-base-url:http://commerce-core:8081}") String baseUrl,
-                              @Value("${bookfriend.gateway.context-secret:}") String secret) {
+                              @Value("${bookfriend.gateway.context-secret:}") String secret,
+                              ObjectProvider<StringRedisTemplate> redisProvider,
+                              ObjectProvider<MeterRegistry> metricsProvider,
+                              @Value("${bookfriend.gateway.ownership-cache-ttl-seconds:30}") long cacheTtlSeconds) {
         this.json = json;
         this.baseUrl = baseUrl.replaceAll("/+$", "");
         this.secret = secret == null ? "" : secret;
+        this.redis = redisProvider == null ? null : redisProvider.getIfAvailable();
+        this.metrics = metricsProvider == null ? null : metricsProvider.getIfAvailable();
+        this.cacheTtlSeconds = Math.max(1L, cacheTtlSeconds);
         if (environment.matchesProfiles("prod") && InternalSecrets.isDevPlaceholder(this.secret)) {
             throw InternalSecrets.prodGuardFailure();
         }
     }
 
     public SessionOwner sessionOwner(String sessionId) {
+        String key = sessionOwnerKey(sessionId);
+        SessionOwner cached = cachedSessionOwner(key);
+        if (cached != null) {
+            metric("gateway_ownership_cache_total", "result", "hit", "type", "session");
+            return cached;
+        }
+        metric("gateway_ownership_cache_total", "result", "miss", "type", "session");
         JsonNode body = call("GET", "/internal/session-owners/" + sessionId, null);
-        return new SessionOwner(body.path("owned").asBoolean(false),
+        SessionOwner owner = new SessionOwner(body.path("owned").asBoolean(false),
                 body.hasNonNull("user_id") ? body.get("user_id").asLong() : null,
                 body.hasNonNull("book_id") ? body.get("book_id").asLong() : null);
+        putSessionOwner(key, owner);
+        return owner;
     }
 
     public BookOwner bookOwner(long bookId) {
+        String key = bookOwnerKey(bookId);
+        BookOwner cached = cachedBookOwner(key);
+        if (cached != null) {
+            metric("gateway_ownership_cache_total", "result", "hit", "type", "book");
+            return cached;
+        }
+        metric("gateway_ownership_cache_total", "result", "miss", "type", "book");
         JsonNode body = call("GET", "/internal/books/" + bookId, null);
-        return new BookOwner(body.path("exists").asBoolean(false),
+        BookOwner owner = new BookOwner(body.path("exists").asBoolean(false),
                 body.hasNonNull("owner_user_id") ? body.get("owner_user_id").asLong() : null);
+        if (owner.exists()) {
+            put(key, java.util.List.of(Boolean.toString(owner.exists()),
+                    owner.ownerUserId() == null ? "" : owner.ownerUserId().toString()));
+        }
+        return owner;
     }
 
     public void registerSession(long userId, String sessionId, long bookId) {
@@ -63,10 +105,100 @@ public class CoreInternalClient {
         payload.put("book_id", bookId);
         payload.put("user_id", userId);
         call("POST", "/internal/session-owners", bytes(payload));
+        invalidateSessionOwner(sessionId);
     }
 
     public void removeSession(long userId, String sessionId) {
-        call("DELETE", "/internal/session-owners/" + sessionId + "?user_id=" + userId, null);
+        try {
+            call("DELETE", "/internal/session-owners/" + sessionId + "?user_id=" + userId, null);
+        } finally {
+            invalidateSessionOwner(sessionId);
+        }
+    }
+
+    public void invalidateSessionOwner(String sessionId) {
+        if (redis == null) {
+            return;
+        }
+        try {
+            redis.delete(sessionOwnerKey(sessionId));
+        } catch (RuntimeException error) {
+            metric("gateway_ownership_cache_degraded_total", "operation", "delete");
+        }
+    }
+
+    private SessionOwner cachedSessionOwner(String key) {
+        if (redis == null) {
+            return null;
+        }
+        try {
+            String raw = redis.opsForValue().get(key);
+            if (raw == null || raw.isBlank()) {
+                return null;
+            }
+            String[] parts = raw.split("\\|", -1);
+            if (parts.length != 3) {
+                return null;
+            }
+            return new SessionOwner(Boolean.parseBoolean(parts[0]),
+                    parts[1].isBlank() ? null : Long.parseLong(parts[1]),
+                    parts[2].isBlank() ? null : Long.parseLong(parts[2]));
+        } catch (RuntimeException error) {
+            metric("gateway_ownership_cache_degraded_total", "operation", "get");
+            return null;
+        }
+    }
+
+    private void putSessionOwner(String key, SessionOwner owner) {
+        put(key, java.util.List.of(Boolean.toString(owner.owned()),
+                owner.userId() == null ? "" : owner.userId().toString(),
+                owner.bookId() == null ? "" : owner.bookId().toString()));
+    }
+
+    private BookOwner cachedBookOwner(String key) {
+        if (redis == null) {
+            return null;
+        }
+        try {
+            String raw = redis.opsForValue().get(key);
+            if (raw == null || raw.isBlank()) {
+                return null;
+            }
+            String[] parts = raw.split("\\|", -1);
+            if (parts.length != 2) {
+                return null;
+            }
+            return new BookOwner(Boolean.parseBoolean(parts[0]),
+                    parts[1].isBlank() ? null : Long.parseLong(parts[1]));
+        } catch (RuntimeException error) {
+            metric("gateway_ownership_cache_degraded_total", "operation", "get");
+            return null;
+        }
+    }
+
+    private void put(String key, java.util.List<String> values) {
+        if (redis == null) {
+            return;
+        }
+        try {
+            redis.opsForValue().set(key, String.join("|", values), Duration.ofSeconds(cacheTtlSeconds));
+        } catch (RuntimeException error) {
+            metric("gateway_ownership_cache_degraded_total", "operation", "set");
+        }
+    }
+
+    private void metric(String name, String... tags) {
+        if (metrics != null) {
+            metrics.counter(name, tags).increment();
+        }
+    }
+
+    private static String sessionOwnerKey(String sessionId) {
+        return "gateway:cache:session-owner:" + sessionId;
+    }
+
+    private static String bookOwnerKey(long bookId) {
+        return "gateway:cache:book-owner:" + bookId;
     }
 
     private JsonNode call(String method, String pathAndQuery, byte[] body) {

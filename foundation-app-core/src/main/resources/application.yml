@@ -50,6 +50,10 @@ bookfriend:
     base-url: ${BOOKFRIEND_PYTHON_BASE_URL:}
   auth:
     registration-enabled: ${BOOKFRIEND_REGISTRATION_ENABLED:true}
+    login-protection:
+      max-account-failures: ${BOOKFRIEND_LOGIN_MAX_ACCOUNT_FAILURES:5}
+      max-ip-failures: ${BOOKFRIEND_LOGIN_MAX_IP_FAILURES:20}
+      window-seconds: ${BOOKFRIEND_LOGIN_WINDOW_SECONDS:900}
     bootstrap-admin:
       username: ${BOOKFRIEND_ADMIN_USERNAME:}
       password: ${BOOKFRIEND_ADMIN_PASSWORD:}

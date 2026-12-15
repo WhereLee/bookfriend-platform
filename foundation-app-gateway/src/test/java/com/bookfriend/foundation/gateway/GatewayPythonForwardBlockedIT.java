@@ -57,6 +57,7 @@ class GatewayPythonForwardBlockedIT {
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
+        RedisTestSupport.register(registry);
         registry.add("bookfriend.security.jwt-secret", () -> JWT_SECRET);
 
         registry.add("bookfriend.gateway.context-secret", () -> "");

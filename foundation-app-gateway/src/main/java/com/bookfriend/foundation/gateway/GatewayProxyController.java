@@ -352,7 +352,7 @@ public class GatewayProxyController {
         return decodePath(request.getRequestURI()) + query(request);
     }
 
-    private static String decodePath(String raw) {
+    static String decodePath(String raw) {
         if (raw.indexOf('%') < 0) {
             return raw;
         }

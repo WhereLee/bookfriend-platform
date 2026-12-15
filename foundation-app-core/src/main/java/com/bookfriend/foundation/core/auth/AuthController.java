@@ -28,13 +28,16 @@ public class AuthController {
     private final AccountService accounts;
     private final RefreshTokenService refreshTokens;
     private final JwtIssuer jwt;
+    private final LoginAttemptGuard loginGuard;
     private final boolean registrationEnabled;
 
     public AuthController(AccountService accounts, RefreshTokenService refreshTokens, JwtIssuer jwt,
+                          LoginAttemptGuard loginGuard,
                           @Value("${bookfriend.auth.registration-enabled:true}") boolean registrationEnabled) {
         this.accounts = accounts;
         this.refreshTokens = refreshTokens;
         this.jwt = jwt;
+        this.loginGuard = loginGuard;
         this.registrationEnabled = registrationEnabled;
     }
 
@@ -50,7 +53,16 @@ public class AuthController {
 
     @PostMapping("/login")
     public TokenResponse login(@Valid @RequestBody LoginRequest body, HttpServletRequest request) {
-        return tokens(accounts.authenticate(body.username(), body.password()), request);
+        String clientIp = request.getRemoteAddr();
+        loginGuard.assertAllowed(body.username(), clientIp);
+        try {
+            User user = accounts.authenticate(body.username(), body.password());
+            loginGuard.resetAccount(body.username());
+            return tokens(user, request);
+        } catch (AccountExceptions.InvalidCredentialsException error) {
+            loginGuard.recordFailure(body.username(), clientIp);
+            throw error;
+        }
     }
 
     @PostMapping("/refresh")

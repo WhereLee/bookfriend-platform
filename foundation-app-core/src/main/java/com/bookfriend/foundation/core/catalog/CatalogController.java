@@ -2,6 +2,7 @@ package com.bookfriend.foundation.core.catalog;
 
 import com.bookfriend.foundation.catalog.domain.Book;
 import com.bookfriend.foundation.catalog.domain.Product;
+import com.bookfriend.foundation.catalog.service.CatalogExceptions;
 import com.bookfriend.foundation.catalog.service.CatalogService;
 import com.bookfriend.foundation.catalog.service.ProductService;
 import com.bookfriend.foundation.core.auth.CurrentUser;
@@ -31,38 +32,50 @@ public class CatalogController {
 
     private final CatalogService catalog;
     private final ProductService products;
+    private final CatalogCache cache;
 
-    public CatalogController(CatalogService catalog, ProductService products) {
+    public CatalogController(CatalogService catalog, ProductService products, CatalogCache cache) {
         this.catalog = catalog;
         this.products = products;
+        this.cache = cache;
     }
 
     @GetMapping("/catalog/books")
     public List<BookView> books(Authentication authentication) {
-        return catalog.listBooks(CurrentUser.id(authentication)).stream().map(BookView::from).toList();
+        long userId = CurrentUser.id(authentication);
+        return cache.booksByOwner(userId, () -> catalog.listBooks(userId))
+                .stream().map(BookView::from).toList();
     }
 
     @PostMapping(value = "/catalog/books", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<BookView> upload(@RequestParam("file") MultipartFile file,
                                            Authentication authentication) throws IOException {
-        Book book = catalog.upload(CurrentUser.id(authentication),
-                file.getOriginalFilename(), file.getInputStream());
+        long userId = CurrentUser.id(authentication);
+        Book book = catalog.upload(userId, file.getOriginalFilename(), file.getInputStream());
+        cache.evictOwnerBooks(userId);
+        cache.evictBook(book.id());
         return ResponseEntity.status(HttpStatus.CREATED).body(BookView.from(book));
     }
 
     @GetMapping("/catalog/books/{id}")
     public BookView book(@PathVariable long id, Authentication authentication) {
-        return BookView.from(catalog.getOwnedBook(CurrentUser.id(authentication), id));
+        long userId = CurrentUser.id(authentication);
+        Book book = cache.book(id, () -> catalog.bookOwnerOf(id));
+        if (book.ownerUserId() != userId) {
+            throw new CatalogExceptions.BookNotFoundException();
+        }
+        return BookView.from(book);
     }
 
     @GetMapping("/catalog/products")
     public List<ProductView> products() {
-        return products.listActive().stream().map(ProductView::from).toList();
+        return cache.activeProducts(products::listActive).stream().map(ProductView::from).toList();
     }
 
     @PostMapping("/admin/products")
     public ResponseEntity<ProductView> createProduct(@Valid @RequestBody CreateProductRequest body) {
         Product product = products.create(body.sku(), body.name(), body.tokenAmount(), body.priceCents());
+        cache.evictActiveProducts();
         return ResponseEntity.status(HttpStatus.CREATED).body(ProductView.from(product));
     }
 

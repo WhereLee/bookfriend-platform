@@ -44,6 +44,7 @@ class ReconFlowIT {
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
+        RedisTestSupport.register(registry);
         registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
         registry.add("spring.datasource.username", MYSQL::getUsername);
         registry.add("spring.datasource.password", MYSQL::getPassword);

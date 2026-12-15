@@ -17,6 +17,8 @@ import java.time.LocalDateTime;
 import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class FlashSaleService {
@@ -28,12 +30,13 @@ public class FlashSaleService {
     private final OrderService orders;
     private final AuditService audit;
     private final MeterRegistry metrics;
+    private final FlashSaleStockCache stockCache;
     private final Clock clock;
 
     public FlashSaleService(ActivityMapper activities, AllocationMapper allocations,
                             UserQuotaMapper userQuotas, ProductService products,
                             OrderService orders, AuditService audit, MeterRegistry metrics,
-                            Clock clock) {
+                            FlashSaleStockCache stockCache, Clock clock) {
         this.activities = activities;
         this.allocations = allocations;
         this.userQuotas = userQuotas;
@@ -41,6 +44,7 @@ public class FlashSaleService {
         this.orders = orders;
         this.audit = audit;
         this.metrics = metrics;
+        this.stockCache = stockCache;
         this.clock = clock;
     }
 
@@ -96,6 +100,16 @@ public class FlashSaleService {
                 || now.isBefore(activity.startsAt()) || !now.isBefore(activity.endsAt())) {
             throw new FlashSaleExceptions.ActivityNotActiveException("活动未开始或已结束");
         }
+        FlashSaleStockCache.Reservation reservation = stockCache.reserve(activity, userId, now);
+        if (reservation.decision() == FlashSaleStockCache.Decision.SOLD_OUT) {
+            throw new FlashSaleExceptions.SoldOutException("已售罄");
+        }
+        if (reservation.decision() == FlashSaleStockCache.Decision.LIMIT_REACHED) {
+            throw new FlashSaleExceptions.LimitReachedException("已达每人限购");
+        }
+        if (reservation.redisReserved()) {
+            registerRollbackRelease(activityId, userId);
+        }
         if (activities.trySell(activityId, now) == 0) {
             throw new FlashSaleExceptions.SoldOutException("已售罄");
         }
@@ -113,6 +127,20 @@ public class FlashSaleService {
         audit.append("USER", userId, "FLASHSALE_PURCHASE", "order", order.id(),
                 "{\"activityId\":" + activityId + "}");
         return order;
+    }
+
+    private void registerRollbackRelease(long activityId, long userId) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status != STATUS_COMMITTED) {
+                    stockCache.release(activityId, userId);
+                }
+            }
+        });
     }
 
     private boolean useUserQuota(long activityId, long userId, int limit, LocalDateTime now) {

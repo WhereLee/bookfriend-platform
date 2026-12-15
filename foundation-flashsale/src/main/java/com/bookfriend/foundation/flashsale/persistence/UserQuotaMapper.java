@@ -4,6 +4,7 @@ import java.time.LocalDateTime;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 @Mapper
@@ -32,4 +33,9 @@ public interface UserQuotaMapper {
             """)
     int releaseUsed(@Param("activityId") long activityId, @Param("userId") long userId,
                     @Param("now") LocalDateTime now);
+    @Select("""
+            SELECT used FROM fs_user_quotas
+            WHERE activity_id = #{activityId} AND user_id = #{userId}
+            """)
+    Integer findUsed(@Param("activityId") long activityId, @Param("userId") long userId);
 }
