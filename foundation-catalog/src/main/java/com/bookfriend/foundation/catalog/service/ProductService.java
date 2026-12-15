@@ -100,7 +100,7 @@ public class ProductService {
         ProductStatus nextStatus = current.status();
         if (status != null) {
             try {
-                nextStatus = ProductStatus.valueOf(status.trim().toUpperCase());
+                nextStatus = ProductStatus.valueOf(status.trim().toUpperCase(java.util.Locale.ROOT));
             } catch (IllegalArgumentException error) {
                 throw new CatalogExceptions.ProductConflictException("商品状态不合法");
             }

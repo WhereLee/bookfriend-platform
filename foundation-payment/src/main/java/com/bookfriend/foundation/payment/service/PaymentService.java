@@ -90,28 +90,24 @@ public class PaymentService {
 
     @Transactional
     public Payment confirmMock(long userId, String paymentNo) {
-        Payment snapshot = payments.findByPaymentNo(paymentNo);
-        if (snapshot == null || snapshot.userId() != userId) {
-            throw new PaymentExceptions.PaymentNotFoundException();
-        }
-        Order order = orders.lockById(snapshot.orderId());
-        if (order == null || order.userId() != userId) {
-            throw new OrderExceptions.OrderNotFoundException("订单不存在");
-        }
         Payment locked = payments.lockByPaymentNo(paymentNo);
-        if (locked == null) {
+        if (locked == null || locked.userId() != userId) {
             throw new PaymentExceptions.PaymentNotFoundException();
         }
         if (locked.status() == PaymentStatus.SUCCEEDED) {
             return locked;
         }
+        if (locked.status() != PaymentStatus.INITIATED && locked.status() != PaymentStatus.PAYING) {
+            throw new PaymentExceptions.PaymentConflictException("支付单状态不允许支付");
+        }
+        Order order = orders.lockById(locked.orderId());
+        if (order == null || order.userId() != userId) {
+            throw new OrderExceptions.OrderNotFoundException("订单不存在");
+        }
         if (locked.status() == PaymentStatus.INITIATED) {
             LocalDateTime now = LocalDateTime.now(clock);
             payments.markPaying(locked.id(), now);
             locked = payments.lockByPaymentNo(paymentNo);
-        }
-        if (locked.status() != PaymentStatus.INITIATED && locked.status() != PaymentStatus.PAYING) {
-            throw new PaymentExceptions.PaymentConflictException("支付单状态不允许支付");
         }
         LocalDateTime now = LocalDateTime.now(clock);
         Applied applied = applySuccess(order, locked, "MOCK-" + UUID.randomUUID(), now);
@@ -121,7 +117,7 @@ public class PaymentService {
     @Transactional
     public CallbackResult applyCallback(CallbackCommand command, String payloadSha256, String signature) {
         validateCallback(command, payloadSha256);
-        String status = command.status().trim().toUpperCase();
+        String status = command.status().trim().toUpperCase(java.util.Locale.ROOT);
         if (!"SUCCESS".equals(status) && !"FAILED".equals(status)) {
             throw new IllegalArgumentException("非法回调状态: " + command.status());
         }
@@ -138,10 +134,6 @@ public class PaymentService {
         }
         if (existingPayment.amountCents() != command.amountCents()) {
             throw new PaymentExceptions.PaymentConflictException("回调金额不一致");
-        }
-        Order order = orders.lockById(existingPayment.orderId());
-        if (order == null) {
-            throw new OrderExceptions.OrderNotFoundException("订单不存在");
         }
         Payment locked = payments.lockByPaymentNo(command.paymentNo());
         if (locked == null) {
@@ -163,10 +155,14 @@ public class PaymentService {
                 throw new PaymentExceptions.PaymentConflictException("支付单状态异常");
             }
             callbacks.markApplied(command.externalTxnId(), payloadSha256);
-            audit.append("SYSTEM", 0, "PAYMENT_FAILED", "order", order.id(),
+            audit.append("SYSTEM", 0, "PAYMENT_FAILED", "order", existingPayment.orderId(),
                     "{\"paymentNo\":\"" + locked.paymentNo() + "\"}");
             metrics.counter("payment_callback_failed_total").increment();
             return new CallbackResult(payments.findByPaymentNo(locked.paymentNo()), false, false, null);
+        }
+        Order order = orders.lockById(existingPayment.orderId());
+        if (order == null) {
+            throw new OrderExceptions.OrderNotFoundException("订单不存在");
         }
         Applied applied;
         try {
@@ -357,7 +353,7 @@ public class PaymentService {
             return null;
         }
         try {
-            return PaymentStatus.valueOf(status.trim().toUpperCase()).name();
+            return PaymentStatus.valueOf(status.trim().toUpperCase(java.util.Locale.ROOT)).name();
         } catch (IllegalArgumentException error) {
             throw new IllegalArgumentException("非法支付状态: " + status);
         }

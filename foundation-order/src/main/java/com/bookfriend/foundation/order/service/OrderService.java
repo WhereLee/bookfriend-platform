@@ -215,7 +215,7 @@ public class OrderService {
             return null;
         }
         try {
-            return OrderStatus.valueOf(status.trim().toUpperCase()).name();
+            return OrderStatus.valueOf(status.trim().toUpperCase(java.util.Locale.ROOT)).name();
         } catch (IllegalArgumentException error) {
             throw new IllegalArgumentException("非法订单状态: " + status);
         }
