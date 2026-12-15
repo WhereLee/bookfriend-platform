@@ -1,8 +1,15 @@
 name: bookfriend-platform
 
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+
 services:
   mysql:
     image: mysql:8.4.13
+    logging: *default-logging
     mem_limit: 768m
     restart: unless-stopped
     command:
@@ -24,6 +31,7 @@ services:
 
   redis:
     image: redis:8.12.2
+    logging: *default-logging
     mem_limit: 192m
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
@@ -37,6 +45,7 @@ services:
 
   kafka:
     image: apache/kafka:4.4.0
+    logging: *default-logging
     mem_limit: 1152m
     restart: unless-stopped
     environment:
@@ -53,6 +62,9 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_RETENTION_HOURS: "72"
+      KAFKA_LOG_RETENTION_BYTES: "268435456"
+      KAFKA_LOG_SEGMENT_BYTES: "67108864"
     volumes:
       - kafka-data:/var/lib/kafka/data
     healthcheck:
@@ -64,6 +76,7 @@ services:
 
   commerce-core:
     profiles: ["apps"]
+    logging: *default-logging
     build:
       context: .
       dockerfile: Dockerfile
@@ -96,6 +109,7 @@ services:
 
   quota-gateway:
     profiles: ["apps"]
+    logging: *default-logging
     build:
       context: .
       dockerfile: Dockerfile

@@ -91,4 +91,25 @@ public interface ActivityMapper {
             WHERE id = #{id} AND sold > 0
             """)
     int releaseSold(@Param("id") long id, @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE fs_activities
+            SET name = #{name}, discount_bp = #{discountBp}, quota = #{quota},
+                per_user_limit = #{perUserLimit}, payment_timeout_minutes = #{paymentTimeoutMinutes},
+                starts_at = #{startsAt}, ends_at = #{endsAt}, version = version + 1, updated_at = #{now}
+            WHERE id = #{id} AND status <> 'ENDED' AND sold <= #{quota}
+            """)
+    int update(@Param("id") long id, @Param("name") String name,
+               @Param("discountBp") int discountBp, @Param("quota") int quota,
+               @Param("perUserLimit") int perUserLimit,
+               @Param("paymentTimeoutMinutes") int paymentTimeoutMinutes,
+               @Param("startsAt") LocalDateTime startsAt, @Param("endsAt") LocalDateTime endsAt,
+               @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE fs_activities
+            SET status = 'ENDED', version = version + 1, updated_at = #{now}
+            WHERE id = #{id} AND status <> 'ENDED'
+            """)
+    int endById(@Param("id") long id, @Param("now") LocalDateTime now);
 }

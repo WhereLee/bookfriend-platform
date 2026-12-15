@@ -71,6 +71,11 @@ public class TradeEventConsumer {
         switch (envelope.eventType()) {
             case "order.paid" -> fulfillment.processEvent(event);
             case "order.closed" -> releases.processEvent(event);
+            case "payment.succeeded", "payment.failed", "refund.succeeded",
+                 "flashsale.activity.started", "flashsale.activity.ended" -> {
+                metrics.counter("mq_events_consumed_total", "event_type", envelope.eventType(),
+                        "result", "noted").increment();
+            }
             default -> {
                 metrics.counter("mq_events_consumed_total", "event_type", envelope.eventType(),
                         "result", "ignored").increment();

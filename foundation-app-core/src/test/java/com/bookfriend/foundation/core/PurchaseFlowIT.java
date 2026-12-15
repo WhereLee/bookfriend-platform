@@ -645,6 +645,13 @@ class PurchaseFlowIT {
         mvc.perform(get("/api/admin/usage")
                         .header("Authorization", "Bearer " + user))
                 .andExpect(status().isForbidden());
+        mvc.perform(get("/api/admin/audit?targetType=order&targetId=" + orderId)
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isArray());
+        mvc.perform(get("/api/admin/audit")
+                        .header("Authorization", "Bearer " + user))
+                .andExpect(status().isForbidden());
     }
 
     private ResultActions callback(String body, String nonce, String secret) throws Exception {

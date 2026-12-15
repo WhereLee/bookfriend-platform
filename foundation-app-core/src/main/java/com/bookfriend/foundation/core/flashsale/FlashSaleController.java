@@ -19,6 +19,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -84,6 +85,19 @@ public class FlashSaleController {
         return ActivityView.from(flashSales.rebuildActivityCache(id));
     }
 
+    @PatchMapping("/admin/flashsales/{id}")
+    public ActivityView update(@PathVariable long id,
+                               @Valid @RequestBody UpdateActivityRequest body) {
+        return ActivityView.from(flashSales.updateActivity(id, body.name(), body.discountBp(),
+                body.quota(), body.perUserLimit(), body.paymentTimeoutMinutes(), body.startsAt(),
+                body.endsAt()));
+    }
+
+    @PostMapping("/admin/flashsales/{id}/end")
+    public ActivityView end(@PathVariable long id) {
+        return ActivityView.from(flashSales.endActivity(id));
+    }
+
     public record CreateActivityRequest(
             @Min(1) long productId,
             @NotBlank @Size(max = 100) String name,
@@ -93,6 +107,16 @@ public class FlashSaleController {
             @NotNull LocalDateTime startsAt,
             @NotNull LocalDateTime endsAt,
             @Min(1) @Max(1440) Integer paymentTimeoutMinutes) {
+    }
+
+    public record UpdateActivityRequest(
+            @Size(max = 100) String name,
+            @Min(0) @Max(10000) Integer discountBp,
+            @Min(1) Integer quota,
+            @Min(1) Integer perUserLimit,
+            @Min(1) @Max(1440) Integer paymentTimeoutMinutes,
+            LocalDateTime startsAt,
+            LocalDateTime endsAt) {
     }
 
     public record ActivityView(long id, long productId, String name, int discountBp, int quota,

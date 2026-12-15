@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -356,6 +357,54 @@ class QuotaFlashSaleFlowIT {
         assertEquals("ENDED", flashSales.get(scheduled.id()).status());
         assertEquals("ENDED", flashSales.stats(scheduled.id()).effectiveStatus());
         assertTrue(redis.opsForValue().get(stockKey) == null);
+    }
+
+    @Test
+    void flashSaleAdminEditAndEarlyEnd() throws Exception {
+        LocalDateTime now = LocalDateTime.now(clock);
+        Product pack = products.create("edit-pack", "编辑秒杀包", 100, 100);
+        Activity activity = flashSales.create(pack.id(), "待编辑活动", 5000, 3, 1,
+                now.minusMinutes(1), now.plusHours(1));
+        register("edituser");
+        register("editadmin");
+        jdbc.update("UPDATE acct_users SET role = 'ADMIN' WHERE username = 'editadmin'");
+        String admin = login("editadmin");
+        String user = login("edituser");
+        purchase("/api/flashsales/" + activity.id() + "/orders", user, "edit-f-1");
+
+        mvc.perform(patch("/api/admin/flashsales/" + activity.id())
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"name":"改名活动","discountBp":6000,"quota":5}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("改名活动"))
+                .andExpect(jsonPath("$.quota").value(5))
+                .andExpect(jsonPath("$.sold").value(1))
+                .andExpect(jsonPath("$.remaining").value(4))
+                .andExpect(jsonPath("$.discountBp").value(6000));
+        mvc.perform(patch("/api/admin/flashsales/" + activity.id())
+                        .header("Authorization", "Bearer " + user)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"x\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(patch("/api/admin/flashsales/" + activity.id())
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"quota\":0}"))
+                .andExpect(status().isUnprocessableEntity());
+
+        mvc.perform(post("/api/admin/flashsales/" + activity.id() + "/end")
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ENDED"))
+                .andExpect(jsonPath("$.effectiveStatus").value("ENDED"));
+        assertTrue(redis.opsForValue().get("bf:fs:{" + activity.id() + "}:stock") == null);
+        mvc.perform(post("/api/admin/flashsales/" + activity.id() + "/orders")
+                        .header("Authorization", "Bearer " + user)
+                        .header("Idempotency-Key", "edit-f-2"))
+                .andExpect(status().isConflict());
     }
 
     private String login(String username) throws Exception {

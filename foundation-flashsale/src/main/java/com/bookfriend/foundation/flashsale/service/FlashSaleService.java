@@ -138,6 +138,78 @@ public class FlashSaleService {
         return stats(activity, now);
     }
 
+    @Transactional
+    public ActivityStats updateActivity(long id, String name, Integer discountBp, Integer quota,
+                                        Integer perUserLimit, Integer paymentTimeoutMinutes,
+                                        LocalDateTime startsAt, LocalDateTime endsAt) {
+        if (name == null && discountBp == null && quota == null && perUserLimit == null
+                && paymentTimeoutMinutes == null && startsAt == null && endsAt == null) {
+            throw new FlashSaleExceptions.InvalidActivityException("没有可更新字段");
+        }
+        Activity current = get(id);
+        if ("ENDED".equals(current.status())) {
+            throw new FlashSaleExceptions.InvalidActivityException("已结束活动不可编辑");
+        }
+        String nextName = name == null ? current.name() : name.trim();
+        if (nextName.isBlank() || nextName.length() > 100) {
+            throw new FlashSaleExceptions.InvalidActivityException("活动名不合法");
+        }
+        int nextDiscount = discountBp == null ? current.discountBp() : discountBp;
+        if (nextDiscount < 0 || nextDiscount > 10000) {
+            throw new FlashSaleExceptions.InvalidActivityException("折扣需在 0-10000 bp");
+        }
+        int nextQuota = quota == null ? current.quota() : quota;
+        if (nextQuota < current.sold() || nextQuota <= 0) {
+            throw new FlashSaleExceptions.InvalidActivityException("名额不能低于已售数量");
+        }
+        int nextLimit = perUserLimit == null ? current.perUserLimit() : perUserLimit;
+        if (nextLimit <= 0) {
+            throw new FlashSaleExceptions.InvalidActivityException("限购必须为正");
+        }
+        int nextTimeout = paymentTimeoutMinutes == null ? current.paymentTimeoutMinutes()
+                : paymentTimeoutMinutes;
+        if (nextTimeout < 1 || nextTimeout > MAX_PAYMENT_TIMEOUT_MINUTES) {
+            throw new FlashSaleExceptions.InvalidActivityException("支付超时时间需在 1-1440 分钟");
+        }
+        LocalDateTime nextStart = startsAt == null ? current.startsAt() : startsAt;
+        LocalDateTime nextEnd = endsAt == null ? current.endsAt() : endsAt;
+        if (nextStart == null || nextEnd == null || !nextStart.isBefore(nextEnd)) {
+            throw new FlashSaleExceptions.InvalidActivityException("时间窗不合法");
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (!nextEnd.isAfter(now)) {
+            throw new FlashSaleExceptions.InvalidActivityException("活动结束时间必须晚于当前时间");
+        }
+        if (activities.update(id, nextName, nextDiscount, nextQuota, nextLimit, nextTimeout,
+                nextStart, nextEnd, now) == 0) {
+            throw new FlashSaleExceptions.InvalidActivityException("活动状态或名额不允许修改");
+        }
+        Activity updated = get(id);
+        if ("ACTIVE".equals(updated.status())) {
+            stockCache.rebuild(updated, now);
+        } else {
+            stockCache.evictActivity(id);
+            stockCache.warmUp(updated, now);
+        }
+        audit.append("ADMIN", 0, "FLASHSALE_UPDATE", "flashsale", id,
+                "{\"quota\":" + nextQuota + ",\"discountBp\":" + nextDiscount + "}");
+        return stats(updated, now);
+    }
+
+    @Transactional
+    public ActivityStats endActivity(long id) {
+        Activity current = get(id);
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (!"ENDED".equals(current.status())) {
+            if (activities.endById(id, now) == 0) {
+                throw new FlashSaleExceptions.InvalidActivityException("活动结束失败");
+            }
+            afterCommit(() -> stockCache.evictActivity(id));
+            audit.append("ADMIN", 0, "FLASHSALE_END", "flashsale", id, "{}");
+        }
+        return stats(get(id), now);
+    }
+
     public int reconcileActive() {
         LocalDateTime now = LocalDateTime.now(clock);
         int repaired = 0;

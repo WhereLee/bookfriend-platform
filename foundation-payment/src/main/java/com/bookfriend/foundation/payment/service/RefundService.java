@@ -1,6 +1,7 @@
 package com.bookfriend.foundation.payment.service;
 
 import com.bookfriend.foundation.common.audit.AuditService;
+import com.bookfriend.foundation.common.outbox.OutboxWriter;
 import com.bookfriend.foundation.order.domain.Order;
 import com.bookfriend.foundation.order.domain.OrderItem;
 import com.bookfriend.foundation.order.domain.OrderStatus;
@@ -28,11 +29,14 @@ public class RefundService {
     private final OrderService orders;
     private final WalletService wallet;
     private final AuditService audit;
+    private final OutboxWriter outbox;
     private final Clock clock;
     private final int windowHours;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public RefundService(RefundMapper refunds, PaymentMapper payments, OrderService orders,
-                         WalletService wallet, AuditService audit, Clock clock,
+                         WalletService wallet, AuditService audit, OutboxWriter outbox,
+                         Clock clock,
                          @Value("${bookfriend.payment.refund-window-hours:168}") int windowHours) {
         if (windowHours < 1) {
             throw new IllegalStateException("bookfriend.payment.refund-window-hours must be >= 1");
@@ -42,8 +46,14 @@ public class RefundService {
         this.orders = orders;
         this.wallet = wallet;
         this.audit = audit;
+        this.outbox = outbox;
         this.clock = clock;
         this.windowHours = windowHours;
+    }
+
+    public RefundService(RefundMapper refunds, PaymentMapper payments, OrderService orders,
+                         WalletService wallet, AuditService audit, Clock clock, int windowHours) {
+        this(refunds, payments, orders, wallet, audit, null, clock, windowHours);
     }
 
     @Transactional
@@ -135,6 +145,11 @@ public class RefundService {
             orders.markRefunded(orderId);
         }
         refunds.markSucceeded(refundId, now);
+        if (outbox != null) {
+            outbox.append("refund", refundId, "refund.succeeded",
+                    "{\"refundNo\":\"" + refundNo + "\",\"orderId\":" + orderId
+                            + ",\"amountCents\":" + amount + "}", now);
+        }
         audit.append("USER", userId, "ORDER_REFUND", "order", orderId,
                 "{\"refundNo\":\"" + refundNo + "\",\"amount_cents\":" + amount
                         + ",\"claw_credits\":" + clawCredits + "}");

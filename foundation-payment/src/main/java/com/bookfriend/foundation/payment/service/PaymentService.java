@@ -155,6 +155,9 @@ public class PaymentService {
                 throw new PaymentExceptions.PaymentConflictException("支付单状态异常");
             }
             callbacks.markApplied(command.externalTxnId(), payloadSha256);
+            outbox.append("payment", locked.id(), "payment.failed",
+                    "{\"paymentNo\":\"" + locked.paymentNo() + "\",\"orderId\":"
+                            + existingPayment.orderId() + "}", now);
             audit.append("SYSTEM", 0, "PAYMENT_FAILED", "order", existingPayment.orderId(),
                     "{\"paymentNo\":\"" + locked.paymentNo() + "\"}");
             metrics.counter("payment_callback_failed_total").increment();
@@ -291,6 +294,10 @@ public class PaymentService {
             outbox.append("order", order.id(), "order.paid",
                     "{\"orderId\":" + order.id() + ",\"paymentNo\":\""
                             + lockedPayment.paymentNo() + "\"}", now);
+            outbox.append("payment", lockedPayment.id(), "payment.succeeded",
+                    "{\"paymentNo\":\"" + lockedPayment.paymentNo() + "\",\"orderId\":"
+                            + order.id() + ",\"amountCents\":" + lockedPayment.amountCents() + "}",
+                    now);
             audit.append("USER", order.userId(), "ORDER_PAY", "order", order.id(),
                     "{\"paymentNo\":\"" + lockedPayment.paymentNo() + "\"}");
             metrics.counter("payment_succeeded_total").increment();
@@ -315,6 +322,12 @@ public class PaymentService {
         if (refunds.markSucceeded(refundId, now) == 0) {
             throw new PaymentExceptions.PaymentConflictException("补偿退款失败");
         }
+        outbox.append("payment", payment.id(), "payment.succeeded",
+                "{\"paymentNo\":\"" + payment.paymentNo() + "\",\"orderId\":" + order.id()
+                        + ",\"amountCents\":" + payment.amountCents() + "}", now);
+        outbox.append("refund", refundId, "refund.succeeded",
+                "{\"refundNo\":\"" + refundNo + "\",\"orderId\":" + order.id()
+                        + ",\"amountCents\":" + payment.amountCents() + "}", now);
         audit.append("SYSTEM", 0, "PAYMENT_LATE_REFUND", "order", order.id(),
                 "{\"paymentNo\":\"" + payment.paymentNo() + "\",\"refundNo\":\""
                         + refundNo + "\"}");
