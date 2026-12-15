@@ -190,6 +190,8 @@ class QuotaFlashSaleFlowIT {
                 .andExpect(jsonPath("$.code").value("SOLD_OUT"));
         assertEquals(3, flashSales.get(activity.id()).sold());
 
+        jdbc.update("UPDATE ord_orders SET expires_at = ? WHERE status = 'PENDING_PAYMENT'",
+                LocalDateTime.now(clock).minusSeconds(1));
         orders.closeExpired(0, 100);
         releaseService.runOnce();
         assertEquals(0, flashSales.get(activity.id()).sold());
