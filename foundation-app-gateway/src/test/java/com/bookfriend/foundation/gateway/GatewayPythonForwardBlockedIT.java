@@ -103,7 +103,7 @@ class GatewayPythonForwardBlockedIT {
     }
 
     @Test
-    void commerceAndAnonymousAuthAreNotBlocked() throws Exception {
+    void anonymousAuthWorksAndAuthenticatedCommerceFailsClosedWithoutSecret() throws Exception {
         String token = jwt("42");
         HttpRequest order = HttpRequest.newBuilder(uri("/commerce/orders"))
                 .header("Authorization", "Bearer " + token)
@@ -112,8 +112,8 @@ class GatewayPythonForwardBlockedIT {
                 .POST(HttpRequest.BodyPublishers.ofString("{\"productId\":1,\"quantity\":1}"))
                 .build();
         HttpResponse<String> orders = send(order);
-        assertEquals(200, orders.statusCode());
-        assertTrue(orders.body().contains("\"idempotency\":\"g0j-key-1\""));
+        assertEquals(503, orders.statusCode());
+        assertTrue(orders.body().contains("token_version_unavailable"), orders.body());
 
         HttpRequest login = HttpRequest.newBuilder(uri("/api/auth/login"))
                 .POST(HttpRequest.BodyPublishers.ofString("{}"))
