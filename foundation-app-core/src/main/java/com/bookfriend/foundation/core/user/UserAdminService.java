@@ -51,7 +51,7 @@ public class UserAdminService {
         String normalizedStatus = normalizeStatus(status);
         long total = users.countAdmin(normalizedUsername, normalizedRole, normalizedStatus);
         List<User> items = users.searchAdmin(normalizedUsername, normalizedRole, normalizedStatus,
-                size, page * size);
+                size, (long) page * size);
         return new UserPage(items, page, size, total);
     }
 

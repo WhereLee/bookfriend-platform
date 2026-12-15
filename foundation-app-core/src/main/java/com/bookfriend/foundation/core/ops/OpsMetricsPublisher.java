@@ -35,7 +35,8 @@ public class OpsMetricsPublisher {
             outboxNew.set(summary.pendingOutbox());
             outboxDead.set(summary.deadOutbox());
             consumedEvents.set(summary.consumedEvents());
-            reconOk.set("MISMATCH".equals(summary.latestReconStatus()) ? 0L : 1L);
+            String reconStatus = summary.latestReconStatus();
+            reconOk.set("OK".equals(reconStatus) ? 1L : "MISMATCH".equals(reconStatus) ? 0L : -1L);
         } catch (RuntimeException error) {
             log.warn("ops metrics refresh failed error={}", error.getClass().getSimpleName());
         }

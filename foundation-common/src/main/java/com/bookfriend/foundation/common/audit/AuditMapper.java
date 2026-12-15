@@ -34,7 +34,7 @@ public interface AuditMapper {
                                        @Param("targetId") Long targetId,
                                        @Param("from") LocalDateTime from,
                                        @Param("to") LocalDateTime to,
-                                       @Param("limit") int limit, @Param("offset") int offset);
+                                       @Param("limit") int limit, @Param("offset") long offset);
 
     @Select("<script>SELECT COUNT(*) FROM common_audit WHERE 1 = 1"
             + "<if test='actorType != null'> AND actor_type = #{actorType}</if>"

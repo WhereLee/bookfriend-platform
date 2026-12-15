@@ -35,7 +35,7 @@ public class QuotaQueryService {
         }
         long total = reservations.countReservations(userId, normalizedStatus, from, to);
         List<Reservation> items = reservations.searchReservations(userId, normalizedStatus, from,
-                to, size, page * size);
+                to, size, (long) page * size);
         UsageSummary summary = reservations.summarizeReservations(userId, normalizedStatus, from, to);
         if (summary == null) {
             summary = new UsageSummary(0, 0, 0, 0);

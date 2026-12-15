@@ -212,12 +212,7 @@ public class QuotaService {
     @Transactional
     @Scheduled(fixedDelayString = "${bookfriend.quota.expiry-poll-ms:60000}")
     public void expiryPoll() {
-        try {
-            expireExpired(LocalDateTime.now(clock));
-        } catch (RuntimeException error) {
-            org.slf4j.LoggerFactory.getLogger(QuotaService.class)
-                    .warn("quota expiry poll failed error={}", error.getClass().getSimpleName());
-        }
+        expireExpired(LocalDateTime.now(clock));
     }
 
     public Reservation get(String reservationNo) {

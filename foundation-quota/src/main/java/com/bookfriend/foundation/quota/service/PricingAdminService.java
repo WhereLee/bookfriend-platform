@@ -48,7 +48,7 @@ public class PricingAdminService {
                 outputCreditsPerK, reasoningCreditsPerK, cachedCreditsPerK, effectiveFrom,
                 enabled, LocalDateTime.now(clock));
         PricingRuleAdmin created = pricing.findAdminById(pricing.lastInsertId());
-        cache.evict(normalizedProvider, normalizedModel);
+        afterCommit(() -> cache.evict(normalizedProvider, normalizedModel));
         return created;
     }
 
@@ -59,7 +59,23 @@ public class PricingAdminService {
             throw new QuotaExceptions.PricingRuleNotFoundException();
         }
         pricing.deactivate(id);
-        cache.evict(existing.provider(), existing.model());
+        afterCommit(() -> cache.evict(existing.provider(), existing.model()));
         return pricing.findAdminById(id);
+    }
+
+    private static void afterCommit(Runnable action) {
+        if (org.springframework.transaction.support.TransactionSynchronizationManager
+                .isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager
+                    .registerSynchronization(
+                            new org.springframework.transaction.support.TransactionSynchronization() {
+                                @Override
+                                public void afterCommit() {
+                                    action.run();
+                                }
+                            });
+        } else {
+            action.run();
+        }
     }
 }

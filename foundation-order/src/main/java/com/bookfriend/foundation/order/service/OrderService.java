@@ -124,7 +124,7 @@ public class OrderService {
         validateRange(from, to);
         long total = orders.countByUser(userId, normalizedStatus, from, to);
         List<Order> items = orders.searchByUser(userId, normalizedStatus, from, to,
-                safeSize, safePage * safeSize);
+                safeSize, (long) safePage * safeSize);
         return new OrderPage(items, safePage, safeSize, total);
     }
 
@@ -137,7 +137,7 @@ public class OrderService {
         String normalizedOrderNo = orderNo == null || orderNo.isBlank() ? null : orderNo.trim();
         long total = orders.countAdmin(userId, normalizedOrderNo, normalizedStatus, from, to);
         List<Order> items = orders.searchAdmin(userId, normalizedOrderNo, normalizedStatus, from,
-                to, safeSize, safePage * safeSize);
+                to, safeSize, (long) safePage * safeSize);
         return new OrderPage(items, safePage, safeSize, total);
     }
 

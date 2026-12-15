@@ -6,7 +6,6 @@ import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -25,11 +24,16 @@ public class FlashSaleStockCache {
               stock = ARGV[1]
               redis.call('SET', KEYS[1], stock, 'PX', ARGV[4])
             end
-            local used = tonumber(redis.call('GET', KEYS[2]) or ARGV[2])
+            local usedRaw = redis.call('GET', KEYS[2])
+            local used = usedRaw and tonumber(usedRaw) or tonumber(ARGV[2])
             if tonumber(stock) <= 0 then return {'SOLD_OUT'} end
             if used >= tonumber(ARGV[3]) then return {'LIMIT'} end
             redis.call('DECR', KEYS[1])
-            redis.call('INCR', KEYS[2])
+            if usedRaw then
+              redis.call('INCR', KEYS[2])
+            else
+              redis.call('SET', KEYS[2], used + 1)
+            end
             redis.call('PEXPIRE', KEYS[2], ARGV[4])
             return {'OK'}
             """, List.class);
@@ -98,10 +102,7 @@ public class FlashSaleStockCache {
     public void rebuild(Activity activity, LocalDateTime now) {
         try {
             writeStock(activity, now);
-            Set<String> keys = redis.keys("bf:fs:{" + activity.id() + "}:user:*");
-            if (keys != null && !keys.isEmpty()) {
-                redis.delete(keys);
-            }
+            deleteByPattern("bf:fs:{" + activity.id() + "}:user:*");
             metrics.counter("flashsale_stock_rebuild_total").increment();
         } catch (RuntimeException error) {
             degraded("rebuild:" + error.getClass().getSimpleName());
@@ -161,12 +162,27 @@ public class FlashSaleStockCache {
 
     public void evictActivity(long activityId) {
         try {
-            Set<String> keys = redis.keys("bf:fs:{" + activityId + "}:*");
-            if (keys != null && !keys.isEmpty()) {
-                redis.delete(keys);
-            }
+            deleteByPattern("bf:fs:{" + activityId + "}:*");
         } catch (RuntimeException error) {
             degraded(error.getClass().getSimpleName());
+        }
+    }
+
+    private void deleteByPattern(String pattern) {
+        List<String> batch = new java.util.ArrayList<>();
+        try (org.springframework.data.redis.core.Cursor<String> cursor = redis.scan(
+                org.springframework.data.redis.core.ScanOptions.scanOptions()
+                        .match(pattern).count(200).build())) {
+            while (cursor.hasNext()) {
+                batch.add(cursor.next());
+                if (batch.size() >= 200) {
+                    redis.delete(batch);
+                    batch.clear();
+                }
+            }
+        }
+        if (!batch.isEmpty()) {
+            redis.delete(batch);
         }
     }
 

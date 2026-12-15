@@ -73,7 +73,7 @@ public interface PaymentMapper {
             ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}
             """)
     List<Payment> listByUser(@Param("userId") long userId, @Param("limit") int limit,
-                             @Param("offset") int offset);
+                             @Param("offset") long offset);
 
     @Select("SELECT COUNT(*) FROM pay_payments WHERE user_id = #{userId}")
     long countByUser(long userId);
@@ -87,7 +87,7 @@ public interface PaymentMapper {
             + " ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}</script>")
     List<Payment> searchAdmin(@Param("userId") Long userId, @Param("orderId") Long orderId,
                               @Param("paymentNo") String paymentNo, @Param("status") String status,
-                              @Param("limit") int limit, @Param("offset") int offset);
+                              @Param("limit") int limit, @Param("offset") long offset);
 
     @Select("<script>SELECT COUNT(*) FROM pay_payments WHERE 1 = 1"
             + "<if test='userId != null'> AND user_id = #{userId}</if>"

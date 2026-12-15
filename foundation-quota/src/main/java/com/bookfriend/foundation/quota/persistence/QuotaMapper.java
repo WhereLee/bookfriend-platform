@@ -116,7 +116,7 @@ public interface QuotaMapper {
                                          @Param("status") String status,
                                          @Param("from") LocalDateTime from,
                                          @Param("to") LocalDateTime to,
-                                         @Param("limit") int limit, @Param("offset") int offset);
+                                         @Param("limit") int limit, @Param("offset") long offset);
 
     @Select("<script>SELECT COUNT(*) FROM qt_reservations WHERE 1 = 1"
             + "<if test='userId != null'> AND user_id = #{userId}</if>"

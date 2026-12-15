@@ -233,7 +233,7 @@ public class PaymentService {
         int safePage = normalizePage(page);
         int safeSize = normalizeSize(size);
         long total = payments.countByUser(userId);
-        return new PaymentPage(payments.listByUser(userId, safeSize, safePage * safeSize),
+        return new PaymentPage(payments.listByUser(userId, safeSize, (long) safePage * safeSize),
                 safePage, safeSize, total);
     }
 
@@ -246,7 +246,7 @@ public class PaymentService {
                 ? null : paymentNo.trim();
         long total = payments.countAdmin(userId, orderId, normalizedPaymentNo, normalizedStatus);
         return new PaymentPage(payments.searchAdmin(userId, orderId, normalizedPaymentNo,
-                normalizedStatus, safeSize, safePage * safeSize), safePage, safeSize, total);
+                normalizedStatus, safeSize, (long) safePage * safeSize), safePage, safeSize, total);
     }
 
     private void requireNoActivePayment(long orderId) {

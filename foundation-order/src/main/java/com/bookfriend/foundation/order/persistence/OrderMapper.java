@@ -70,7 +70,7 @@ public interface OrderMapper {
             + " ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}</script>")
     List<Order> searchByUser(@Param("userId") long userId, @Param("status") String status,
                              @Param("from") LocalDateTime from, @Param("to") LocalDateTime to,
-                             @Param("limit") int limit, @Param("offset") int offset);
+                             @Param("limit") int limit, @Param("offset") long offset);
 
     @Select("""
             <script>
@@ -95,7 +95,7 @@ public interface OrderMapper {
     List<Order> searchAdmin(@Param("userId") Long userId, @Param("orderNo") String orderNo,
                             @Param("status") String status, @Param("from") LocalDateTime from,
                             @Param("to") LocalDateTime to, @Param("limit") int limit,
-                            @Param("offset") int offset);
+                            @Param("offset") long offset);
 
     @Select("""
             <script>

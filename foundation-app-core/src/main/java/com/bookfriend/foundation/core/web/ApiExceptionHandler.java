@@ -16,7 +16,11 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
@@ -236,6 +240,27 @@ public class ApiExceptionHandler {
     public ResponseEntity<ApiError> quotaValidation(QuotaExceptions.QuotaValidationException error,
                                                     HttpServletRequest request) {
         return error(HttpStatus.UNPROCESSABLE_ENTITY, ErrorCode.VALIDATION_FAILED, "额度请求不合法",
+                error.getMessage(), request);
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiError> dataConflict(DataIntegrityViolationException error,
+                                                 HttpServletRequest request) {
+        return error(HttpStatus.CONFLICT, ErrorCode.STATE_CONFLICT, "数据冲突", "请求与现有数据冲突",
+                request);
+    }
+
+    @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class,
+            MissingServletRequestParameterException.class})
+    public ResponseEntity<ApiError> invalidRequest(Exception error, HttpServletRequest request) {
+        return error(HttpStatus.BAD_REQUEST, ErrorCode.BAD_REQUEST, "请求不合法", "请求格式或参数不合法",
+                request);
+    }
+
+    @ExceptionHandler(jakarta.validation.ConstraintViolationException.class)
+    public ResponseEntity<ApiError> constraintViolation(
+            jakarta.validation.ConstraintViolationException error, HttpServletRequest request) {
+        return error(HttpStatus.UNPROCESSABLE_ENTITY, ErrorCode.VALIDATION_FAILED, "请求不合法",
                 error.getMessage(), request);
     }
 

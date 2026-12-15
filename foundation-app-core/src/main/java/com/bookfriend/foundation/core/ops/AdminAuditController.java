@@ -47,7 +47,7 @@ public class AdminAuditController {
         long total = audit.countSearch(normalizedActorType, actorId, normalizedAction,
                 normalizedTargetType, targetId, fromTime, toTime);
         List<AuditRecord> items = audit.search(normalizedActorType, actorId, normalizedAction,
-                normalizedTargetType, targetId, fromTime, toTime, size, page * size);
+                normalizedTargetType, targetId, fromTime, toTime, size, (long) page * size);
         int totalPages = total == 0 ? 0 : (int) ((total + size - 1) / size);
         return new AuditPageView(items, page, size, total, totalPages,
                 (long) (page + 1) * size < total);

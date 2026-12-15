@@ -61,7 +61,7 @@ public interface UserMapper {
             + " ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}</script>")
     List<User> searchAdmin(@Param("username") String username, @Param("role") String role,
                            @Param("status") String status, @Param("limit") int limit,
-                           @Param("offset") int offset);
+                           @Param("offset") long offset);
 
     @Select("<script>SELECT COUNT(*) FROM acct_users WHERE 1 = 1"
             + "<if test='username != null'> AND username LIKE CONCAT('%', #{username}, '%')</if>"

@@ -191,7 +191,7 @@ public class RefundService {
         String normalized = normalizeStatus(status);
         long total = refunds.countAdmin(userId, orderId, paymentId, normalized, from, to);
         java.util.List<Refund> items = refunds.searchAdmin(userId, orderId, paymentId, normalized,
-                from, to, size, page * size);
+                from, to, size, (long) page * size);
         return new com.bookfriend.foundation.payment.domain.RefundPage(items, page, size, total);
     }
 
