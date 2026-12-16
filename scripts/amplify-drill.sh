@@ -225,6 +225,12 @@ fi
 if ! gzip -t "$source_backup/foundation.sql.gz"; then
   fail_amp "source backup foundation.sql.gz is corrupt"
 fi
+if [[ -f "$source_backup/archive.tar.gz" ]]; then
+  tar xzf "$source_backup/archive.tar.gz" -C "$archive_work" || fail_amp "failed to extract source archive volume"
+fi
+if [[ -f "$source_backup/uploads.tar.gz" ]]; then
+  tar xzf "$source_backup/uploads.tar.gz" -C "$uploads_work" || fail_amp "failed to extract source uploads volume"
+fi
 bf_log INFO "amplify drill start source=$source_backup out=$out_dir orders=$orders audit=$audit_rows archive=$archive_files uploads=$upload_files prefix=$prefix"
 
 # 隔离 MySQL
