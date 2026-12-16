@@ -1,0 +1,11 @@
+# /etc/cron.d/bookfriend-backup —— cron 备选方案（与 systemd timer 二选一；安装脚本 --mode cron）。
+# 环境变量来自 /etc/bookfriend/backup.env（shell source；含空格的值请加引号）。
+# 主日志：/var/backups/bookfriend/logs/backup.log 与 restore-drill.log；cron 追加输出见下方文件。
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# 每日 03:00 一致性备份（停写窗口由 backup.env 的 BOOKFRIEND_BACKUP_QUIESCE=1 控制）
+0 3 * * * root cd /root/workspace/bookfriend-platform && set -a && . /etc/bookfriend/backup.env && set +a && mkdir -p /var/backups/bookfriend/logs && exec /usr/bin/env bash scripts/backup.sh >> /var/backups/bookfriend/logs/cron-backup.log 2>&1
+
+# 每周日 04:30 隔离恢复演练（RPO marker + 应用级冒烟 + RTO）
+30 4 * * 0 root cd /root/workspace/bookfriend-platform && set -a && . /etc/bookfriend/backup.env && set +a && mkdir -p /var/backups/bookfriend/logs && exec /usr/bin/env bash scripts/restore-drill.sh >> /var/backups/bookfriend/logs/cron-restore-drill.log 2>&1

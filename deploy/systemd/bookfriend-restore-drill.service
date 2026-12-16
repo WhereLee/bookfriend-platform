@@ -1,0 +1,16 @@
+[Unit]
+Description=Bookfriend weekly isolated restore drill (RPO marker + app-level verification + RTO)
+Documentation=file:///root/workspace/bookfriend-platform/docs/backup-dr-runbook.md
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/workspace/bookfriend-platform
+EnvironmentFile=/etc/bookfriend/backup.env
+ExecStart=/usr/bin/env bash scripts/restore-drill.sh
+TimeoutStartSec=3600
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6

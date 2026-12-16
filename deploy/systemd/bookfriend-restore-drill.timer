@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly Bookfriend restore drill (Sunday 04:30 Asia/Shanghai)
+
+[Timer]
+OnCalendar=Sun *-*-* 04:30:00 Asia/Shanghai
+Persistent=true
+AccuracySec=5min
+Unit=bookfriend-restore-drill.service
+
+[Install]
+WantedBy=timers.target
