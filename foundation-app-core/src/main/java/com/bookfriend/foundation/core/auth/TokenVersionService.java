@@ -2,9 +2,12 @@ package com.bookfriend.foundation.core.auth;
 
 import com.bookfriend.foundation.account.domain.User;
 import com.bookfriend.foundation.account.persistence.UserMapper;
+import com.bookfriend.foundation.common.resilience.RedisResilience;
 import java.util.List;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
@@ -32,10 +35,14 @@ public class TokenVersionService {
 
     private final UserMapper users;
     private final StringRedisTemplate redis;
+    private final RedisResilience resilience;
 
-    public TokenVersionService(UserMapper users, StringRedisTemplate redis) {
+    @Autowired
+    public TokenVersionService(UserMapper users, StringRedisTemplate redis,
+                               RedisResilience resilience) {
         this.users = users;
         this.redis = redis;
+        this.resilience = resilience;
     }
 
     public TokenSnapshot current(long userId) {
@@ -55,13 +62,13 @@ public class TokenVersionService {
     public void cacheSnapshot(long userId, TokenSnapshot snapshot) {
         try {
             if (!snapshot.exists()) {
-                redis.delete(KEY_PREFIX + userId);
+                call(() -> redis.delete(KEY_PREFIX + userId));
                 return;
             }
-            redis.execute(CACHE_SCRIPT, List.of(KEY_PREFIX + userId),
+            run(() -> redis.execute(CACHE_SCRIPT, List.of(KEY_PREFIX + userId),
                     Integer.toString(snapshot.version()),
                     snapshot.version() + "|" + snapshot.status(),
-                    Long.toString(CACHE_TTL_MILLIS));
+                    Long.toString(CACHE_TTL_MILLIS)));
         } catch (RuntimeException error) {
             log.warn("token version cache degraded userId={} error={}", userId,
                     error.getClass().getSimpleName());
@@ -70,7 +77,7 @@ public class TokenVersionService {
 
     public void evict(long userId) {
         try {
-            redis.delete(KEY_PREFIX + userId);
+            call(() -> redis.delete(KEY_PREFIX + userId));
         } catch (RuntimeException error) {
             log.warn("token version cache evict degraded userId={} error={}", userId,
                     error.getClass().getSimpleName());
@@ -84,5 +91,17 @@ public class TokenVersionService {
     }
 
     public record TokenSnapshot(boolean exists, int version, String status) {
+    }
+
+    private <T> T call(Supplier<T> action) {
+        return resilience == null ? action.get() : resilience.execute("token_version_cache", action);
+    }
+
+    private void run(Runnable action) {
+        if (resilience == null) {
+            action.run();
+        } else {
+            resilience.run("token_version_cache", action);
+        }
     }
 }

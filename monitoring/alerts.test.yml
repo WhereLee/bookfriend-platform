@@ -74,6 +74,35 @@ tests:
 
   - interval: 1m
     input_series:
+      - series: 'redis_resilience_state{component="pricing"}'
+        values: "0 0 0 0 1 1 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: RedisCircuitOpen
+        exp_alerts:
+          - exp_labels:
+              component: pricing
+              severity: warning
+            exp_annotations:
+              summary: "Redis resilience circuit is open (pricing)"
+
+  - interval: 1m
+    input_series:
+      - series: 'redis_resilience_degraded_total{component="pricing",reason="slow"}'
+        values: "0 0 0 0 0 1 1 1 1 1 1 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: RedisSlowDegraded
+        exp_alerts:
+          - exp_labels:
+              component: pricing
+              reason: slow
+              severity: warning
+            exp_annotations:
+              summary: "Redis calls are slow or degraded (pricing)"
+
+  - interval: 1m
+    input_series:
       - series: "bookfriend_payment_callback_inbox_dead"
         values: "0 0 1 1 1 0 0"
     alert_rule_test:

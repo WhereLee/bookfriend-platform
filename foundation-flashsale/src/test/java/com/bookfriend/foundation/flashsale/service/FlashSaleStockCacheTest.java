@@ -22,7 +22,11 @@ class FlashSaleStockCacheTest {
         when(redis.opsForValue()).thenThrow(new IllegalStateException("redis down"));
         when(redis.execute(org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.anyList(),
-                org.mockito.ArgumentMatchers.any())).thenThrow(new IllegalStateException("redis down"));
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString()))
+                .thenThrow(new IllegalStateException("redis down"));
         UserQuotaMapper quotas = mock(UserQuotaMapper.class);
         FlashSaleStockCache cache = new FlashSaleStockCache(redis, quotas,
                 new SimpleMeterRegistry());

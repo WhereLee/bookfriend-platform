@@ -42,8 +42,20 @@ class GatewayApplicationConfigYamlTest {
         assertThat(yaml.getProperty("management.endpoint.health.show-details")).isNull();
         assertThat(yaml.getProperty("spring.data.redis.host")).isEqualTo("${REDIS_HOST:redis}");
         assertThat(yaml.getProperty("spring.data.redis.port")).isEqualTo("${REDIS_PORT:6379}");
-        assertThat(yaml.getProperty("spring.data.redis.connect-timeout")).isEqualTo("2s");
-        assertThat(yaml.getProperty("spring.data.redis.timeout")).isEqualTo("2s");
+        assertThat(yaml.getProperty("spring.data.redis.connect-timeout"))
+                .isEqualTo("${REDIS_CONNECT_TIMEOUT:400ms}");
+        assertThat(yaml.getProperty("spring.data.redis.timeout"))
+                .isEqualTo("${REDIS_TIMEOUT:400ms}");
+        assertThat(String.valueOf(yaml.getProperty("bookfriend.redis-resilience.slow-threshold-ms")))
+                .isEqualTo("${BOOKFRIEND_REDIS_SLOW_THRESHOLD_MS:300}");
+        assertThat(String.valueOf(yaml.getProperty("bookfriend.redis-resilience.window-size")))
+                .isEqualTo("${BOOKFRIEND_REDIS_WINDOW_SIZE:10}");
+        assertThat(String.valueOf(yaml.getProperty("bookfriend.redis-resilience.failure-threshold")))
+                .isEqualTo("${BOOKFRIEND_REDIS_FAILURE_THRESHOLD:5}");
+        assertThat(String.valueOf(yaml.getProperty("bookfriend.redis-resilience.open-millis")))
+                .isEqualTo("${BOOKFRIEND_REDIS_OPEN_MILLIS:10000}");
+        assertThat(String.valueOf(yaml.getProperty("bookfriend.redis-resilience.max-concurrent")))
+                .isEqualTo("${BOOKFRIEND_REDIS_MAX_CONCURRENT:32}");
     }
 
     @Test

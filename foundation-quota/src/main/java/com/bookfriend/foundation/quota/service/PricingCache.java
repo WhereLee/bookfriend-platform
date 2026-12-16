@@ -1,12 +1,15 @@
 package com.bookfriend.foundation.quota.service;
 
+import com.bookfriend.foundation.common.resilience.RedisResilience;
 import com.bookfriend.foundation.quota.domain.PricingRule;
 import com.bookfriend.foundation.quota.persistence.PricingMapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -18,13 +21,20 @@ public class PricingCache {
 
     private final StringRedisTemplate redis;
     private final MeterRegistry metrics;
+    private final RedisResilience resilience;
     private final long ttlSeconds;
 
-    public PricingCache(StringRedisTemplate redis, MeterRegistry metrics,
+    @Autowired
+    public PricingCache(StringRedisTemplate redis, MeterRegistry metrics, RedisResilience resilience,
                         @Value("${bookfriend.cache.pricing-ttl-seconds:120}") long ttlSeconds) {
         this.redis = redis;
         this.metrics = metrics;
+        this.resilience = resilience;
         this.ttlSeconds = Math.max(1L, ttlSeconds);
+    }
+
+    public PricingCache(StringRedisTemplate redis, MeterRegistry metrics, long ttlSeconds) {
+        this(redis, metrics, null, ttlSeconds);
     }
 
     public PricingRule findDefault(PricingMapper mapper, LocalDateTime now) {
@@ -40,12 +50,15 @@ public class PricingCache {
 
     public void evict(String provider, String model) {
         try {
-            redis.delete("bf:cache:pricing:default");
-            if (provider != null && model != null) {
-                redis.delete("bf:cache:pricing:model:"
-                        + provider.trim().toLowerCase(java.util.Locale.ROOT)
-                        + ":" + model.trim().toLowerCase(java.util.Locale.ROOT));
-            }
+            call("evict", () -> {
+                redis.delete("bf:cache:pricing:default");
+                if (provider != null && model != null) {
+                    redis.delete("bf:cache:pricing:model:"
+                            + provider.trim().toLowerCase(java.util.Locale.ROOT)
+                            + ":" + model.trim().toLowerCase(java.util.Locale.ROOT));
+                }
+                return null;
+            });
         } catch (RuntimeException error) {
             degraded("evict", error);
         }
@@ -55,7 +68,7 @@ public class PricingCache {
                                   java.util.function.Supplier<PricingRule> loader) {
         String key = "bf:cache:" + suffix;
         try {
-            String raw = redis.opsForValue().get(key);
+            String raw = call("get", () -> redis.opsForValue().get(key));
             if (raw != null && !raw.isBlank()) {
                 PricingRule rule = decode(raw);
                 if (rule != null) {
@@ -70,7 +83,10 @@ public class PricingCache {
         PricingRule rule = loader.get();
         if (rule != null) {
             try {
-                redis.opsForValue().set(key, encode(rule), Duration.ofSeconds(ttlSeconds));
+                call("set", () -> {
+                    redis.opsForValue().set(key, encode(rule), Duration.ofSeconds(ttlSeconds));
+                    return null;
+                });
             } catch (RuntimeException error) {
                 degraded("set", error);
             }
@@ -100,6 +116,11 @@ public class PricingCache {
 
     private void metric(String result, String key) {
         metrics.counter("cache_operations_total", "cache", "pricing", "result", result).increment();
+    }
+
+    private <T> T call(String operation, Supplier<T> action) {
+        return resilience == null ? action.get()
+                : resilience.execute("pricing", action);
     }
 
     private void degraded(String operation, RuntimeException error) {

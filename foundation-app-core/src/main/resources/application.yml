@@ -12,8 +12,8 @@ spring:
     redis:
       host: ${REDIS_HOST:redis}
       port: ${REDIS_PORT:6379}
-      connect-timeout: 2s
-      timeout: 2s
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:400ms}
+      timeout: ${REDIS_TIMEOUT:400ms}
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:kafka:9092}
     producer:
@@ -78,6 +78,12 @@ mybatis:
     arg-name-based-constructor-auto-mapping: true
 
 bookfriend:
+  redis-resilience:
+    slow-threshold-ms: ${BOOKFRIEND_REDIS_SLOW_THRESHOLD_MS:300}
+    window-size: ${BOOKFRIEND_REDIS_WINDOW_SIZE:10}
+    failure-threshold: ${BOOKFRIEND_REDIS_FAILURE_THRESHOLD:5}
+    open-millis: ${BOOKFRIEND_REDIS_OPEN_MILLIS:10000}
+    max-concurrent: ${BOOKFRIEND_REDIS_MAX_CONCURRENT:32}
   security:
     jwt-secret: ${BOOKFRIEND_JWT_SECRET:dev-only-jwt-secret-change-me-0123456789abcdef}
     access-ttl-seconds: 900

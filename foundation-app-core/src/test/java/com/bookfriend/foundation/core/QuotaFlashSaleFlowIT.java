@@ -1,7 +1,9 @@
 package com.bookfriend.foundation.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -31,6 +33,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -414,6 +417,47 @@ class QuotaFlashSaleFlowIT {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
         return JsonPath.read(response, "$.accessToken");
+    }
+
+    @Test
+    void reconcileRebuildsStockAndUserQuotaKeysFromDatabase() throws Exception {
+        String alice = register("recusalice");
+        String bob = register("recusbob");
+        long aliceId = users.findByUsername("recusalice").id();
+        long bobId = users.findByUsername("recusbob").id();
+        LocalDateTime now = LocalDateTime.now(clock);
+        Product pack = products.create("reconcile-pack", "对账商品", 100, 100);
+        Activity activity = flashSales.create(pack.id(), "对账秒杀", 0, 5, 1,
+                now.minusMinutes(1), now.plusHours(1));
+        String first = purchase("/api/flashsales/" + activity.id() + "/orders", alice, "rec-1");
+        assertTrue(number(first, "$.id") > 0);
+
+        String stockKey = "bf:fs:{" + activity.id() + "}:stock";
+        String aliceKey = "bf:fs:{" + activity.id() + "}:user:" + aliceId;
+        String bobKey = "bf:fs:{" + activity.id() + "}:user:" + bobId;
+        String staleKey = "bf:fs:{" + activity.id() + "}:user:999999";
+        redis.opsForValue().set(stockKey, "99", Duration.ofMinutes(5));
+        redis.opsForValue().set(aliceKey, "0", Duration.ofMinutes(5));
+        redis.opsForValue().set(bobKey, "1", Duration.ofMinutes(5));
+        redis.opsForValue().set(staleKey, "2", Duration.ofMinutes(5));
+
+        assertTrue(flashSales.reconcileActivity(activity.id()).repaired());
+        assertEquals("4", redis.opsForValue().get(stockKey));
+        assertEquals("1", redis.opsForValue().get(aliceKey));
+        assertNull(redis.opsForValue().get(bobKey));
+        assertNull(redis.opsForValue().get(staleKey));
+
+        purchase("/api/flashsales/" + activity.id() + "/orders", bob, "rec-2");
+        mvc.perform(post("/api/flashsales/" + activity.id() + "/orders")
+                        .header("Authorization", "Bearer " + bob)
+                        .header("Idempotency-Key", "rec-3"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("LIMIT_REACHED"));
+        assertEquals(2, flashSales.get(activity.id()).sold());
+        assertFalse(flashSales.reconcileActivity(activity.id()).repaired());
+        assertEquals("3", redis.opsForValue().get(stockKey));
+        assertEquals("1", redis.opsForValue().get(aliceKey));
+        assertEquals("1", redis.opsForValue().get(bobKey));
     }
 
     private QuotaService.UsageCommand usage(String reservationNo, long prompt, long completion) {

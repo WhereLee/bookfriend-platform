@@ -64,6 +64,20 @@ groups:
           severity: warning
         annotations:
           summary: "Flash sale Redis degraded fallback is active"
+      - alert: RedisCircuitOpen
+        expr: redis_resilience_state > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Redis resilience circuit is open ({{ $labels.component }})"
+      - alert: RedisSlowDegraded
+        expr: increase(redis_resilience_degraded_total{reason="slow"}[10m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Redis calls are slow or degraded ({{ $labels.component }})"
       - alert: DLTMessagesGrowing
         expr: increase(mq_dlt_total[10m]) > 0
         for: 1m

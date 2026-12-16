@@ -1,5 +1,6 @@
 package com.bookfriend.foundation.gateway;
 
+import com.bookfriend.foundation.common.resilience.RedisResilience;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -7,6 +8,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.function.Supplier;
 import org.slf4j.MDC;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.core.Authentication;
@@ -21,14 +23,23 @@ public class GatewayTokenVersionFilter extends OncePerRequestFilter {
     private final CoreInternalClient core;
     private final StringRedisTemplate redis;
     private final MeterRegistry metrics;
+    private final RedisResilience resilience;
     private final boolean localProfile;
 
     public GatewayTokenVersionFilter(CoreInternalClient core, StringRedisTemplate redis,
                                      MeterRegistry metrics,
                                      org.springframework.core.env.Environment environment) {
+        this(core, redis, metrics, environment, null);
+    }
+
+    public GatewayTokenVersionFilter(CoreInternalClient core, StringRedisTemplate redis,
+                                     MeterRegistry metrics,
+                                     org.springframework.core.env.Environment environment,
+                                     RedisResilience resilience) {
         this.core = core;
         this.redis = redis;
         this.metrics = metrics;
+        this.resilience = resilience;
         this.localProfile = environment.matchesProfiles("local");
     }
 
@@ -59,7 +70,7 @@ public class GatewayTokenVersionFilter extends OncePerRequestFilter {
         Integer version = null;
         String status = null;
         try {
-            String raw = redis.opsForValue().get(KEY_PREFIX + userId);
+            String raw = call(() -> redis.opsForValue().get(KEY_PREFIX + userId));
             if (raw != null && !raw.isBlank()) {
                 String[] parts = raw.split("\\|", 2);
                 if (parts.length == 2) {
@@ -112,5 +123,10 @@ public class GatewayTokenVersionFilter extends OncePerRequestFilter {
         response.setContentType("application/json;charset=UTF-8");
         response.getOutputStream().write(GatewayErrors.body("UNAVAILABLE", "认证服务不可用",
                 "token_version_unavailable", requestId).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private <T> T call(Supplier<T> action) {
+        return resilience == null ? action.get()
+                : resilience.execute("token_version", action);
     }
 }

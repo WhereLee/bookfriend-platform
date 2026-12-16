@@ -1,14 +1,17 @@
 package com.bookfriend.foundation.core.auth;
 
 import com.bookfriend.foundation.account.service.AccountExceptions;
+import com.bookfriend.foundation.common.resilience.RedisResilience;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -50,18 +53,22 @@ public class LoginAttemptGuard {
 
     private final StringRedisTemplate redis;
     private final MeterRegistry metrics;
+    private final RedisResilience resilience;
     private final int maxAccountFailures;
     private final int maxIpFailures;
     private final long windowMillis;
 
+    @Autowired
     public LoginAttemptGuard(
             StringRedisTemplate redis,
             MeterRegistry metrics,
+            RedisResilience resilience,
             @Value("${bookfriend.auth.login-protection.max-account-failures:5}") int maxAccountFailures,
             @Value("${bookfriend.auth.login-protection.max-ip-failures:20}") int maxIpFailures,
             @Value("${bookfriend.auth.login-protection.window-seconds:900}") long windowSeconds) {
         this.redis = redis;
         this.metrics = metrics;
+        this.resilience = resilience;
         this.maxAccountFailures = Math.max(1, maxAccountFailures);
         this.maxIpFailures = Math.max(1, maxIpFailures);
         this.windowMillis = Math.max(1L, windowSeconds) * 1000L;
@@ -70,8 +77,9 @@ public class LoginAttemptGuard {
     public void assertAllowed(String username, String clientIp) {
         List<?> result;
         try {
-            result = redis.execute(CHECK_SCRIPT, List.of(accountKey(username), ipKey(clientIp)),
-                    Integer.toString(maxAccountFailures), Integer.toString(maxIpFailures));
+            result = call("check", () -> redis.execute(CHECK_SCRIPT,
+                    List.of(accountKey(username), ipKey(clientIp)),
+                    Integer.toString(maxAccountFailures), Integer.toString(maxIpFailures)));
         } catch (RuntimeException error) {
             degraded("check", error);
             return;
@@ -92,8 +100,8 @@ public class LoginAttemptGuard {
     public void recordFailure(String username, String clientIp) {
         metrics.counter("auth_login_failures_total").increment();
         try {
-            redis.execute(RECORD_SCRIPT, List.of(accountKey(username), ipKey(clientIp)),
-                    Long.toString(windowMillis));
+            run("record", () -> redis.execute(RECORD_SCRIPT,
+                    List.of(accountKey(username), ipKey(clientIp)), Long.toString(windowMillis)));
         } catch (RuntimeException error) {
             degraded("record", error);
         }
@@ -101,7 +109,7 @@ public class LoginAttemptGuard {
 
     public void resetAccount(String username) {
         try {
-            redis.delete(accountKey(username));
+            call("reset", () -> redis.delete(accountKey(username)));
         } catch (RuntimeException error) {
             degraded("reset", error);
         }
@@ -128,6 +136,18 @@ public class LoginAttemptGuard {
     private void degraded(String operation, RuntimeException error) {
         metrics.counter("auth_login_guard_degraded_total", "operation", operation).increment();
         log.warn("login protection degraded operation={} error={}", operation, error.getClass().getSimpleName());
+    }
+
+    private <T> T call(String operation, Supplier<T> action) {
+        return resilience == null ? action.get() : resilience.execute("login_guard", action);
+    }
+
+    private void run(String operation, Runnable action) {
+        if (resilience == null) {
+            action.run();
+        } else {
+            resilience.run("login_guard", action);
+        }
     }
 
     private static String sha256(String value) {

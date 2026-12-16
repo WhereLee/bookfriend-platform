@@ -1,5 +1,6 @@
 package com.bookfriend.foundation.gateway;
 
+import com.bookfriend.foundation.common.resilience.RedisResilience;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -11,6 +12,7 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -39,6 +41,7 @@ public class GatewayRateLimitFilter extends OncePerRequestFilter {
 
     private final StringRedisTemplate redis;
     private final MeterRegistry metrics;
+    private final RedisResilience resilience;
     private final int maxRequests;
     private final int authMaxRequests;
     private final long windowMillis;
@@ -46,14 +49,21 @@ public class GatewayRateLimitFilter extends OncePerRequestFilter {
     public GatewayRateLimitFilter(
             StringRedisTemplate redis,
             MeterRegistry metrics,
+            RedisResilience resilience,
             @Value("${bookfriend.gateway.rate-limit.max-requests:120}") int maxRequests,
             @Value("${bookfriend.gateway.rate-limit.auth-max-requests:20}") int authMaxRequests,
             @Value("${bookfriend.gateway.rate-limit.window-seconds:60}") long windowSeconds) {
         this.redis = redis;
         this.metrics = metrics;
+        this.resilience = resilience;
         this.maxRequests = Math.max(1, maxRequests);
         this.authMaxRequests = Math.max(1, authMaxRequests);
         this.windowMillis = Math.max(1L, windowSeconds) * 1000L;
+    }
+
+    public GatewayRateLimitFilter(StringRedisTemplate redis, MeterRegistry metrics,
+                                  int maxRequests, int authMaxRequests, long windowSeconds) {
+        this(redis, metrics, null, maxRequests, authMaxRequests, windowSeconds);
     }
 
     @Override
@@ -90,8 +100,8 @@ public class GatewayRateLimitFilter extends OncePerRequestFilter {
         String key = "gateway:rate:" + scope + ":" + sha256(identity);
         List<?> result;
         try {
-            result = redis.execute(RATE_SCRIPT, List.of(key), Long.toString(windowMillis),
-                    Integer.toString(limit));
+            result = call(() -> redis.execute(RATE_SCRIPT, List.of(key),
+                    Long.toString(windowMillis), Integer.toString(limit)));
         } catch (RuntimeException error) {
             metrics.counter("gateway_rate_limit_degraded_total", "scope", scope).increment();
             log.warn("gateway rate limit degraded scope={} error={}", scope, error.getClass().getSimpleName());
@@ -125,5 +135,9 @@ public class GatewayRateLimitFilter extends OncePerRequestFilter {
         } catch (Exception error) {
             throw new IllegalStateException("SHA-256 unavailable", error);
         }
+    }
+
+    private <T> T call(Supplier<T> action) {
+        return resilience == null ? action.get() : resilience.execute("rate_limit", action);
     }
 }

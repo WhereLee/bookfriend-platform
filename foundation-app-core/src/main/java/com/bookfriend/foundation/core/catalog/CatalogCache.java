@@ -2,11 +2,13 @@ package com.bookfriend.foundation.core.catalog;
 
 import com.bookfriend.foundation.catalog.domain.Book;
 import com.bookfriend.foundation.catalog.domain.Product;
+import com.bookfriend.foundation.common.resilience.RedisResilience;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.util.List;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
@@ -20,20 +22,29 @@ public class CatalogCache {
     private final StringRedisTemplate redis;
     private final JsonMapper json;
     private final MeterRegistry metrics;
+    private final RedisResilience resilience;
     private final long ttlSeconds;
 
+    @Autowired
     public CatalogCache(StringRedisTemplate redis, JsonMapper json, MeterRegistry metrics,
+                        RedisResilience resilience,
                         @Value("${bookfriend.cache.catalog-ttl-seconds:120}") long ttlSeconds) {
         this.redis = redis;
         this.json = json;
         this.metrics = metrics;
+        this.resilience = resilience;
         this.ttlSeconds = Math.max(1L, ttlSeconds);
+    }
+
+    public CatalogCache(StringRedisTemplate redis, JsonMapper json, MeterRegistry metrics,
+                        long ttlSeconds) {
+        this(redis, json, metrics, null, ttlSeconds);
     }
 
     public List<Book> booksByOwner(long userId, Supplier<List<Book>> loader) {
         String key = "bf:cache:books:owner:" + userId;
         try {
-            String raw = redis.opsForValue().get(key);
+            String raw = call(() -> redis.opsForValue().get(key));
             if (raw != null && !raw.isBlank()) {
                 Book[] cached = json.readValue(raw, Book[].class);
                 metric("books-owner", "hit");
@@ -51,7 +62,7 @@ public class CatalogCache {
     public Book book(long bookId, Supplier<Book> loader) {
         String key = "bf:cache:book:" + bookId;
         try {
-            String raw = redis.opsForValue().get(key);
+            String raw = call(() -> redis.opsForValue().get(key));
             if (raw != null && !raw.isBlank()) {
                 metric("book", "hit");
                 return json.readValue(raw, Book.class);
@@ -68,7 +79,7 @@ public class CatalogCache {
     public List<Product> activeProducts(Supplier<List<Product>> loader) {
         String key = "bf:cache:products:active";
         try {
-            String raw = redis.opsForValue().get(key);
+            String raw = call(() -> redis.opsForValue().get(key));
             if (raw != null && !raw.isBlank()) {
                 Product[] cached = json.readValue(raw, Product[].class);
                 metric("products-active", "hit");
@@ -97,8 +108,11 @@ public class CatalogCache {
 
     private void put(String key, Object value) {
         try {
-            redis.opsForValue().set(key, json.writeValueAsString(value),
-                    java.time.Duration.ofSeconds(ttlSeconds));
+            call(() -> {
+                redis.opsForValue().set(key, json.writeValueAsString(value),
+                        java.time.Duration.ofSeconds(ttlSeconds));
+                return null;
+            });
         } catch (RuntimeException error) {
             degraded(key.substring(key.lastIndexOf(':') + 1), error);
         }
@@ -106,10 +120,14 @@ public class CatalogCache {
 
     private void evict(String key) {
         try {
-            redis.delete(key);
+            call(() -> redis.delete(key));
         } catch (RuntimeException error) {
             degraded("evict", error);
         }
+    }
+
+    private <T> T call(java.util.function.Supplier<T> action) {
+        return resilience == null ? action.get() : resilience.execute("catalog", action);
     }
 
     private void metric(String cache, String result) {

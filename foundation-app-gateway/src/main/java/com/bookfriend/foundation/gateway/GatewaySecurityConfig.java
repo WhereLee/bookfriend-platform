@@ -1,5 +1,6 @@
 package com.bookfriend.foundation.gateway;
 
+import com.bookfriend.foundation.common.resilience.RedisResilience;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import java.net.InetAddress;
 import java.net.URI;
@@ -165,15 +166,17 @@ public class GatewaySecurityConfig {
             CoreInternalClient coreInternalClient,
             StringRedisTemplate redis,
             MeterRegistry metrics,
+            RedisResilience redisResilience,
             Environment environment,
             @Value("${bookfriend.gateway.rate-limit.max-requests:120}") int rateLimitMaxRequests,
             @Value("${bookfriend.gateway.rate-limit.auth-max-requests:20}") int rateLimitAuthMaxRequests,
             @Value("${bookfriend.gateway.rate-limit.window-seconds:60}") long rateLimitWindowSeconds)
             throws Exception {
         GatewayRateLimitFilter rateLimitFilter = new GatewayRateLimitFilter(redis, metrics,
-                rateLimitMaxRequests, rateLimitAuthMaxRequests, rateLimitWindowSeconds);
+                redisResilience, rateLimitMaxRequests, rateLimitAuthMaxRequests,
+                rateLimitWindowSeconds);
         GatewayTokenVersionFilter tokenVersionFilter = new GatewayTokenVersionFilter(coreInternalClient,
-                redis, metrics, environment);
+                redis, metrics, environment, redisResilience);
         GatewayMustChangePasswordFilter mustChangePasswordFilter = new GatewayMustChangePasswordFilter();
         http.csrf(AbstractHttpConfigurer::disable)
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))

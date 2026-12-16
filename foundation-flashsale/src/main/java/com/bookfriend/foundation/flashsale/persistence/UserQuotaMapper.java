@@ -1,6 +1,8 @@
 package com.bookfriend.foundation.flashsale.persistence;
 
+import com.bookfriend.foundation.flashsale.domain.UserQuota;
 import java.time.LocalDateTime;
+import java.util.List;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -38,4 +40,11 @@ public interface UserQuotaMapper {
             WHERE activity_id = #{activityId} AND user_id = #{userId}
             """)
     Integer findUsed(@Param("activityId") long activityId, @Param("userId") long userId);
+
+    @Select("""
+            SELECT user_id AS userId, used FROM fs_user_quotas
+            WHERE activity_id = #{activityId} AND used > 0
+            ORDER BY user_id
+            """)
+    List<UserQuota> listActiveByActivity(@Param("activityId") long activityId);
 }
