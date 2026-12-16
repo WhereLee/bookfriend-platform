@@ -2,11 +2,21 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-query() {
-  docker compose exec -T mysql sh -c '
-    mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -N -B foundation -e "$1"
-  ' sh "$1"
-}
+if [[ -n "${BOOKFRIEND_PREFLIGHT_MYSQL_CONTAINER:-}" ]]; then
+  query() {
+    docker exec -i \
+      -e "MYSQL_ROOT_PASSWORD=${BOOKFRIEND_PREFLIGHT_MYSQL_ROOT_PASSWORD:-}" \
+      "$BOOKFRIEND_PREFLIGHT_MYSQL_CONTAINER" sh -c '
+        mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -N -B foundation -e "$1"
+      ' sh "$1"
+  }
+else
+  query() {
+    docker compose exec -T mysql sh -c '
+      mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -N -B foundation -e "$1"
+    ' sh "$1"
+  }
+fi
 
 table_exists() {
   query "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '$1';"
@@ -162,6 +172,16 @@ if [[ "$recon_table" == "1" ]]; then
   echo "mockpay_recon_latest=$recon_latest"
   if [[ "$recon_latest" == "MISMATCH" ]]; then
     warn "latest mockpay reconciliation report is MISMATCH; review /api/admin/payments/mockpay-recon/latest before deployment"
+  fi
+fi
+
+unbilled_adjustments_table=$(table_exists wlt_unbilled_adjustments)
+written_off_column=$(column_exists qt_usages written_off_credits)
+if [[ "$unbilled_adjustments_table" == "1" && "$written_off_column" == "1" ]]; then
+  writeoff_mismatch=$(query "SELECT COUNT(*) FROM (SELECT ((SELECT COALESCE(SUM(written_off_credits), 0) FROM qt_usages) - (SELECT COALESCE(SUM(amount_credits), 0) FROM wlt_unbilled_adjustments)) AS diff) t WHERE diff <> 0;")
+  echo "unbilled_writeoff_mismatch=$writeoff_mismatch"
+  if [[ "$writeoff_mismatch" != "0" ]]; then
+    block "unbilled write-off ledger mismatch between qt_usages and wlt_unbilled_adjustments"
   fi
 fi
 

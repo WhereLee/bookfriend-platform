@@ -148,7 +148,8 @@ class P0HardeningFlowIT {
         Product pack = products.create("p0-pay-pack", "P0 支付并发包", 100, 1000);
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
-            for (int round = 0; round < 25; round++) {
+            int rounds = concurrencyRounds();
+            for (int round = 0; round < rounds; round++) {
                 Order order = orders.create(user.id(), pack.id(), 1, "p0-order-" + round);
                 Payment intent = paymentService.createIntent(user.id(), order.id(),
                         "p0-intent-" + round);
@@ -496,5 +497,17 @@ class P0HardeningFlowIT {
             }
         }
         assertFalse(true, "order was not fulfilled: " + orderId);
+    }
+
+    private static int concurrencyRounds() {
+        String configured = System.getenv("BOOKFRIEND_CONCURRENCY_ROUNDS");
+        if (configured == null || configured.isBlank()) {
+            return 25;
+        }
+        try {
+            return Math.max(1, Integer.parseInt(configured.trim()));
+        } catch (NumberFormatException error) {
+            return 25;
+        }
     }
 }
