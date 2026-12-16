@@ -40,22 +40,34 @@ cd /root/workspace/bookfriend-platform
 bash scripts/backup.sh
 # 2) dry-run（只读，生成计划；不会写库）
 docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile apps run --rm --no-deps \
-  commerce-core --spring.profiles.active=backfill --spring.main.web-application-type=none \
-  --mode=dry-run --report=/tmp/legacy-backfill-dry.tsv
+  -v /var/backups/bookfriend:/backups:ro -v /tmp/legacy-backfill:/out \
+  commerce-core --spring.profiles.active=backfill \
+  --mode=dry-run --report=/out/legacy-backfill-dry.tsv
 # 3) apply：必须显式确认刚完成的备份目录（默认 24h 内；--max-backup-age-minutes 可调）
 docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile apps run --rm --no-deps \
-  commerce-core --spring.profiles.active=backfill --spring.main.web-application-type=none \
-  --mode=apply --confirm-backup=/var/backups/bookfriend/<stamp> \
-  --report=/tmp/legacy-backfill-apply.tsv
+  -v /var/backups/bookfriend:/backups:ro -v /tmp/legacy-backfill:/out \
+  commerce-core --spring.profiles.active=backfill \
+  --mode=apply --confirm-backup=/backups/<stamp> \
+  --report=/out/legacy-backfill-apply.tsv
 ```
 
 说明：
 
+- 运行前先 `mkdir -p /tmp/legacy-backfill`（或任意宿主目录）用于接收报告；`/backups` 只读挂载用于备份门禁读取 `metadata.txt`/`SHA256SUMS`/`foundation.sql.gz`（容器内看不到宿主 `/var/backups/bookfriend`，不挂载会报 `backup directory not found`）。
+- 不要加 `--spring.main.web-application-type=none`：`SecurityConfig` 依赖 servlet 安全自动配置，关闭 web 上下文会导致 `APPLICATION FAILED TO START: No qualifying bean of type HttpSecurity`；`docker compose run` 不发布端口，容器内 8081 不会与在线 core 冲突。
 - runner 使用 `--mode=apply --confirm-backup=<dir>` 强制校验：目录存在、`foundation.sql.gz`、`SHA256SUMS` 校验通过、`metadata.txt created_at` 在时效内；
 - 每条更新为幂等 SQL：`UPDATE <table> SET request_hash=? WHERE id=? AND request_hash IS NULL`，重复运行 `updated=0`；
 - 每条成功更新写 `common_audit`（`LEGACY_IDEMPOTENCY_BACKFILL`）；dry-run 不写库；
 - 回填后 runner 会刷新 `legacy_null_hash_remaining` 并打印各表剩余；
 - 如需回滚：回填前备份可恢复；`request_hash` 回填本身只影响幂等重放校验，不涉及资金/额度；恢复备份前先评估窗口内新增数据（见第 7 项 quiesce 说明）。
+
+### 4.1 生产执行记录（2026-12-17 03:03–03:08 CST）
+
+- 执行提交：`a142bb8`（`main`，V30 已于 03:02:00 应用，0.082s）；部署备份 `/var/backups/bookfriend/20261217-030316`（`sha256sum -c` 通过）。
+- dry-run：`planned=9 ambiguous=6`，确定性清单为 8 个订单（7 normal + 1 flashsale，order id 5）+ 1 个 late-refund（refund id 1）；6 笔 payment 保持 AMBIGUOUS。
+- apply：`BACKUP GATE OK`；`applied planned=9 updated=9 skipped=0 ambiguous=6`；runner 输出 `legacy_null_hash_remaining total=6 orders=0 payments=6 refunds=0 reservations=0 usages=0`。
+- 只读核对：DB 剩余 `0/6/0/0/0`；`common_audit.action='LEGACY_IDEMPOTENCY_BACKFILL'` 为 ord_orders 8 行 + pay_refunds 1 行；运行中 core 在 03:08:07 的下一次 5 分钟刷新后，Prometheus `legacy_null_hash_remaining` 更新为 `total=6 payments=6`；`legacy_null_hash_cutoff_configured=1`、cutoff epoch `1799971200`（2027-01-15 00:00 +08）。
+- 失败/纠正记录：首次 apply 未挂载备份目录，门禁报 `backup directory not found`，未写库（audit=0）；改为 `-v /var/backups/bookfriend:/backups:ro` 后成功。dry-run 首次带 `--spring.main.web-application-type=none` 启动失败（SecurityConfig 缺 HttpSecurity），去掉后成功；本条命令已修正。
 
 ## 5. 截止与监控
 
