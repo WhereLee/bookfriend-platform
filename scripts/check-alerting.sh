@@ -25,6 +25,10 @@ PROM_IMAGE="${PROM_IMAGE:-prom/prometheus:v2.55.1}"
 AM_IMAGE="${AM_IMAGE:-prom/alertmanager:v0.27.0}"
 STAGE=$(mktemp -d "${TMPDIR:-/tmp}/bf-alerting-check.XXXXXX")
 trap 'rm -rf "$STAGE"' EXIT
+# 容器内 promtool/amtool 默认以非 root 用户运行；Docker bind mount 保留宿主权限，
+# 而渲染配置文件按设计为 0600（含 webhook token/SMTP 密码），因此容器工具以 root 运行读取，
+# 同时放开 stage 目录遍历权限，避免 CI（mktemp 默认 0700）下 permission denied。
+chmod 755 "$STAGE"
 
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -86,7 +90,7 @@ fi
 
 run_promtool() {
   if [[ "$TOOL_MODE" == "docker" ]]; then
-    docker run --rm -v "$STAGE:/stage:ro" --entrypoint promtool "$PROM_IMAGE" "$@"
+    docker run --rm --user 0:0 -v "$STAGE:/stage:ro" --entrypoint promtool "$PROM_IMAGE" "$@"
   else
     "$PROMTOOL_BIN" "$@"
   fi
@@ -95,7 +99,7 @@ run_promtool() {
 run_amtool_check() {
   local config=$1
   if [[ "$TOOL_MODE" == "docker" ]]; then
-    docker run --rm -v "$STAGE:/stage:ro" --entrypoint amtool "$AM_IMAGE" check-config "$config"
+    docker run --rm --user 0:0 -v "$STAGE:/stage:ro" --entrypoint amtool "$AM_IMAGE" check-config "$config"
   else
     "$AMTOOL_BIN" check-config "$(native_path "$config")"
   fi
