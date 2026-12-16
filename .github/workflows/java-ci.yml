@@ -34,9 +34,22 @@ jobs:
           cache: maven
       - name: Maven verify
         run: mvn -B -ntp verify
+      - name: Install Prometheus/Alertmanager tooling
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/alerting-tools"
+          mkdir -p "$tools"
+          curl -fsSL --retry 3 --retry-delay 2 \
+            https://github.com/prometheus/prometheus/releases/download/v2.55.1/prometheus-2.55.1.linux-amd64.tar.gz \
+            | tar xz -C "$tools"
+          curl -fsSL --retry 3 --retry-delay 2 \
+            https://github.com/prometheus/alertmanager/releases/download/v0.27.0/alertmanager-0.27.0.linux-amd64.tar.gz \
+            | tar xz -C "$tools"
+          echo "PROMTOOL_BIN=$(find "$tools" -type f -name promtool | head -n1)" >> "$GITHUB_ENV"
+          echo "AMTOOL_BIN=$(find "$tools" -type f -name amtool | head -n1)" >> "$GITHUB_ENV"
       - name: Alerting config checks (promtool + amtool)
         env:
-          ALERTING_TOOL_MODE: docker
+          ALERTING_TOOL_MODE: local
         run: bash scripts/check-alerting.sh
       - name: Backup/DR script tests
         run: bash tests/backup/run.sh
