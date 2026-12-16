@@ -214,6 +214,8 @@ class InternalContractIT {
         String path = "/internal/quota/reservations/";
 
         String activeNo = reserve(userId, "s-renew-1", "m-renew-1", 50);
+        double renewedBefore = counterCount("quota_lease_renewed_total");
+        double expiredBefore = counterCount("quota_expired_total");
         LocalDateTime beforeRenew = jdbc.queryForObject(
                 "SELECT expires_at FROM qt_reservations WHERE reservation_no = ?",
                 LocalDateTime.class, activeNo);
@@ -234,6 +236,7 @@ class InternalContractIT {
         assertEquals(2, jdbc.queryForObject(
                 "SELECT renew_count FROM qt_reservations WHERE reservation_no = ?",
                 Integer.class, activeNo));
+        assertEquals(renewedBefore + 2, counterCount("quota_lease_renewed_total"));
 
         mvc.perform(signed(HttpMethod.POST, path + activeNo + "/release", ""))
                 .andExpect(status().isOk())
@@ -287,6 +290,8 @@ class InternalContractIT {
         assertEquals("EXPIRED", quota.get(expiredNo).status());
         assertEquals(999, wallet.account(userId).availableCredits());
         assertEquals(0, wallet.account(userId).frozenCredits());
+        assertEquals(renewedBefore + 2, counterCount("quota_lease_renewed_total"));
+        assertEquals(expiredBefore + 1, counterCount("quota_expired_total"));
     }
 
     @Test
@@ -453,10 +458,12 @@ class InternalContractIT {
         String expiredNo = reserve(userId, "s-fin-exp", "m-fin-exp", 200);
         assertEquals(800, wallet.account(userId).availableCredits());
         assertEquals(200, wallet.account(userId).frozenCredits());
+        double expiredBefore = counterCount("quota_expired_total");
         jdbc.update("UPDATE qt_reservations SET expires_at = ? WHERE reservation_no = ?",
                 now.minusMinutes(1), expiredNo);
         assertEquals(1, quota.expireExpired(now));
         assertEquals("EXPIRED", quota.get(expiredNo).status());
+        assertEquals(expiredBefore + 1, counterCount("quota_expired_total"));
         assertEquals(1000, wallet.account(userId).availableCredits());
         assertEquals(0, wallet.account(userId).frozenCredits());
         assertTrue(quota.hasOpenReservations(userId));
@@ -492,6 +499,7 @@ class InternalContractIT {
         assertEquals(2L, finalizeAuditCount(userId));
         assertEquals(finalizedBefore + 2, counterCount("quota_zero_usage_finalized_total"));
         assertEquals(releasedBefore, counterCount("quota_released_total"));
+        assertEquals(expiredBefore + 1, counterCount("quota_expired_total"));
         assertReconOk("expiredUnreportedReservations", "usageDetailConsistency",
                 "reservationUsagePricingConsistency", "duplicateReservationUsage");
 
