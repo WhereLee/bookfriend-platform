@@ -148,3 +148,27 @@ groups:
           severity: critical
         annotations:
           summary: "Payment channel calls are failing or the circuit breaker is open"
+      - alert: QuotaUnbilledUsers
+        expr: quota_unbilled_users > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} user(s) have outstanding unbilled quota usage"
+          description: "Outstanding unbilled quota balance remained for at least 5 minutes; check admin unbilled overview and repay/write-off flow (docs/quota-credit-runbook.md)."
+      - alert: BackupFailed
+        expr: bookfriend_backup_last_status == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Backup job reported failure"
+          description: "Latest backup attempt failed (bookfriend_backup_last_status=0); inspect /var/backups/bookfriend/logs/backup.log, rerun scripts/backup.sh and verify SHA256SUMS (docs/alerting-runbook.md)."
+      - alert: BackupStale
+        expr: bookfriend_backup_last_success_timestamp_seconds == 0 or (time() - bookfriend_backup_last_success_timestamp_seconds) > 90000
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No successful backup within 25 hours"
+          description: "Last successful backup is older than 25h (or none recorded, timestamp=0); check backup cron/systemd timer and docs/alerting-runbook.md."

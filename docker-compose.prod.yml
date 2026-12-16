@@ -9,6 +9,12 @@ services:
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD is required}
 
+  alertmanager:
+    environment:
+      BOOKFRIEND_ALERT_ENV: prod
+      BOOKFRIEND_ALERT_WEBHOOK_URL: ${BOOKFRIEND_ALERT_WEBHOOK_URL:-}
+      BOOKFRIEND_ALERT_ALLOW_NO_RECEIVER: ${BOOKFRIEND_ALERT_ALLOW_NO_RECEIVER:-0}
+
   commerce-core:
     environment:
       SPRING_PROFILES_ACTIVE: prod

@@ -1,0 +1,20 @@
+# 告警端到端演练专用 Prometheus 配置（仅 alert-drill profile 使用；不用于生产）。
+# 只抓取演练桩 alert-sink:9099（合成指标源 + webhook sink），告警发给隔离的 alertmanager-drill。
+# 复用生产规则 monitoring/alerts.yml，确保演练验证的是真实告警规则。
+# 本地无 Docker 演练时由 scripts/alert-drill.sh 复制并替换为 127.0.0.1 端口与本地规则路径。
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager-drill:9093']
+
+scrape_configs:
+  - job_name: alert-drill
+    static_configs:
+      - targets: ['alert-sink:9099']

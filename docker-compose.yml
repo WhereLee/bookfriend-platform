@@ -223,6 +223,104 @@ services:
     ports:
       - "127.0.0.1:9090:9090"
 
+  alertmanager:
+    profiles: ["monitoring"]
+    image: prom/alertmanager:v0.27.0
+    logging: *default-logging
+    mem_limit: 64m
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/etc/alertmanager/alertmanager-entrypoint.sh"]
+    command:
+      - --storage.path=/alertmanager
+      - --web.listen-address=:9093
+      - --cluster.listen-address=
+    environment:
+      TZ: Asia/Shanghai
+      BOOKFRIEND_ALERT_ENV: ${BOOKFRIEND_ALERT_ENV:-local}
+      BOOKFRIEND_ALERT_WEBHOOK_URL: ${BOOKFRIEND_ALERT_WEBHOOK_URL:-}
+      BOOKFRIEND_ALERT_ALLOW_NO_RECEIVER: ${BOOKFRIEND_ALERT_ALLOW_NO_RECEIVER:-0}
+      BOOKFRIEND_ALERT_SMTP_HOST: ${BOOKFRIEND_ALERT_SMTP_HOST:-}
+      BOOKFRIEND_ALERT_SMTP_PORT: ${BOOKFRIEND_ALERT_SMTP_PORT:-587}
+      BOOKFRIEND_ALERT_SMTP_FROM: ${BOOKFRIEND_ALERT_SMTP_FROM:-}
+      BOOKFRIEND_ALERT_SMTP_TO: ${BOOKFRIEND_ALERT_SMTP_TO:-}
+      BOOKFRIEND_ALERT_SMTP_USERNAME: ${BOOKFRIEND_ALERT_SMTP_USERNAME:-}
+      BOOKFRIEND_ALERT_SMTP_PASSWORD: ${BOOKFRIEND_ALERT_SMTP_PASSWORD:-}
+      BOOKFRIEND_ALERT_SMTP_REQUIRE_TLS: ${BOOKFRIEND_ALERT_SMTP_REQUIRE_TLS:-true}
+    volumes:
+      - ./monitoring:/etc/alertmanager:ro
+      - alertmanager-data:/alertmanager
+    ports:
+      - "127.0.0.1:9093:9093"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9093/-/healthy || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+
+  alert-sink:
+    profiles: ["alert-drill"]
+    image: python:3.13-alpine
+    logging: *default-logging
+    mem_limit: 64m
+    restart: "no"
+    command: ["python", "/sink/alert-sink.py", "--bind", "0.0.0.0", "--port", "9099"]
+    volumes:
+      - ./monitoring:/sink:ro
+    ports:
+      - "127.0.0.1:19099:9099"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9099/healthz', timeout=3)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  prometheus-drill:
+    profiles: ["alert-drill"]
+    image: prom/prometheus:v2.55.1
+    logging: *default-logging
+    mem_limit: 192m
+    restart: "no"
+    command:
+      - --config.file=/etc/prometheus/prometheus-drill.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=1d
+    volumes:
+      - ./monitoring:/etc/prometheus:ro
+      - prometheus-drill-data:/prometheus
+    ports:
+      - "127.0.0.1:19090:9090"
+    depends_on:
+      alertmanager-drill:
+        condition: service_started
+      alert-sink:
+        condition: service_healthy
+
+  alertmanager-drill:
+    profiles: ["alert-drill"]
+    image: prom/alertmanager:v0.27.0
+    logging: *default-logging
+    mem_limit: 64m
+    restart: "no"
+    entrypoint: ["/bin/sh", "/etc/alertmanager/alertmanager-entrypoint.sh"]
+    command:
+      - --storage.path=/alertmanager
+      - --web.listen-address=:9093
+      - --cluster.listen-address=
+    environment:
+      TZ: Asia/Shanghai
+      BOOKFRIEND_ALERT_ENV: drill
+      BOOKFRIEND_ALERT_WEBHOOK_URL: http://alert-sink:9099/alerts
+    volumes:
+      - ./monitoring:/etc/alertmanager:ro
+      - alertmanager-drill-data:/alertmanager
+    ports:
+      - "127.0.0.1:19093:9093"
+    depends_on:
+      alert-sink:
+        condition: service_healthy
+
   grafana:
     profiles: ["monitoring"]
     image: grafana/grafana:11.4.0
@@ -261,3 +359,6 @@ volumes:
   archive:
   prometheus-data:
   grafana-data:
+  alertmanager-data:
+  prometheus-drill-data:
+  alertmanager-drill-data:
