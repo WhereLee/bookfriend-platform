@@ -1,0 +1,12 @@
+[Unit]
+Description=Daily Bookfriend backup at 03:00 Asia/Shanghai
+
+[Timer]
+# 时区后缀需要 systemd >= 235；可用 `systemd-analyze calendar '*-*-* 03:00:00 Asia/Shanghai'` 校验。
+OnCalendar=*-*-* 03:00:00 Asia/Shanghai
+Persistent=true
+AccuracySec=1min
+Unit=bookfriend-backup.service
+
+[Install]
+WantedBy=timers.target

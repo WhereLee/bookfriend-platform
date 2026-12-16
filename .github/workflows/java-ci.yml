@@ -38,6 +38,8 @@ jobs:
         env:
           ALERTING_TOOL_MODE: docker
         run: bash scripts/check-alerting.sh
+      - name: Backup/DR script tests
+        run: bash tests/backup/run.sh
       - uses: actions/upload-artifact@v7
         if: always()
         with:
