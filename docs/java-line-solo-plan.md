@@ -73,6 +73,6 @@
 | 8 并发/门禁/DDL | ✅ 已上线 | `.team/item8-design.md`；CI `49853422679`、soak `49853441316` | `.team/item8-deploy-record.md` |
 | 前端兼容 | ✅ 完成 | `.team/frontend-compat.md`；`295ca38`/`1263be5`；web-ci `49872442289`/`49872663516` | 402/409/422/503 详情展示；管理端 claw 仍 API/curl |
 
-- 最终代码收口提交：`4dbb8c6`（含第 3/4/6/7 项与 RPO/放大修复）；main CI run `49892382905`（Maven verify + Alerting checks + Backup/DR tests）。
+- 最终代码收口提交：`a0830be`（`4dbb8c6` 含第 3/4/6/7 项与 RPO/放大修复；`a0830be` 为 docs/CI 工具安装调整）；最终 main CI 结果（Maven verify + Alerting checks + Backup/DR tests）记录见 `.team/final-closure-record.md`。过程：`46bf1f5` 的 run `49882747497` success；`4dbb8c6` 的 run `49892382905` Maven verify 通过但 alerting 步骤因 Docker Hub 429 失败（非代码），已改为从 GitHub Release 下载 promtool/amtool 后重跑。
 - 面试叙事与证据索引：`.team/java-line-interview-narrative.md`（仓库内同步版 `docs/java-line-interview-narrative.md`）。
 - 明确保留边界：异地存储/真实值班外发/Python 生产部署/管理端页面/百万行压测；均不写成“已闭环”。

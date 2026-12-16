@@ -109,7 +109,7 @@
 
 ## 7. 最终收口状态（2026-12-17）
 
-- 最终代码提交：`4dbb8c6`（main，含第 3/4/6/7 项、runbook 修正、RPO 时区修复、放大种子卷解包修复与脚本语法测试）；main CI run `49892382905`（Maven verify + Alerting checks + Backup/DR tests；运行结果见 `.team` 收口记录与最终汇报）。
+- 最终代码提交：`a0830be`（main；`4dbb8c6` 为第 3/4/6/7 项、runbook 修正、RPO 时区修复、放大种子卷解包修复与脚本语法测试；`a0830be` 仅 docs/CI 工具安装调整）；最终 main CI 结果（Maven verify + Alerting checks + Backup/DR tests）记录见 `.team/final-closure-record.md` 与最终汇报。`46bf1f5` 的 run `49882747497`、各分支 run 均已有 success 证据；`4dbb8c6` 的 run `49892382905` 因 Docker Hub 429 限流在 alerting 步骤失败（非代码），已改 GitHub Release 下载工具后重跑。
 - 生产部署：`46bf1f5` 于 03:39 部署（`DEPLOY OK`），V31 03:39:37 应用（0.130s）；随后 `c017b21`、`4dbb8c6` 仅脚本/文档修复并 pull 到服务器；当前生产 git `4dbb8c6`；core/gateway/V31 已验证。
 - Alertmanager：生产 `bookfriend-platform-alertmanager-1` healthy，`127.0.0.1:9093`，UI-only 显式降级（无外部接收端）；Prometheus 24 规则、active alertmanager 1、firing 0；隔离端到端 7 告警演练 PASS（451s，5.0–15.0s 通知延迟）。
 - 备份/RPO/RTO：生产 quiesce 备份 34s 停写/恢复、SHA/metadata/metrics 通过；`production-small` RPO 上界 **7s**、RTO **45s**；`amplified-100k-orders` RTO **90s**、备份 5.7MB、23 项对账与 1001 manifest 全过；systemd 每日 03:00 备份/周日 04:30 演练 timer active；异地存储未配置（仅边界）。
