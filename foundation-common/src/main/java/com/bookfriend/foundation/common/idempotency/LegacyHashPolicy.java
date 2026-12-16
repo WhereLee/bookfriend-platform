@@ -41,4 +41,12 @@ public class LegacyHashPolicy {
     public boolean allowsNullHash(LocalDateTime now) {
         return cutoff != null && now.isBefore(cutoff);
     }
+
+    public LocalDateTime cutoff() {
+        return cutoff;
+    }
+
+    public boolean configured() {
+        return cutoff != null;
+    }
 }

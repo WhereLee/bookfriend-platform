@@ -161,6 +161,8 @@ bookfriend:
     send-timeout-seconds: 5
   idempotency:
     legacy-null-grace-until: ${BOOKFRIEND_LEGACY_HASH_GRACE_UNTIL:2027-01-15T00:00:00}
+    monitor-initial-delay-ms: ${BOOKFRIEND_IDEMPOTENCY_MONITOR_INITIAL_DELAY_MS:60000}
+    monitor-interval-ms: ${BOOKFRIEND_IDEMPOTENCY_MONITOR_INTERVAL_MS:300000}
   quota:
     reserve-estimate: ${BOOKFRIEND_QUOTA_RESERVE_ESTIMATE:500}
     reservation-ttl-minutes: ${BOOKFRIEND_QUOTA_RESERVATION_TTL_MINUTES:30}

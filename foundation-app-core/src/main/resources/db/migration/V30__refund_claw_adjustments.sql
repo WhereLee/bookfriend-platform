@@ -1,0 +1,22 @@
+CREATE TABLE wlt_claw_adjustments (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    batch_key VARCHAR(128) NOT NULL,
+    order_id BIGINT NOT NULL,
+    payment_id BIGINT NULL,
+    user_id BIGINT NOT NULL,
+    kind ENUM('OVER_CLAW_CREDIT_BACK', 'UNDER_CLAW_MANUAL') NOT NULL,
+    status ENUM('APPLIED', 'PENDING_MANUAL') NOT NULL,
+    credits BIGINT NOT NULL,
+    actual_clawed_credits BIGINT NOT NULL,
+    expected_clawed_credits BIGINT NOT NULL,
+    reason VARCHAR(500) NOT NULL,
+    ledger_key VARCHAR(160) NULL,
+    before_snapshot JSON NOT NULL,
+    after_snapshot JSON NULL,
+    created_at DATETIME(3) NOT NULL,
+    applied_at DATETIME(3) NULL,
+    UNIQUE KEY uk_wlt_claw_adjustments_batch_order (batch_key, order_id),
+    KEY idx_wlt_claw_adjustments_order (order_id),
+    KEY idx_wlt_claw_adjustments_batch (batch_key),
+    KEY idx_wlt_claw_adjustments_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -78,4 +78,16 @@ public interface CreditLotMapper {
             """)
     int addRefunded(@Param("id") long id, @Param("amount") long amount,
                     @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE wlt_credit_lots
+            SET refunded_credits = refunded_credits - #{amount},
+                status = IF(granted_credits - consumed_credits - refunded_credits > 0,
+                            'ACTIVE', 'REFUNDED'),
+                updated_at = #{now}
+            WHERE id = #{id} AND refunded_credits >= #{amount}
+              AND granted_credits >= consumed_credits + (refunded_credits - #{amount})
+            """)
+    int reduceRefunded(@Param("id") long id, @Param("amount") long amount,
+                       @Param("now") LocalDateTime now);
 }

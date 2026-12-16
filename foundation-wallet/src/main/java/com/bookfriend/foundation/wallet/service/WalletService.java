@@ -188,6 +188,39 @@ public class WalletService {
     }
 
     @Transactional
+    public long creditBackOverClaw(long userId, long orderId, String batchKey, long credits,
+                                   LocalDateTime now) {
+        if (credits <= 0) {
+            throw new IllegalArgumentException("credits must be positive");
+        }
+        ensureAccount(userId, now);
+        String key = "clawadjust:" + batchKey + ":" + orderId;
+        long txnId = claimTokenTxn(userId, "CLAW_ADJUST", "order", orderId, key, now);
+        if (txnId < 0) {
+            return 0;
+        }
+        accounts.lockByUserId(userId);
+        CreditLot lot = lots.lockByOrderId(orderId);
+        if (lot == null || lot.userId() != userId) {
+            throw new WalletExceptions.WalletInconsistencyException("claw adjustment lot missing");
+        }
+        if (lot.refundedCredits() < credits) {
+            throw new WalletExceptions.WalletInconsistencyException(
+                    "claw adjustment exceeds refunded credits");
+        }
+        if (accounts.addAvailable(userId, credits, now) == 0) {
+            throw new WalletExceptions.WalletInconsistencyException(
+                    "claw adjustment account update failed");
+        }
+        if (lots.reduceRefunded(lot.id(), credits, now) == 0) {
+            throw new WalletExceptions.WalletInconsistencyException(
+                    "claw adjustment lot update failed");
+        }
+        insertTokenEntries(txnId, PLATFORM_ISSUANCE, USER_CREDIT, credits, credits);
+        return credits;
+    }
+
+    @Transactional
     public WalletAccount freezeForReservation(long userId, String reservationNo, long amount,
                                              LocalDateTime now) {
         if (tokenLedger.countByKey("freeze:" + reservationNo) > 0) {
