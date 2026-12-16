@@ -58,3 +58,21 @@
 - **强项**：支付渠道状态机 + 回调 Inbox + DB nonce + 幂等锁序/死锁重试 + 取消/支付单赢家 + 退款补偿 + 双向对账 + 渠道故障降级；
 - **会继续被追问、本轮补齐**：额度敞口/退款套利、Redis 慢故障与恢复一致性、历史幂等截止与 claw 调账、并发/死锁/发布门禁、跨服务续期/零用量、备份恢复一致性；
 - **固有边界**：缓存/灾备无法归零风险，只能定义阈值、降级策略与恢复验证；RPO/RTO、授信政策、调账规则、外部通知接收端属于业务/外部输入，代码提供能力与默认策略，不替代决策。
+
+## 6. 执行进度（2026-12-17 收口，Asia/Shanghai）
+
+| 项 | 状态 | 代码/CI 证据 | 生产/验证证据 |
+|---|---|---|---|
+| 1 MOCK 渠道化 | ✅ 已上线 | `.team/item1-design.md`、`item1-deploy-record.md` | 渠道/回调/对账闭环 |
+| 2 额度与信用敞口 | ✅ 已上线（V29） | `.team/item2-design.md`、CI `49811867075`/`49815158492` | `.team/item2-deploy-record.md`；recon 最新 `daily OK` |
+| 3 历史幂等 + claw 调账 | ✅ 完成（V30 + 生产回填） | `a142bb8`；分支 CI `49869996350`（failsafe 141/141）；main CI `49874594252` | `.team/item3-deploy-record.md`：V30 0.082s；回填 9/9，剩余 6 payments；claw drift=0；gauge `total=6` |
+| 4 跨服务续期/零用量 | ✅ Java 已部署（V31）；Python/前端代码+CI 完成；真实双服务 E2E 列为边界 | Java `9a168aa` / CI `49871850957`（149 IT）；Python `4b2583d` / `49872003435`、main `49872631762`；前端 `1263be5` / `49872663516` | `.team/item4-deploy-record.md`：V31 0.130s；列/索引/recon 只读核对；生产无 `python-ai` 容器 |
+| 5 Redis 韧性 | ✅ 已上线 | `.team/item5-design.md`、`item5-deploy-record.md` | 慢 Redis/恢复测试、网关回退、告警 |
+| 6 Alertmanager + 本地 webhook | ✅ 完成（生产 UI-only 显式降级 + 隔离端到端演练） | `f1f4b80`；分支 CI `49877811061`（alerting checks 54 PASS）；final main CI 含 alerting checks | `.team/item6-deploy-record.md`：生产 Alertmanager healthy、24 规则、active alertmanager 1；隔离演练 7 告警 PASS（451s，firing 5–15s） |
+| 7 备份与灾备 | ✅ 完成（quiesce / 应用级恢复 / 定时 / RPO-RTO / 放大） | `852681a`；CI `49880320664`（backup tests 8/8）；修复 `c017b21`/`4dbb8c6` | `.team/item7-deploy-record.md`：quiesce 备份 34s/恢复；RPO 7s、RTO 45s；100k 放大 RTO 90s；systemd timers 生效；异地仅配置边界 |
+| 8 并发/门禁/DDL | ✅ 已上线 | `.team/item8-design.md`；CI `49853422679`、soak `49853441316` | `.team/item8-deploy-record.md` |
+| 前端兼容 | ✅ 完成 | `.team/frontend-compat.md`；`295ca38`/`1263be5`；web-ci `49872442289`/`49872663516` | 402/409/422/503 详情展示；管理端 claw 仍 API/curl |
+
+- 最终代码收口提交：`4dbb8c6`（含第 3/4/6/7 项与 RPO/放大修复）；main CI run `49892382905`（Maven verify + Alerting checks + Backup/DR tests）。
+- 面试叙事与证据索引：`.team/java-line-interview-narrative.md`（仓库内同步版 `docs/java-line-interview-narrative.md`）。
+- 明确保留边界：异地存储/真实值班外发/Python 生产部署/管理端页面/百万行压测；均不写成“已闭环”。
