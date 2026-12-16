@@ -112,15 +112,6 @@ class LegacyIdempotencyCutoffIT {
         payments.pay(user.id(), fulfilled.id(), "cutoff-fulfilled-pay");
         awaitFulfilled(fulfilled.id());
 
-        Reservation reservation = quota.reserve(user.id(), "cutoff-session", "cutoff-msg", "chat", 10);
-        jdbc.update("UPDATE qt_reservations SET request_hash = NULL WHERE reservation_no = ?",
-                reservation.reservationNo());
-        QuotaExceptions.QuotaConflictException quotaError = assertThrows(
-                QuotaExceptions.QuotaConflictException.class,
-                () -> quota.reserve(user.id(), "cutoff-session", "cutoff-msg", "chat", 10));
-        assertTrue(quotaError.getMessage().contains("截止"), quotaError.getMessage());
-        quota.release(reservation.reservationNo());
-
         Refund refund = refunds.refund(user.id(), fulfilled.id(), 200L, "cutoff refund",
                 "cutoff-refund-key");
         assertNotNull(refund);
@@ -130,6 +121,15 @@ class LegacyIdempotencyCutoffIT {
                 () -> refunds.refund(user.id(), fulfilled.id(), 200L, "cutoff refund",
                         "cutoff-refund-key"));
         assertTrue(refundError.getMessage().contains("截止"), refundError.getMessage());
+
+        Reservation reservation = quota.reserve(user.id(), "cutoff-session", "cutoff-msg", "chat", 10);
+        jdbc.update("UPDATE qt_reservations SET request_hash = NULL WHERE reservation_no = ?",
+                reservation.reservationNo());
+        QuotaExceptions.QuotaConflictException quotaError = assertThrows(
+                QuotaExceptions.QuotaConflictException.class,
+                () -> quota.reserve(user.id(), "cutoff-session", "cutoff-msg", "chat", 10));
+        assertTrue(quotaError.getMessage().contains("截止"), quotaError.getMessage());
+        quota.release(reservation.reservationNo());
     }
 
     private void awaitFulfilled(long orderId) {
