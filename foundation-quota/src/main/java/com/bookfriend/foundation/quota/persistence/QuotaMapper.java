@@ -260,4 +260,95 @@ public interface QuotaMapper {
     com.bookfriend.foundation.quota.domain.UsageSummary summarizeReservations(
             @Param("userId") Long userId, @Param("status") String status,
             @Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
+
+    @Select("""
+            SELECT COALESCE(SUM(amount), 0) FROM (
+                SELECT unbilled_credits AS amount FROM qt_reservations
+                WHERE user_id = #{userId} AND unbilled_credits > 0
+                UNION ALL
+                SELECT unbilled_credits FROM qt_usages
+                WHERE user_id = #{userId} AND reservation_no LIKE 'postpaid:%'
+                  AND unbilled_credits > 0
+            ) t
+            """)
+    long sumUnbilledByUser(@Param("userId") long userId);
+
+    @Select("""
+            SELECT COUNT(DISTINCT t.user_id) AS userCount,
+                   COALESCE(SUM(t.unbilled_credits), 0) AS totalOutstandingCredits,
+                   MIN(t.created_at) AS oldestCreatedAt
+            FROM (
+                SELECT user_id, unbilled_credits, created_at FROM qt_reservations
+                WHERE unbilled_credits > 0
+                UNION ALL
+                SELECT user_id, unbilled_credits, created_at FROM qt_usages
+                WHERE reservation_no LIKE 'postpaid:%' AND unbilled_credits > 0
+            ) t
+            """)
+    com.bookfriend.foundation.quota.domain.UnbilledStats unbilledStats();
+
+    @Select("""
+            SELECT t.user_id AS userId,
+                   SUM(t.unbilled_credits) AS outstandingCredits,
+                   SUM(CASE WHEN t.kind = 'RESERVATION' THEN t.unbilled_credits ELSE 0 END)
+                       AS reservationCredits,
+                   SUM(CASE WHEN t.kind = 'POSTPAID' THEN t.unbilled_credits ELSE 0 END)
+                       AS postpaidCredits,
+                   COALESCE(SUM(t.written_off_credits), 0) AS writtenOffCredits,
+                   SUM(CASE WHEN t.unbilled_credits > 0 THEN 1 ELSE 0 END) AS itemCount,
+                   MIN(CASE WHEN t.unbilled_credits > 0 THEN t.created_at END) AS oldestCreatedAt,
+                   COALESCE(MAX(cl.credit_limit_credits), #{defaultLimit}) AS creditLimitCredits
+            FROM (
+                SELECT user_id, unbilled_credits, written_off_credits, created_at,
+                       'RESERVATION' AS kind
+                FROM qt_reservations
+                UNION ALL
+                SELECT user_id, unbilled_credits, written_off_credits, created_at,
+                       'POSTPAID' AS kind
+                FROM qt_usages WHERE reservation_no LIKE 'postpaid:%'
+            ) t
+            LEFT JOIN qta_credit_limits cl ON cl.user_id = t.user_id
+            GROUP BY t.user_id, cl.credit_limit_credits
+            HAVING SUM(t.unbilled_credits) > 0
+            ORDER BY outstandingCredits DESC, t.user_id
+            LIMIT #{limit}
+            """)
+    List<com.bookfriend.foundation.quota.domain.UnbilledUserSummary> listUnbilledUsers(
+            @Param("defaultLimit") long defaultLimit, @Param("limit") int limit);
+
+    @Select("""
+            SELECT t.kind, t.reservation_no AS reservationNo,
+                   t.unbilled_credits AS unbilledCredits, t.created_at AS createdAt
+            FROM (
+                SELECT 'RESERVATION' AS kind, reservation_no, unbilled_credits, created_at
+                FROM qt_reservations
+                WHERE user_id = #{userId} AND unbilled_credits > 0
+                UNION ALL
+                SELECT 'POSTPAID' AS kind, reservation_no, unbilled_credits, created_at
+                FROM qt_usages
+                WHERE user_id = #{userId} AND reservation_no LIKE 'postpaid:%'
+                  AND unbilled_credits > 0
+            ) t
+            ORDER BY t.created_at, t.reservation_no
+            """)
+    List<com.bookfriend.foundation.quota.domain.UnbilledItem> listUnbilledItems(
+            @Param("userId") long userId);
+
+    @Update("""
+            UPDATE qt_reservations
+            SET unbilled_credits = unbilled_credits - #{amount},
+                written_off_credits = written_off_credits + #{amount},
+                updated_at = #{now}
+            WHERE reservation_no = #{no} AND unbilled_credits >= #{amount}
+            """)
+    int writeOffReservationUnbilled(@Param("no") String no, @Param("amount") long amount,
+                                    @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE qt_usages
+            SET unbilled_credits = unbilled_credits - #{amount},
+                written_off_credits = written_off_credits + #{amount}
+            WHERE reservation_no = #{no} AND unbilled_credits >= #{amount}
+            """)
+    int writeOffUsageUnbilled(@Param("no") String no, @Param("amount") long amount);
 }

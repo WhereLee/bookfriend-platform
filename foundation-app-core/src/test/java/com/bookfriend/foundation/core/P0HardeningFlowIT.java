@@ -292,6 +292,11 @@ class P0HardeningFlowIT {
     void postpaidUnbilledIsScopedByUserAndCollectedAfterTopUp() {
         User user = accounts.register("p0postpaid", "Password123", "p0postpaid");
         LocalDateTime now = LocalDateTime.now(clock);
+        jdbc.update("""
+                INSERT INTO qta_credit_limits
+                    (user_id, credit_limit_credits, updated_at, updated_by)
+                VALUES (?, 1000, ?, 0)
+                """, user.id(), now);
         var settled = quota.settle(user.id(), new QuotaService.UsageCommand(
                 "postpaid:p0-job-1", "SUCCESS", 30_000, 15_000, 0, 0, 0, 1, 0, 0,
                 "chat", now, null, null));

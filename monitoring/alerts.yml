@@ -85,6 +85,20 @@ groups:
           severity: warning
         annotations:
           summary: "Expired/released reservations remain without reported usage"
+      - alert: QuotaUnbilledAged
+        expr: quota_unbilled_oldest_age > 86400
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Oldest outstanding unbilled quota usage is older than 24 hours"
+      - alert: QuotaCreditLimitRejected
+        expr: increase(quota_credit_limit_rejected_total[10m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Postpaid quota settlement was rejected by the credit limit"
       - alert: PaymentCallbackInboxDead
         expr: bookfriend_payment_callback_inbox_dead > 0 or increase(payment_callback_inbox_dead_total[10m]) > 0
         for: 1m

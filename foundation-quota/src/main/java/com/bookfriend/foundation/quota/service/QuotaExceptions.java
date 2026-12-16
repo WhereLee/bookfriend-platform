@@ -23,6 +23,18 @@ public final class QuotaExceptions {
         }
     }
 
+    public static class UnbilledOutstandingException extends QuotaConflictException {
+        public UnbilledOutstandingException(String message) {
+            super(message);
+        }
+    }
+
+    public static class CreditLimitExceededException extends RuntimeException {
+        public CreditLimitExceededException(String message) {
+            super(message);
+        }
+    }
+
     public static class PricingRuleNotFoundException extends RuntimeException {
         public PricingRuleNotFoundException() {
             super("定价规则不存在");

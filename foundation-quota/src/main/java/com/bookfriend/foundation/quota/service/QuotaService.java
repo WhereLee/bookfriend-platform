@@ -4,9 +4,11 @@ import com.bookfriend.foundation.common.idempotency.LegacyHashPolicy;
 import com.bookfriend.foundation.common.idempotency.RequestFingerprint;
 import com.bookfriend.foundation.common.quota.QuotaSettlementGuard;
 import com.bookfriend.foundation.common.tx.DeadlockRetryTemplate;
+import com.bookfriend.foundation.quota.domain.CreditLimit;
 import com.bookfriend.foundation.quota.domain.PricingRule;
 import com.bookfriend.foundation.quota.domain.Reservation;
 import com.bookfriend.foundation.quota.domain.UsageRecord;
+import com.bookfriend.foundation.quota.persistence.CreditLimitMapper;
 import com.bookfriend.foundation.quota.persistence.PricingMapper;
 import com.bookfriend.foundation.quota.persistence.QuotaMapper;
 import com.bookfriend.foundation.wallet.domain.WalletAccount;
@@ -36,6 +38,7 @@ public class QuotaService implements QuotaSettlementGuard {
     private final PricingCache pricingCache;
     private final WalletService wallet;
     private final LegacyHashPolicy legacyHashPolicy;
+    private final CreditLimitMapper creditLimits;
     private final DeadlockRetryTemplate retry;
     private final Clock clock;
     private final MeterRegistry metrics;
@@ -44,16 +47,23 @@ public class QuotaService implements QuotaSettlementGuard {
     private final int reservationTtlMinutes;
     private final int maxLeaseMinutes;
     private final int maxRenewals;
+    private final boolean allowPartialFreeze;
+    private final long postpaidDefaultLimitCredits;
 
     public QuotaService(QuotaMapper reservations, PricingMapper pricing, PricingCache pricingCache,
                         WalletService wallet, LegacyHashPolicy legacyHashPolicy,
+                        CreditLimitMapper creditLimits,
                         PlatformTransactionManager transactionManager, Clock clock,
                         MeterRegistry metrics,
                         @Value("${bookfriend.quota.reserve-estimate:500}") long reserveEstimate,
                         @Value("${bookfriend.quota.reserve-max:2000}") long reserveMax,
                         @Value("${bookfriend.quota.reservation-ttl-minutes:30}") int reservationTtlMinutes,
                         @Value("${bookfriend.quota.max-lease-minutes:240}") int maxLeaseMinutes,
-                        @Value("${bookfriend.quota.max-renewals:8}") int maxRenewals) {
+                        @Value("${bookfriend.quota.max-renewals:8}") int maxRenewals,
+                        @Value("${bookfriend.quota.allow-partial-freeze:false}")
+                        boolean allowPartialFreeze,
+                        @Value("${bookfriend.quota.postpaid-default-limit-credits:0}")
+                        long postpaidDefaultLimitCredits) {
         if (reservationTtlMinutes < 1 || maxLeaseMinutes < reservationTtlMinutes) {
             throw new IllegalStateException(
                     "quota lease minutes must satisfy 1 <= reservation-ttl-minutes <= max-lease-minutes");
@@ -61,11 +71,16 @@ public class QuotaService implements QuotaSettlementGuard {
         if (maxRenewals < 0) {
             throw new IllegalStateException("bookfriend.quota.max-renewals must be >= 0");
         }
+        if (postpaidDefaultLimitCredits < 0) {
+            throw new IllegalStateException(
+                    "bookfriend.quota.postpaid-default-limit-credits must be >= 0");
+        }
         this.reservations = reservations;
         this.pricing = pricing;
         this.pricingCache = pricingCache;
         this.wallet = wallet;
         this.legacyHashPolicy = legacyHashPolicy;
+        this.creditLimits = creditLimits;
         this.retry = new DeadlockRetryTemplate(transactionManager, 3,
                 (operation, error) -> metrics.counter("trade_deadlock_retry_total",
                         "operation", operation).increment());
@@ -76,6 +91,8 @@ public class QuotaService implements QuotaSettlementGuard {
         this.reservationTtlMinutes = reservationTtlMinutes;
         this.maxLeaseMinutes = maxLeaseMinutes;
         this.maxRenewals = maxRenewals;
+        this.allowPartialFreeze = allowPartialFreeze;
+        this.postpaidDefaultLimitCredits = postpaidDefaultLimitCredits;
     }
 
     public Reservation reserve(long userId, String sessionId, String clientMessageId,
@@ -119,14 +136,19 @@ public class QuotaService implements QuotaSettlementGuard {
             verifyReservationReplay(raced, requestHash, now);
             return raced;
         }
-        collectOutstandingUnbilled(userId, now);
+        collectOutstandingUnbilled(userId, now, true);
         WalletAccount account = wallet.lockAccount(userId);
         if (account == null) {
             throw new WalletExceptions.InsufficientCreditsException("账户 credits 不足，无法预留");
         }
         PricingEstimate estimate = estimateFor(provider, model, promptTokens, maxOutputTokens,
                 estimateCredits);
-        long amount = Math.min(estimate.credits(), account.availableCredits());
+        long amount = allowPartialFreeze
+                ? Math.min(estimate.credits(), account.availableCredits())
+                : estimate.credits();
+        if (!allowPartialFreeze && account.availableCredits() < estimate.credits()) {
+            throw new WalletExceptions.InsufficientCreditsException("账户 credits 不足，无法全额冻结预留");
+        }
         if (amount <= 0) {
             throw new WalletExceptions.InsufficientCreditsException("账户 credits 不足，无法预留");
         }
@@ -182,6 +204,14 @@ public class QuotaService implements QuotaSettlementGuard {
             PricingCharge pricingCharge = actualCredits(command, now);
             long actual = pricingCharge.credits();
             PricingRule pricingRule = pricingCharge.rule();
+            long creditLimit = creditLimitFor(userId);
+            long outstanding = reservations.sumUnbilledByUser(userId);
+            if (actual > 0 && (creditLimit <= 0 || outstanding + actual > creditLimit)) {
+                metrics.counter("quota_credit_limit_rejected_total").increment();
+                throw new QuotaExceptions.CreditLimitExceededException(
+                        "授信额度不足：未结清 " + outstanding + " credits，本次 " + actual
+                                + " credits，授信上限 " + creditLimit + " credits");
+            }
             String usageJson = usageJson(command);
             boolean charged = wallet.postpaidCharge(userId,
                     command.reservationNo().substring(POSTPAID_PREFIX.length()), actual, now);
@@ -358,54 +388,77 @@ public class QuotaService implements QuotaSettlementGuard {
         expireExpired(LocalDateTime.now(clock));
     }
 
-    private void collectOutstandingUnbilled(long userId, LocalDateTime now) {
+    private UnbilledCollection collectOutstandingUnbilled(long userId, LocalDateTime now,
+                                                          boolean strict) {
+        wallet.ensureAccount(userId, now);
+        WalletAccount account = wallet.lockAccount(userId);
         List<Reservation> pending = reservations.lockUnbilledByUser(userId);
         List<UsageRecord> postpaidPending = reservations.lockPostpaidUnbilledByUser(userId);
-        if (pending.isEmpty() && postpaidPending.isEmpty()) {
-            return;
-        }
         long total = pending.stream().mapToLong(Reservation::unbilledCredits).sum()
                 + postpaidPending.stream().mapToLong(UsageRecord::unbilledCredits).sum();
-        WalletAccount account = wallet.lockAccount(userId);
-        if (account == null || account.availableCredits() < total) {
-            throw new QuotaExceptions.QuotaConflictException(
-                    "存在未结清的超额用量，请先充值后再创建预留");
+        if (total <= 0) {
+            return new UnbilledCollection(0, 0, 0, 0);
         }
+        long available = account == null ? 0 : account.availableCredits();
+        if (strict && available < total) {
+            throw new QuotaExceptions.UnbilledOutstandingException(
+                    "存在未结清的超额用量 " + total + " credits（可用 " + available
+                            + " credits），请先充值或还款");
+        }
+        long budget = available;
         long collected = 0;
+        int itemCount = 0;
         for (Reservation reservation : pending) {
             long amount = reservation.unbilledCredits();
-            if (amount <= 0) {
+            if (amount <= 0 || budget <= 0) {
+                if (budget <= 0) {
+                    break;
+                }
                 continue;
             }
+            long take = strict ? amount : Math.min(amount, budget);
             long charged = wallet.chargeAvailable(userId,
-                    "unbilled:" + reservation.reservationNo(), amount, now);
-            if (charged != amount) {
+                    unbilledKey(reservation.reservationNo()), take, now);
+            if (charged != take) {
                 throw new WalletExceptions.WalletInconsistencyException("未结清超额用量扣款异常");
             }
-            if (reservations.collectUnbilled(reservation.reservationNo(), amount, now) != 1
-                    || reservations.collectUsageUnbilled(reservation.reservationNo(), amount) != 1) {
+            if (reservations.collectUnbilled(reservation.reservationNo(), take, now) != 1
+                    || reservations.collectUsageUnbilled(reservation.reservationNo(), take) != 1) {
                 throw new WalletExceptions.WalletInconsistencyException("超额用量清账记录不一致");
             }
-            collected += amount;
+            budget -= take;
+            collected += take;
+            itemCount++;
         }
         for (UsageRecord usage : postpaidPending) {
             long amount = usage.unbilledCredits();
-            if (amount <= 0) {
+            if (amount <= 0 || budget <= 0) {
+                if (budget <= 0) {
+                    break;
+                }
                 continue;
             }
+            long take = strict ? amount : Math.min(amount, budget);
             long charged = wallet.chargeAvailable(userId,
-                    "unbilled:" + usage.reservationNo(), amount, now);
-            if (charged != amount) {
+                    unbilledKey(usage.reservationNo()), take, now);
+            if (charged != take) {
                 throw new WalletExceptions.WalletInconsistencyException("未结清超额用量扣款异常");
             }
-            if (reservations.collectUsageUnbilled(usage.reservationNo(), amount) != 1) {
+            if (reservations.collectUsageUnbilled(usage.reservationNo(), take) != 1) {
                 throw new WalletExceptions.WalletInconsistencyException("超额用量清账记录不一致");
             }
-            collected += amount;
+            budget -= take;
+            collected += take;
+            itemCount++;
         }
         if (collected > 0) {
             metrics.counter("quota_unbilled_collected_total").increment(collected);
         }
+        return new UnbilledCollection(collected, total, total - collected, itemCount);
+    }
+
+    private static String unbilledKey(String reservationNo) {
+        return "unbilled:" + reservationNo + ":" + UUID.randomUUID();
     }
 
     @Override
@@ -419,6 +472,32 @@ public class QuotaService implements QuotaSettlementGuard {
             }
         }
         return false;
+    }
+
+    @Override
+    public boolean hasOutstandingUnbilled(long userId) {
+        return reservations.sumUnbilledByUser(userId) > 0;
+    }
+
+    @Override
+    public long outstandingUnbilledCredits(long userId) {
+        return reservations.sumUnbilledByUser(userId);
+    }
+
+    @Override
+    public long collectUnbilledBestEffort(long userId) {
+        return collectOutstandingUnbilled(userId, LocalDateTime.now(clock), false)
+                .collectedCredits();
+    }
+
+    public UnbilledCollection repayUnbilled(long userId) {
+        return retry.execute("quota.repayUnbilled",
+                () -> collectOutstandingUnbilled(userId, LocalDateTime.now(clock), true));
+    }
+
+    public long creditLimitFor(long userId) {
+        CreditLimit limit = creditLimits.find(userId);
+        return limit == null ? postpaidDefaultLimitCredits : limit.creditLimitCredits();
     }
 
     public Reservation get(String reservationNo) {
@@ -625,5 +704,9 @@ public class QuotaService implements QuotaSettlementGuard {
 
     public record SettleResult(String reservationNo, String status, long actualCredits,
                                long unbilledCredits, boolean charged) {
+    }
+
+    public record UnbilledCollection(long collectedCredits, long outstandingBeforeCredits,
+                                     long remainingCredits, int itemCount) {
     }
 }

@@ -230,7 +230,8 @@ public interface ReconMapper {
             WHERE (r.status = 'SETTLED' AND u.id IS NULL)
                OR (u.id IS NOT NULL
                    AND (u.actual_credits <> r.actual_credits
-                        OR u.unbilled_credits <> r.unbilled_credits))
+                        OR u.unbilled_credits <> r.unbilled_credits
+                        OR u.written_off_credits <> r.written_off_credits))
             """)
     long usageDetailMismatchCount();
 
@@ -255,13 +256,23 @@ public interface ReconMapper {
                    OR u.output_credits_per_k IS NULL
                    OR u.reasoning_credits_per_k IS NULL
                    OR u.cached_credits_per_k IS NULL
-                   OR u.actual_credits + u.unbilled_credits <>
+                   OR u.actual_credits + u.unbilled_credits + u.written_off_credits <>
                       CEIL((u.prompt_tokens * u.input_credits_per_k
                           + u.completion_tokens * u.output_credits_per_k
                           + u.reasoning_tokens * u.reasoning_credits_per_k
                           + u.cached_tokens * u.cached_credits_per_k) / 1000))
             """)
     long usagePriceMismatchCount();
+
+    @Select("""
+            SELECT COUNT(*) FROM (
+                SELECT (
+                    (SELECT COALESCE(SUM(written_off_credits), 0) FROM qt_usages)
+                    - (SELECT COALESCE(SUM(amount_credits), 0) FROM wlt_unbilled_adjustments)
+                ) AS diff
+            ) t WHERE diff <> 0
+            """)
+    long unbilledWriteOffMismatchCount();
 
     @Select("""
             SELECT COUNT(*) FROM qt_usages u

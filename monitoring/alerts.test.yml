@@ -48,6 +48,32 @@ tests:
 
   - interval: 1m
     input_series:
+      - series: "quota_unbilled_oldest_age"
+        values: "0 0 0 0 90000 90000 90000 90000 90000 90000 90000 90000 90000 90000 90000 90000"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: QuotaUnbilledAged
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Oldest outstanding unbilled quota usage is older than 24 hours"
+
+  - interval: 1m
+    input_series:
+      - series: "quota_credit_limit_rejected_total"
+        values: "0 0 0 0 0 1 1 1 1 1 1 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: QuotaCreditLimitRejected
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Postpaid quota settlement was rejected by the credit limit"
+
+  - interval: 1m
+    input_series:
       - series: "bookfriend_payment_callback_inbox_dead"
         values: "0 0 1 1 1 0 0"
     alert_rule_test:

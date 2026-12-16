@@ -202,6 +202,11 @@ public class RefundService {
             throw new PaymentExceptions.RefundNotAllowedException(
                     "存在未结算或未上报用量的额度预留，请先上报用量（零用量也需上报）后再退款");
         }
+        if (quotaGuard.hasOutstandingUnbilled(userId)) {
+            long outstanding = quotaGuard.outstandingUnbilledCredits(userId);
+            throw new PaymentExceptions.RefundNotAllowedException(
+                    "存在未结清的超额用量（" + outstanding + " credits），请先结清后再退款");
+        }
         CreditLot lot = wallet.lockLotByOrder(orderId);
         long inFlight = 0;
         for (Long inFlightAmount : refunds.findInFlightAmountsByPayment(lockedPayment.id())) {

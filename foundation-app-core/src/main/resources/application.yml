@@ -160,7 +160,11 @@ bookfriend:
     reservation-ttl-minutes: ${BOOKFRIEND_QUOTA_RESERVATION_TTL_MINUTES:30}
     max-lease-minutes: ${BOOKFRIEND_QUOTA_MAX_LEASE_MINUTES:240}
     max-renewals: ${BOOKFRIEND_QUOTA_MAX_RENEWALS:8}
+    allow-partial-freeze: ${BOOKFRIEND_QUOTA_ALLOW_PARTIAL_FREEZE:false}
+    postpaid-default-limit-credits: ${BOOKFRIEND_QUOTA_POSTPAID_DEFAULT_LIMIT_CREDITS:0}
+    credit-limit-max: ${BOOKFRIEND_QUOTA_CREDIT_LIMIT_MAX:1000000000}
     expiry-poll-ms: 60000
+    unbilled-metrics-ms: 60000
   flashsale:
     poll-ms: 30000
     payment-timeout-minutes: ${BOOKFRIEND_FLASHSALE_PAYMENT_TIMEOUT_MINUTES:5}

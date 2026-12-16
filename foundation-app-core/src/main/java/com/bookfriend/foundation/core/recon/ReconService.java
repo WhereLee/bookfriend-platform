@@ -102,6 +102,8 @@ public class ReconService {
                 recon.orderPaymentLedgerMismatchCount(), 0));
         checks.add(new Check("usageDetailConsistency", recon.usageDetailMismatchCount(), 0));
         checks.add(new Check("usagePriceConsistency", recon.usagePriceMismatchCount(), 0));
+        checks.add(new Check("unbilledWriteOffConsistency",
+                recon.unbilledWriteOffMismatchCount(), 0));
         checks.add(new Check("reservationUsagePricingConsistency",
                 recon.reservationUsagePricingMismatchCount(), 0));
         checks.add(new Check("duplicateReservationUsage",

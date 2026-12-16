@@ -3,6 +3,7 @@ package com.bookfriend.foundation.payment.service;
 import com.bookfriend.foundation.common.audit.AuditService;
 import com.bookfriend.foundation.common.outbox.OutboxEvent;
 import com.bookfriend.foundation.common.outbox.OutboxMapper;
+import com.bookfriend.foundation.common.quota.QuotaSettlementGuard;
 import com.bookfriend.foundation.common.tx.DeadlockRetryTemplate;
 import com.bookfriend.foundation.order.domain.Order;
 import com.bookfriend.foundation.order.domain.OrderItem;
@@ -39,13 +40,15 @@ public class FulfillmentService {
     private final PaymentMapper payments;
     private final boolean mqEnabled;
     private final long fallbackAgeSeconds;
+    private final QuotaSettlementGuard quotaGuard;
 
     @Autowired
     public FulfillmentService(OutboxMapper outbox, OrderService orders, WalletService wallet,
                               PlatformTransactionManager transactionManager, MeterRegistry metrics,
                               Clock clock, AuditService audit, PaymentMapper payments,
                               @Value("${bookfriend.mq.enabled:true}") boolean mqEnabled,
-                              @Value("${bookfriend.mq.fallback-age-seconds:60}") long fallbackAgeSeconds) {
+                              @Value("${bookfriend.mq.fallback-age-seconds:60}") long fallbackAgeSeconds,
+                              QuotaSettlementGuard quotaGuard) {
         this.outbox = outbox;
         this.orders = orders;
         this.wallet = wallet;
@@ -58,13 +61,14 @@ public class FulfillmentService {
         this.payments = payments;
         this.mqEnabled = mqEnabled;
         this.fallbackAgeSeconds = Math.max(0L, fallbackAgeSeconds);
+        this.quotaGuard = quotaGuard;
     }
 
     public FulfillmentService(OutboxMapper outbox, OrderService orders, WalletService wallet,
                               PlatformTransactionManager transactionManager, MeterRegistry metrics,
                               Clock clock, AuditService audit, PaymentMapper payments) {
         this(outbox, orders, wallet, transactionManager, metrics, clock, audit, payments,
-                false, 60L);
+                false, 60L, null);
     }
 
     @Scheduled(fixedDelayString = "${bookfriend.outbox.poll-ms:2000}")
@@ -154,7 +158,10 @@ public class FulfillmentService {
             long credits = item.tokenAmount() * order.quantity();
             wallet.ensureAccount(order.userId(), now);
             wallet.lockAccount(order.userId());
-            wallet.issueOrderCredits(order.userId(), order.id(), credits, now);
+            boolean issued = wallet.issueOrderCredits(order.userId(), order.id(), credits, now);
+            if (issued && quotaGuard != null) {
+                quotaGuard.collectUnbilledBestEffort(order.userId());
+            }
             metrics.counter("order_fulfilled_total").increment();
         }
         outbox.markPublished(event.id(), now);

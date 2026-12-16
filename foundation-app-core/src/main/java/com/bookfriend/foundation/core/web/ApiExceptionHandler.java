@@ -265,6 +265,20 @@ public class ApiExceptionHandler {
         return error(HttpStatus.CONFLICT, ErrorCode.STATE_CONFLICT, "幂等键冲突", error.getMessage(), request);
     }
 
+    @ExceptionHandler(QuotaExceptions.UnbilledOutstandingException.class)
+    public ResponseEntity<ApiError> unbilledOutstanding(
+            QuotaExceptions.UnbilledOutstandingException error, HttpServletRequest request) {
+        return error(HttpStatus.CONFLICT, ErrorCode.STATE_CONFLICT, "未结清超额用量",
+                error.getMessage(), request);
+    }
+
+    @ExceptionHandler(QuotaExceptions.CreditLimitExceededException.class)
+    public ResponseEntity<ApiError> creditLimitExceeded(
+            QuotaExceptions.CreditLimitExceededException error, HttpServletRequest request) {
+        return error(HttpStatus.CONFLICT, ErrorCode.CREDIT_LIMIT_EXCEEDED, "授信额度超限",
+                error.getMessage(), request);
+    }
+
     @ExceptionHandler(QuotaExceptions.ReservationNotFoundException.class)
     public ResponseEntity<ApiError> reservationNotFound(QuotaExceptions.ReservationNotFoundException error,
                                                         HttpServletRequest request) {
