@@ -40,7 +40,7 @@ import org.testcontainers.utility.DockerImageName;
         "bookfriend.redis-resilience.slow-threshold-ms=40",
         "bookfriend.redis-resilience.window-size=1",
         "bookfriend.redis-resilience.failure-threshold=1",
-        "bookfriend.redis-resilience.open-millis=300",
+        "bookfriend.redis-resilience.open-millis=1000",
         "bookfriend.redis-resilience.max-concurrent=4",
         "bookfriend.mq.enabled=false"
 })
@@ -67,7 +67,7 @@ class RedisSlowSocketIT {
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
         PROXY_HOLDER.updateAndGet(existing -> existing != null
-                ? existing : DelayProxy.start(REDIS.getMappedPort(6379), 1500));
+                ? existing : DelayProxy.start(REDIS.getMappedPort(6379), 1000));
         registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
         registry.add("spring.datasource.username", MYSQL::getUsername);
         registry.add("spring.datasource.password", MYSQL::getPassword);
@@ -127,7 +127,7 @@ class RedisSlowSocketIT {
         assertEquals(1.0, gauge("pricing"));
 
         proxy.delay(0);
-        sleep(500);
+        sleep(1300);
         PricingRule recovered = pricingCache.findDefault(pricingMapper, now);
         assertNotNull(recovered);
         assertEquals(CircuitBreaker.State.CLOSED, resilience.state("pricing"));

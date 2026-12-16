@@ -50,7 +50,7 @@ import org.testcontainers.mysql.MySQLContainer;
         "bookfriend.redis-resilience.slow-threshold-ms=40",
         "bookfriend.redis-resilience.window-size=4",
         "bookfriend.redis-resilience.failure-threshold=2",
-        "bookfriend.redis-resilience.open-millis=300",
+        "bookfriend.redis-resilience.open-millis=1500",
         "bookfriend.redis-resilience.max-concurrent=8",
         "bookfriend.mq.enabled=false"
 })
@@ -138,7 +138,7 @@ class RedisSlowResilienceIT {
         assertTrue(counter("redis_resilience_rejected_total", "pricing", "circuit_open") >= 2.0);
         assertTrue(counter("cache_operations_total", null, null) >= 1.0);
 
-        sleep(350);
+        sleep(1600);
         when(ops.get(anyString())).thenReturn("1|default|default|1|2|2|0");
         doNothing().when(ops).set(anyString(), anyString(), any(Duration.class));
         PricingRule recovered = pricingCache.findDefault(pricingMapper, now);
@@ -182,7 +182,7 @@ class RedisSlowResilienceIT {
         assertTrue(counter("redis_resilience_rejected_total", "flashsale",
                 "circuit_open") >= 1.0);
 
-        sleep(350);
+        sleep(1600);
         when(redis.execute(any(), anyList(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn(List.of("OK"));
         User sixth = accounts.register("slowredis5", "Password123", "slowredis");
