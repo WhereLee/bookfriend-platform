@@ -1,5 +1,6 @@
 package com.bookfriend.foundation.quota.service;
 
+import com.bookfriend.foundation.common.audit.AuditService;
 import com.bookfriend.foundation.common.idempotency.LegacyHashPolicy;
 import com.bookfriend.foundation.common.idempotency.RequestFingerprint;
 import com.bookfriend.foundation.common.quota.QuotaSettlementGuard;
@@ -8,6 +9,7 @@ import com.bookfriend.foundation.quota.domain.CreditLimit;
 import com.bookfriend.foundation.quota.domain.PricingRule;
 import com.bookfriend.foundation.quota.domain.Reservation;
 import com.bookfriend.foundation.quota.domain.UsageRecord;
+import com.bookfriend.foundation.quota.domain.UsageSnapshot;
 import com.bookfriend.foundation.quota.persistence.CreditLimitMapper;
 import com.bookfriend.foundation.quota.persistence.PricingMapper;
 import com.bookfriend.foundation.quota.persistence.QuotaMapper;
@@ -37,6 +39,7 @@ public class QuotaService implements QuotaSettlementGuard {
     private final PricingMapper pricing;
     private final PricingCache pricingCache;
     private final WalletService wallet;
+    private final AuditService audit;
     private final LegacyHashPolicy legacyHashPolicy;
     private final CreditLimitMapper creditLimits;
     private final DeadlockRetryTemplate retry;
@@ -51,7 +54,8 @@ public class QuotaService implements QuotaSettlementGuard {
     private final long postpaidDefaultLimitCredits;
 
     public QuotaService(QuotaMapper reservations, PricingMapper pricing, PricingCache pricingCache,
-                        WalletService wallet, LegacyHashPolicy legacyHashPolicy,
+                        WalletService wallet, AuditService audit,
+                        LegacyHashPolicy legacyHashPolicy,
                         CreditLimitMapper creditLimits,
                         PlatformTransactionManager transactionManager, Clock clock,
                         MeterRegistry metrics,
@@ -79,6 +83,7 @@ public class QuotaService implements QuotaSettlementGuard {
         this.pricing = pricing;
         this.pricingCache = pricingCache;
         this.wallet = wallet;
+        this.audit = audit;
         this.legacyHashPolicy = legacyHashPolicy;
         this.creditLimits = creditLimits;
         this.retry = new DeadlockRetryTemplate(transactionManager, 3,
@@ -187,6 +192,8 @@ public class QuotaService implements QuotaSettlementGuard {
 
     private SettleResult doSettle(long userId, UsageCommand command) {
         validate(command);
+        String source = UsageAttribution.optionalSource(command.source());
+        String sourceRequestId = UsageAttribution.optionalRequestId(command.sourceRequestId());
         LocalDateTime now = LocalDateTime.now(clock);
         String key = "usage:" + command.reservationNo();
         String requestHash = usageFingerprint(command);
@@ -218,7 +225,8 @@ public class QuotaService implements QuotaSettlementGuard {
             long billed = charged ? actual : 0;
             long unbilled = actual - billed;
             try {
-                insertUsage(userId, command, key, billed, unbilled, requestHash, pricingRule, now);
+                insertUsage(userId, command, key, billed, unbilled, requestHash, pricingRule,
+                        source, sourceRequestId, now);
             } catch (DuplicateKeyException duplicate) {
                 UsageRecord winner = reservations.findUsageForShareByKey(key);
                 if (winner != null) {
@@ -259,7 +267,7 @@ public class QuotaService implements QuotaSettlementGuard {
                 throw new QuotaExceptions.QuotaConflictException("预留状态已变化");
             }
             insertUsage(reservation.userId(), command, key, billed, unbilled, requestHash,
-                    pricingRule, now);
+                    pricingRule, source, sourceRequestId, now);
             metrics.counter("quota_late_usage_total").increment();
             if (charged > 0) {
                 metrics.counter("quota_overage_charged_total").increment(charged);
@@ -284,7 +292,7 @@ public class QuotaService implements QuotaSettlementGuard {
             throw new QuotaExceptions.QuotaConflictException("预留状态已变化");
         }
         insertUsage(reservation.userId(), command, key, billed, unbilled, requestHash,
-                pricingRule, now);
+                pricingRule, source, sourceRequestId, now);
         metrics.counter("quota_settled_total").increment();
         if (chargedOverage > 0) {
             metrics.counter("quota_overage_charged_total").increment(chargedOverage);
@@ -357,6 +365,94 @@ public class QuotaService implements QuotaSettlementGuard {
             metrics.counter("quota_released_total").increment();
         }
         return reservations.findByNo(reservationNo);
+    }
+
+    public FinalizeUnusedResult finalizeUnused(FinalizeUnusedCommand command) {
+        return retry.execute("quota.finalizeUnused", () -> doFinalizeUnused(command));
+    }
+
+    private FinalizeUnusedResult doFinalizeUnused(FinalizeUnusedCommand command) {
+        if (command.reservationNo() == null || command.reservationNo().isBlank()) {
+            throw new QuotaExceptions.QuotaValidationException("缺少 reservation_no");
+        }
+        String source = UsageAttribution.requiredSource(command.source());
+        String sourceRequestId = UsageAttribution.requiredRequestId(command.sourceRequestId());
+        String reason = UsageAttribution.optionalReason(command.reason());
+        LocalDateTime now = LocalDateTime.now(clock);
+        String reservationNo = command.reservationNo().trim();
+        Reservation snapshot = reservations.findByNo(reservationNo);
+        if (snapshot == null) {
+            throw new QuotaExceptions.ReservationNotFoundException("预留不存在");
+        }
+        wallet.ensureAccount(snapshot.userId(), now);
+        wallet.lockAccount(snapshot.userId());
+        Reservation reservation = reservations.lockByNo(reservationNo);
+        if (reservation == null) {
+            throw new QuotaExceptions.ReservationNotFoundException("预留不存在");
+        }
+        String usageKey = "usage:" + reservationNo;
+        UsageSnapshot existing = reservations.findUsageSnapshotForShareByKey(usageKey);
+        if (existing != null) {
+            return replayFinalize(reservation, existing);
+        }
+        String finalStatus;
+        boolean releasedFrozen = false;
+        if ("RESERVED".equals(reservation.status())) {
+            if (reservations.markReleased(reservationNo, "RELEASED", now) == 0) {
+                throw new QuotaExceptions.QuotaConflictException("预留状态已变化");
+            }
+            wallet.releaseReservation(reservation.userId(), reservationNo,
+                    reservation.reservedCredits(), now);
+            finalStatus = "RELEASED";
+            releasedFrozen = true;
+        } else if ("EXPIRED".equals(reservation.status())
+                || "RELEASED".equals(reservation.status())) {
+            finalStatus = reservation.status();
+        } else {
+            throw new QuotaExceptions.QuotaConflictException(
+                    "当前预留状态不可零用量收口: " + reservation.status());
+        }
+        UsageCommand zeroCommand = new UsageCommand(reservationNo, "CANCELLED", 0, 0, 0, 0, 0,
+                0, 0, 0, reservation.jobType(), now, null, null, source, sourceRequestId);
+        String requestHash = usageFingerprint(zeroCommand);
+        try {
+            insertUsageRow(reservation.userId(), zeroCommand, usageKey, 0, 0, requestHash,
+                    reservation.pricingRuleId(), reservation.inputCreditsPerK(),
+                    reservation.outputCreditsPerK(), reservation.reasoningCreditsPerK(),
+                    reservation.cachedCreditsPerK(), source, sourceRequestId, now);
+        } catch (DuplicateKeyException duplicate) {
+            UsageSnapshot raced = reservations.findUsageSnapshotForShareByKey(usageKey);
+            if (raced != null) {
+                return replayFinalize(reservation, raced);
+            }
+            throw duplicate;
+        }
+        if (releasedFrozen) {
+            metrics.counter("quota_released_total").increment();
+        }
+        metrics.counter("quota_zero_usage_finalized_total").increment();
+        audit.append(source, 0, "QUOTA_ZERO_USAGE_FINALIZED", "user", reservation.userId(),
+                finalizeAuditJson(reservationNo, finalStatus, source, sourceRequestId, reason));
+        return new FinalizeUnusedResult(reservationNo, finalStatus, "CANCELLED", 0, 0, false,
+                false);
+    }
+
+    private static FinalizeUnusedResult replayFinalize(Reservation reservation,
+                                                        UsageSnapshot usage) {
+        if (!usage.zeroUsageCancelled()) {
+            throw new QuotaExceptions.QuotaConflictException(
+                    "该预留已有非零或非 CANCELLED 用量记录，不可按零用量收口");
+        }
+        return new FinalizeUnusedResult(reservation.reservationNo(), reservation.status(),
+                usage.outcome(), usage.actualCredits(), usage.unbilledCredits(), false, true);
+    }
+
+    private static String finalizeAuditJson(String reservationNo, String status, String source,
+                                            String sourceRequestId, String reason) {
+        return "{\"reservationNo\":" + json(reservationNo) + ",\"status\":" + json(status)
+                + ",\"outcome\":\"CANCELLED\",\"actualCredits\":0,\"unbilledCredits\":0"
+                + ",\"source\":" + json(source) + ",\"sourceRequestId\":"
+                + json(sourceRequestId) + ",\"reason\":" + json(reason) + "}";
     }
 
     public int expireExpired(LocalDateTime now) {
@@ -573,17 +669,28 @@ public class QuotaService implements QuotaSettlementGuard {
 
     private void insertUsage(long userId, UsageCommand command, String key, long actual,
                              long unbilled, String requestHash, PricingRule rule,
-                             LocalDateTime now) {
+                             String source, String sourceRequestId, LocalDateTime now) {
+        insertUsageRow(userId, command, key, actual, unbilled, requestHash,
+                rule == null ? null : rule.id(),
+                rule == null ? null : rule.inputCreditsPerK(),
+                rule == null ? null : rule.outputCreditsPerK(),
+                rule == null ? null : rule.reasoningCreditsPerK(),
+                rule == null ? null : rule.cachedCreditsPerK(),
+                source, sourceRequestId, now);
+    }
+
+    private void insertUsageRow(long userId, UsageCommand command, String key, long actual,
+                                long unbilled, String requestHash, Long pricingRuleId,
+                                Long inputCreditsPerK, Long outputCreditsPerK,
+                                Long reasoningCreditsPerK, Long cachedCreditsPerK,
+                                String source, String sourceRequestId, LocalDateTime now) {
         reservations.insertUsage(command.reservationNo(), userId, command.outcome(),
                 command.promptTokens(), command.completionTokens(), command.reasoningTokens(),
                 command.cachedTokens(), command.cacheMissTokens(), command.llmCalls(),
                 command.toolCalls(), command.webCalls(), command.jobType(), actual, unbilled,
                 command.occurredAt() == null ? now : command.occurredAt(), key, requestHash,
-                rule == null ? null : rule.id(),
-                rule == null ? null : rule.inputCreditsPerK(),
-                rule == null ? null : rule.outputCreditsPerK(),
-                rule == null ? null : rule.reasoningCreditsPerK(),
-                rule == null ? null : rule.cachedCreditsPerK(), now);
+                pricingRuleId, inputCreditsPerK, outputCreditsPerK, reasoningCreditsPerK,
+                cachedCreditsPerK, source, sourceRequestId, now);
     }
 
     private record PricingEstimate(long credits, PricingRule rule) {
@@ -663,6 +770,30 @@ public class QuotaService implements QuotaSettlementGuard {
                 && command.model() != null && !command.model().isBlank();
     }
 
+    private static String json(String value) {
+        if (value == null) {
+            return "null";
+        }
+        StringBuilder escaped = new StringBuilder("\"");
+        for (char character : value.toCharArray()) {
+            switch (character) {
+                case '"' -> escaped.append("\\\"");
+                case '\\' -> escaped.append("\\\\");
+                case '\n' -> escaped.append("\\n");
+                case '\r' -> escaped.append("\\r");
+                case '\t' -> escaped.append("\\t");
+                default -> {
+                    if (character < 0x20) {
+                        escaped.append(String.format("\\u%04x", (int) character));
+                    } else {
+                        escaped.append(character);
+                    }
+                }
+            }
+        }
+        return escaped.append('"').toString();
+    }
+
     private static String usageJson(UsageCommand command) {
         return "{\"outcome\":\"" + command.outcome() + "\",\"prompt_tokens\":"
                 + command.promptTokens() + ",\"completion_tokens\":" + command.completionTokens()
@@ -699,7 +830,26 @@ public class QuotaService implements QuotaSettlementGuard {
                                long completionTokens, long reasoningTokens, long cachedTokens,
                                long cacheMissTokens, int llmCalls, int toolCalls, int webCalls,
                                String jobType, LocalDateTime occurredAt, String provider,
-                               String model) {
+                               String model, String source, String sourceRequestId) {
+
+        public UsageCommand(String reservationNo, String outcome, long promptTokens,
+                            long completionTokens, long reasoningTokens, long cachedTokens,
+                            long cacheMissTokens, int llmCalls, int toolCalls, int webCalls,
+                            String jobType, LocalDateTime occurredAt, String provider,
+                            String model) {
+            this(reservationNo, outcome, promptTokens, completionTokens, reasoningTokens,
+                    cachedTokens, cacheMissTokens, llmCalls, toolCalls, webCalls, jobType,
+                    occurredAt, provider, model, null, null);
+        }
+    }
+
+    public record FinalizeUnusedCommand(String reservationNo, String source,
+                                        String sourceRequestId, String reason) {
+    }
+
+    public record FinalizeUnusedResult(String reservationNo, String status, String outcome,
+                                       long actualCredits, long unbilledCredits, boolean charged,
+                                       boolean idempotent) {
     }
 
     public record SettleResult(String reservationNo, String status, long actualCredits,

@@ -2,6 +2,7 @@ package com.bookfriend.foundation.quota.persistence;
 
 import com.bookfriend.foundation.quota.domain.Reservation;
 import com.bookfriend.foundation.quota.domain.UsageRecord;
+import com.bookfriend.foundation.quota.domain.UsageSnapshot;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Insert;
@@ -181,14 +182,15 @@ public interface QuotaMapper {
                  cached_tokens, cache_miss_tokens, llm_calls, tool_calls, web_calls, job_type,
                  actual_credits, unbilled_credits, reported_at, idempotency_key, request_hash,
                  pricing_rule_id, input_credits_per_k, output_credits_per_k,
-                 reasoning_credits_per_k, cached_credits_per_k, created_at)
+                 reasoning_credits_per_k, cached_credits_per_k, source, source_request_id,
+                 created_at)
             VALUES
                 (#{reservationNo}, #{userId}, #{outcome}, #{promptTokens}, #{completionTokens},
                  #{reasoningTokens}, #{cachedTokens}, #{cacheMissTokens}, #{llmCalls},
                  #{toolCalls}, #{webCalls}, #{jobType}, #{actualCredits}, #{unbilledCredits},
                  #{reportedAt}, #{idempotencyKey}, #{requestHash}, #{pricingRuleId},
                  #{inputCreditsPerK}, #{outputCreditsPerK}, #{reasoningCreditsPerK},
-                 #{cachedCreditsPerK}, #{now})
+                 #{cachedCreditsPerK}, #{source}, #{sourceRequestId}, #{now})
             """)
     void insertUsage(@Param("reservationNo") String reservationNo,
                      @Param("userId") long userId,
@@ -210,6 +212,8 @@ public interface QuotaMapper {
                      @Param("outputCreditsPerK") Long outputCreditsPerK,
                      @Param("reasoningCreditsPerK") Long reasoningCreditsPerK,
                      @Param("cachedCreditsPerK") Long cachedCreditsPerK,
+                     @Param("source") String source,
+                     @Param("sourceRequestId") String sourceRequestId,
                      @Param("now") LocalDateTime now);
 
     @Select("""
@@ -225,6 +229,19 @@ public interface QuotaMapper {
             FROM qt_usages WHERE idempotency_key = #{key} FOR SHARE
             """)
     UsageRecord findUsageForShareByKey(String key);
+
+    @Select("""
+            SELECT id, reservation_no AS reservationNo, outcome,
+                   prompt_tokens AS promptTokens, completion_tokens AS completionTokens,
+                   reasoning_tokens AS reasoningTokens, cached_tokens AS cachedTokens,
+                   cache_miss_tokens AS cacheMissTokens, llm_calls AS llmCalls,
+                   tool_calls AS toolCalls, web_calls AS webCalls,
+                   actual_credits AS actualCredits, unbilled_credits AS unbilledCredits,
+                   written_off_credits AS writtenOffCredits,
+                   source, source_request_id AS sourceRequestId
+            FROM qt_usages WHERE idempotency_key = #{key} FOR SHARE
+            """)
+    UsageSnapshot findUsageSnapshotForShareByKey(String key);
 
     @Select("<script>SELECT " + COLUMNS + " FROM qt_reservations WHERE 1 = 1"
             + "<if test='userId != null'> AND user_id = #{userId}</if>"
