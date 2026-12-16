@@ -206,3 +206,77 @@ tests:
               operation: createPayment
             exp_annotations:
               summary: "Payment channel calls are failing or the circuit breaker is open"
+
+  - interval: 1m
+    input_series:
+      - series: "quota_unbilled_users"
+        values: "0 0 0 1 1 1 1 1 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: QuotaUnbilledUsers
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: QuotaUnbilledUsers
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "1 user(s) have outstanding unbilled quota usage"
+              description: "Outstanding unbilled quota balance remained for at least 5 minutes; check admin unbilled overview and repay/write-off flow (docs/quota-credit-runbook.md)."
+
+  - interval: 1m
+    input_series:
+      - series: "bookfriend_backup_last_status"
+        values: "1 1 1 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: BackupFailed
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: BackupFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Backup job reported failure"
+              description: "Latest backup attempt failed (bookfriend_backup_last_status=0); inspect /var/backups/bookfriend/logs/backup.log, rerun scripts/backup.sh and verify SHA256SUMS (docs/alerting-runbook.md)."
+
+  - interval: 1m
+    input_series:
+      - series: "bookfriend_backup_last_success_timestamp_seconds"
+        values: "0 0 0 0 0 0 0 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: BackupStale
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: BackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "No successful backup within 25 hours"
+              description: "Last successful backup is older than 25h (or none recorded, timestamp=0); check backup cron/systemd timer and docs/alerting-runbook.md."
+
+  - interval: 5m
+    input_series:
+      - series: "bookfriend_backup_last_success_timestamp_seconds"
+        values: "100+0x360"
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: BackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "No successful backup within 25 hours"
+              description: "Last successful backup is older than 25h (or none recorded, timestamp=0); check backup cron/systemd timer and docs/alerting-runbook.md."
+
+  - interval: 5m
+    input_series:
+      - series: "bookfriend_backup_last_success_timestamp_seconds"
+        values: "10000+0x360"
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: BackupStale
+        exp_alerts: []

@@ -79,4 +79,4 @@
 - 未引入 Toxiproxy 依赖；用本地 TCP 延迟代理覆盖真实 socket 超时，外加 mock 慢调用覆盖熔断窗口与恢复；不覆盖 Redis 集群故障转移/连接池耗尽专项压测。
 - 登录失败保护在 Redis 故障时为 fail-open，属于可用性优先取舍；强认证的 token version 在 gateway 侧 fail-closed（503）。
 - 熔断/超时只保护单实例；多实例各自统计；生产当前单实例部署（4C8G），与现状一致。
-- 告警外发依赖第 6 项 Alertmanager；当前先由 Prometheus 规则触发并可在 `/alerts` 查看。
+- 告警外发依赖第 6 项 Alertmanager；配置、静默与演练见 `docs/alerting-runbook.md`。

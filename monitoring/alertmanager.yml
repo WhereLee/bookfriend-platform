@@ -1,0 +1,110 @@
+# Bookfriend Alertmanager 配置（模板 + 本地演练默认值）
+#
+# 用法：
+# - 容器启动时由 monitoring/alertmanager-entrypoint.sh 调用
+#   monitoring/render-alertmanager-config.sh 渲染到容器内 /tmp/alertmanager.yml，
+#   amtool check-config 通过后再启动 Alertmanager。
+# - 本文件本身保持为一份合法配置（webhook 默认指向本地演练接收端 alert-sink:9099），
+#   CI 直接执行 `amtool check-config monitoring/alertmanager.yml` 也应通过。
+# - 环境变量（仓库不写真实密钥，全部由部署环境注入）：
+#   BOOKFRIEND_ALERT_ENV=prod|local|drill（默认 local）
+#   BOOKFRIEND_ALERT_WEBHOOK_URL       webhook 接收地址；prod 配置真实外发时需 webhook 或 SMTP 至少一个
+#   BOOKFRIEND_ALERT_ALLOW_NO_RECEIVER=1 仅 prod 显式允许无接收端降级：UI-only 并在启动日志打印明确 WARN；
+#                                      默认 0：prod 无 webhook/SMTP 时启动失败（必填校验）
+#   BOOKFRIEND_ALERT_SMTP_HOST/PORT/FROM/TO/USERNAME/PASSWORD/REQUIRE_TLS（可选；配置了任一 SMTP 变量即要求 HOST/FROM/TO）
+# - 标记块（`# >>> IF ...` / `# <<< END IF ...`）由渲染脚本按配置裁剪：
+#   WEBHOOK：webhook 接收端与路由；SMTP：邮件接收端与路由；
+#   SMTP_AUTH：SMTP 认证行；SMTP_NO_TLS：require_tls: false（默认 STARTTLS）。
+# - 路由：critical group_wait 5s、group_interval 30s、repeat 1h；warning group_wait 15s、
+#   group_interval 2m、repeat 4h。SMTP 开启后 critical/warning 额外发邮件（continue: true，webhook 不丢）。
+# - 静默/停用请用 amtool silence（见 docs/alerting-runbook.md），不要在本文件写真实地址或密码。
+
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: 'bookfriend-default'
+  group_by: ['alertname', 'severity']
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 4h
+  routes:
+    # >>> IF WEBHOOK
+    - matchers:
+        - severity = "critical"
+      receiver: 'bookfriend-webhook'
+      continue: true
+      group_wait: 5s
+      group_interval: 30s
+      repeat_interval: 1h
+    - matchers:
+        - severity = "warning"
+      receiver: 'bookfriend-webhook'
+      continue: true
+      group_wait: 15s
+      group_interval: 2m
+      repeat_interval: 4h
+    - matchers:
+        - severity !~ "critical|warning"
+      receiver: 'bookfriend-webhook'
+      continue: true
+      group_wait: 15s
+      group_interval: 5m
+      repeat_interval: 12h
+    # <<< END IF WEBHOOK
+    # >>> IF SMTP
+    - matchers:
+        - severity = "critical"
+      receiver: 'bookfriend-email'
+      continue: true
+      group_wait: 10s
+      group_interval: 5m
+      repeat_interval: 4h
+    - matchers:
+        - severity = "warning"
+      receiver: 'bookfriend-email'
+      continue: true
+      group_wait: 1m
+      group_interval: 10m
+      repeat_interval: 12h
+    # <<< END IF SMTP
+
+inhibit_rules:
+  # 目标整体不可达时，抑制同一 job 的其它告警，避免刷屏/误导排障方向。
+  - source_matchers:
+      - alertname = "ServiceDown"
+    target_matchers:
+      - severity =~ "warning|critical"
+    equal: ['job']
+  # 同一告警同时出现 critical 与 warning 时，只发 critical。
+  - source_matchers:
+      - severity = "critical"
+    target_matchers:
+      - severity = "warning"
+    equal: ['alertname']
+
+receivers:
+  # >>> IF WEBHOOK
+  - name: 'bookfriend-webhook'
+    webhook_configs:
+      - url: 'http://alert-sink:9099/alerts'
+        send_resolved: true
+        max_alerts: 0
+  # <<< END IF WEBHOOK
+  # >>> IF SMTP
+  - name: 'bookfriend-email'
+    email_configs:
+      - to: 'alerts@example.invalid'
+        from: 'alertmanager@example.invalid'
+        smarthost: 'localhost:25'
+        send_resolved: true
+        # >>> IF SMTP_AUTH
+        auth_username: 'smtp-user-placeholder'
+        auth_password: 'smtp-password-placeholder'
+        # <<< END IF SMTP_AUTH
+        # >>> IF SMTP_NO_TLS
+        require_tls: false
+        # <<< END IF SMTP_NO_TLS
+  # <<< END IF SMTP
+  # 兜底接收端：未匹配任何子路由或未配置任何外发通道时使用（仅 UI/API 可见，不外发）。
+  - name: 'bookfriend-default'
