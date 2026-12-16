@@ -247,6 +247,14 @@ class QuotaCreditFlowIT {
         String firstBatch = "qc-wo-" + SEQ.incrementAndGet();
         String firstBody = "{\"batchKey\":\"" + firstBatch + "\",\"userId\":" + user.id()
                 + ",\"amountCredits\":20,\"reason\":\"partial write-off\"}";
+        String userToken = loginToken(user.username());
+        mvc.perform(post("/api/admin/quota/unbilled/adjustments")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(firstBody))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/admin/quota/unbilled")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isForbidden());
         mvc.perform(post("/api/admin/quota/unbilled/adjustments")
                         .header("Authorization", "Bearer " + admin)
                         .contentType(MediaType.APPLICATION_JSON).content(firstBody))
@@ -304,8 +312,8 @@ class QuotaCreditFlowIT {
 
     @Test
     void repayRequiresFullAvailableCreditsIsIdempotentAndConcurrencySafe() throws Exception {
-        String userToken = tokenFor(uniqueUser(), null);
         User user = accounts.register(uniqueUser(), "Password123", "repay");
+        String userToken = loginToken(user.username());
         LocalDateTime now = LocalDateTime.now(clock);
         exposure.setLimit(0, user.id(), 200, "it");
         quota.settle(user.id(), postpaid("repay-job-1", 30_000, 15_000, now));
@@ -432,6 +440,7 @@ class QuotaCreditFlowIT {
         double creditsBefore = gaugeValue("quota_unbilled_outstanding_credits");
         assertTrue(usersBefore >= 1);
         assertTrue(creditsBefore >= 57);
+        assertTrue(gaugeValue("quota_unbilled_oldest_age") >= 0);
 
         String overview = mvc.perform(get("/api/admin/quota/unbilled?limit=100")
                         .header("Authorization", "Bearer " + admin))

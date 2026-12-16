@@ -819,9 +819,9 @@ class RefundPricingFlowIT {
                 () -> refunds.refund(uid, order.id(), 300L, "reason", "hash-refund"));
         assertEquals(200L, paymentRefundedCents(order.id()));
 
-        var reservation = quota.reserve(uid, "hs", "hm", "chat", 100);
+        var reservation = quota.reserve(uid, "hs", "hm", "chat", 50);
         assertThrows(QuotaExceptions.QuotaConflictException.class,
-                () -> quota.reserve(uid, "hs", "hm", "chat", 200));
+                () -> quota.reserve(uid, "hs", "hm", "chat", 60));
         quota.release(reservation.reservationNo());
         assertEquals(0L, payLedger.imbalance());
         assertEquals(0L, tokenLedger.imbalance());
