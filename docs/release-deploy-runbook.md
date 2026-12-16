@@ -63,7 +63,7 @@ bash scripts/deploy.sh
 
 - `P0HardeningFlowIT.createIntentAndConfirmMockConcurrentlyNeverDeadlocksOrDuplicatesActivePayments` 的轮次由环境变量 `BOOKFRIEND_CONCURRENCY_ROUNDS` 控制：
   - 本地默认 25；CI 默认 100（`.github/workflows/java-ci.yml` 的 workflow env）；
-  - 手动浸泡：`scripts/concurrency-soak.sh 1000`，或 GitHub Actions `workflow_dispatch` 输入 `concurrency_rounds=1000`。
+  - 手动浸泡：`scripts/concurrency-soak.sh 1000`；GitHub Actions 可 `workflow_dispatch` 输入 `concurrency_rounds=1000`，或推送 `soak/*` 分支（如 `soak/1000`）自动以 1000 轮运行（`workflow_dispatch` 需要 token 的 workflows 权限；无权限时用 soak 分支）。
 - 每次循环创建订单 → 并发 `createIntent + confirmMock`，断言无重复活跃支付、仅 1 笔支付、订单 PAID、无死锁；1000 轮用于验证长尾并发与连接池稳定性。
 
 ## 5. 其他 CI 门禁
