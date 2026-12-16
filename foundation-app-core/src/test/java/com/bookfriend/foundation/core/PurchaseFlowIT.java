@@ -308,12 +308,12 @@ class PurchaseFlowIT {
     }
 
     @Test
-    void cancelAndPayRaceNeverChargesTwiceOrLeavesActivePayment() throws Exception {
+    void cancelAndPayRaceHasSingleWinner() throws Exception {
         String user = register("raceuser");
         long userId = jdbc.queryForObject(
                 "SELECT id FROM acct_users WHERE username = ?", Long.class, "raceuser");
         Product pack = products.create("race-pack", "竞态包", 100, 10);
-        for (int index = 0; index < 6; index++) {
+        for (int index = 0; index < 8; index++) {
             String created = postJson("/api/orders", user, "race-" + index,
                     "{\"productId\":" + pack.id() + ",\"quantity\":1}");
             long orderId = number(created, "$.id");
@@ -350,42 +350,47 @@ class PurchaseFlowIT {
             pool.shutdown();
             assertTrue(pool.awaitTermination(30, TimeUnit.SECONDS));
             assertTrue(unexpected.isEmpty(), () -> "unexpected errors: " + unexpected);
-            assertTrue(cancelWon.get() || payWon.get(),
-                    "cancel or pay must make progress for order " + orderId);
+            assertTrue(cancelWon.get() ^ payWon.get(),
+                    "exactly one of cancel/pay should win for order " + orderId);
             Order finalOrder = orders.get(orderId);
             long paymentsForOrder = PaymentTestSupport.scalar(jdbc,
                     "SELECT COUNT(*) FROM pay_payments WHERE order_id = ?", orderId);
-            if (!payWon.get()) {
-                assertTrue(cancelWon.get());
+            assertTrue(paymentsForOrder <= 1L);
+            long refundsForOrder = PaymentTestSupport.scalar(jdbc,
+                    "SELECT COUNT(*) FROM pay_refunds WHERE order_id = ?", orderId);
+            assertEquals(0L, PaymentTestSupport.scalar(jdbc, """
+                    SELECT COUNT(*) FROM pay_payments
+                    WHERE order_id = ? AND status IN ('INITIATED','PAYING')
+                    """, orderId));
+            assertEquals(0L, refundsForOrder);
+            if (cancelWon.get()) {
                 assertEquals(OrderStatus.CLOSED, finalOrder.status());
-                assertEquals(0L, paymentsForOrder);
-                assertEquals(0L, PaymentTestSupport.scalar(jdbc,
-                        "SELECT COUNT(*) FROM pay_refunds WHERE order_id = ?", orderId));
-            } else if (cancelWon.get()) {
-                assertEquals(OrderStatus.CLOSED, finalOrder.status());
-                assertEquals(1L, paymentsForOrder);
-                Payment paid = payments.listByOrder(userId, orderId).get(0);
-                awaitLateRefund(orderId, paid.paymentNo(), 100L);
-                Payment settled = payments.get(paid.paymentNo());
-                assertEquals(PaymentStatus.SUCCEEDED, settled.status());
-                assertEquals(100L, settled.refundedCents());
+                assertEquals(0L, PaymentTestSupport.scalar(jdbc, """
+                        SELECT COUNT(*) FROM pay_payments
+                        WHERE order_id = ? AND status = 'SUCCEEDED'
+                        """, orderId));
+                assertEquals(0L, PaymentTestSupport.scalar(jdbc, """
+                        SELECT COUNT(*) FROM pay_payments
+                        WHERE order_id = ? AND status IN ('INITIATED','PAYING')
+                        """, orderId));
+                assertThrows(PaymentExceptions.PaymentConflictException.class,
+                        () -> payments.pay(userId, orderId, "race-pay-" + orderId));
             } else {
                 assertEquals(1L, paymentsForOrder);
                 Payment paid = payments.listByOrder(userId, orderId).get(0);
                 PaymentTestSupport.awaitPaymentStatus(jdbc, paid.paymentNo(), "SUCCEEDED");
+                PaymentTestSupport.await("order paid after pay won " + orderId,
+                        () -> orders.get(orderId).status() == OrderStatus.PAID
+                                || orders.get(orderId).status() == OrderStatus.FULFILLED);
                 Order settledOrder = orders.get(orderId);
                 assertTrue(settledOrder.status() == OrderStatus.PAID
                         || settledOrder.status() == OrderStatus.FULFILLED);
                 Payment settled = payments.get(paid.paymentNo());
                 assertEquals(PaymentStatus.SUCCEEDED, settled.status());
                 assertEquals(0L, settled.refundedCents());
-                assertEquals(0L, PaymentTestSupport.scalar(jdbc,
-                        "SELECT COUNT(*) FROM pay_refunds WHERE order_id = ?", orderId));
+                assertThrows(OrderExceptions.OrderStateConflictException.class,
+                        () -> orders.cancel(userId, orderId));
             }
-            assertEquals(0L, PaymentTestSupport.scalar(jdbc, """
-                    SELECT COUNT(*) FROM pay_payments
-                    WHERE order_id = ? AND status IN ('INITIATED','PAYING')
-                    """, orderId));
         }
         assertEquals(0L, payLedger.imbalance());
         assertEquals(0L, tokenLedger.imbalance());
@@ -639,6 +644,12 @@ class PurchaseFlowIT {
                         .header("Authorization", "Bearer " + user))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CLOSED"));
+        assertEquals(PaymentStatus.CLOSED, payments.get(paymentNo).status());
+        mvc.perform(post("/api/payments/" + paymentNo + "/mock-confirm")
+                        .header("Authorization", "Bearer " + user))
+                .andExpect(status().isConflict());
+        postJsonExpect("/api/orders/" + orderId + "/payments", user, "late-pay-1", "", 409);
+        assertEquals(PaymentStatus.CLOSED, payments.get(paymentNo).status());
 
         channel.simulatePaymentSuccess(paymentNo, "MOCK-LATE-" + UUID.randomUUID());
         String refundNo = awaitLateRefund(orderId, paymentNo, 90L);
@@ -679,7 +690,6 @@ class PurchaseFlowIT {
         mvc.perform(post("/api/orders/" + orderId2 + "/cancel")
                         .header("Authorization", "Bearer " + user))
                 .andExpect(status().isOk());
-        payments.closeStalePayments(15);
         assertEquals(PaymentStatus.CLOSED, payments.get(paymentNo2).status());
         channel.simulatePaymentSuccess(paymentNo2, "MOCK-CLOSED-" + UUID.randomUUID());
         awaitLateRefund(orderId2, paymentNo2, 90L);
@@ -692,12 +702,14 @@ class PurchaseFlowIT {
         String intent3 = postJson("/api/orders/" + orderId3 + "/payment-intents", user,
                 "late-intent-3", "");
         String paymentNo3 = JsonPath.read(intent3, "$.paymentNo");
-        mvc.perform(post("/api/orders/" + orderId3 + "/cancel")
-                        .header("Authorization", "Bearer " + user))
-                .andExpect(status().isOk());
         jdbc.update("UPDATE pay_payments SET created_at = ? WHERE payment_no = ?",
                 LocalDateTime.now(clock).minusMinutes(30), paymentNo3);
         payments.closeStalePayments(15);
+        assertEquals(PaymentStatus.EXPIRED, payments.get(paymentNo3).status());
+        mvc.perform(post("/api/orders/" + orderId3 + "/cancel")
+                        .header("Authorization", "Bearer " + user))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CLOSED"));
         assertEquals(PaymentStatus.EXPIRED, payments.get(paymentNo3).status());
         channel.simulatePaymentSuccess(paymentNo3, "MOCK-EXPIRED-" + UUID.randomUUID());
         awaitLateRefund(orderId3, paymentNo3, 90L);
@@ -754,6 +766,155 @@ class PurchaseFlowIT {
                 "SELECT COUNT(*) FROM pay_callbacks WHERE payment_no = ?", paymentNo));
         mvc.perform(get("/api/wallet").header("Authorization", "Bearer " + user))
                 .andExpect(jsonPath("$.availableCredits").value(300));
+        assertEquals(0L, payLedger.imbalance());
+        assertEquals(0L, tokenLedger.imbalance());
+    }
+
+    @Test
+    void cancelIsRejectedWhileConfirmInFlightAndCancelClosesActiveIntent() throws Exception {
+        String user = register("cancelguard");
+        Product pack = products.create("cancel-guard-pack", "取消守卫包", 200, 20);
+        String created = postJson("/api/orders", user, "cg-order-1",
+                "{\"productId\":" + pack.id() + ",\"quantity\":1}");
+        long orderId = number(created, "$.id");
+        String intent = postJson("/api/orders/" + orderId + "/payment-intents", user,
+                "cg-intent-1", "");
+        String paymentNo = JsonPath.read(intent, "$.paymentNo");
+
+        channel.setPaymentCallbacksEnabled(false);
+        try {
+            mvc.perform(post("/api/payments/" + paymentNo + "/mock-confirm")
+                            .header("Authorization", "Bearer " + user))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("PAYING"));
+            mvc.perform(post("/api/orders/" + orderId + "/cancel")
+                            .header("Authorization", "Bearer " + user))
+                    .andExpect(status().isConflict());
+            assertEquals(OrderStatus.PENDING_PAYMENT, orders.get(orderId).status());
+            assertEquals(PaymentStatus.PAYING, payments.get(paymentNo).status());
+            assertTrue(channel.deliverPendingPaymentCallback(paymentNo));
+        } finally {
+            channel.setPaymentCallbacksEnabled(true);
+        }
+        PaymentTestSupport.awaitPaymentStatus(jdbc, paymentNo, "SUCCEEDED");
+        awaitFulfilled(user, orderId);
+        assertEquals(OrderStatus.FULFILLED, orders.get(orderId).status());
+        mvc.perform(post("/api/orders/" + orderId + "/cancel")
+                        .header("Authorization", "Bearer " + user))
+                .andExpect(status().isConflict());
+
+        String created2 = postJson("/api/orders", user, "cg-order-2",
+                "{\"productId\":" + pack.id() + ",\"quantity\":1}");
+        long orderId2 = number(created2, "$.id");
+        String intent2 = postJson("/api/orders/" + orderId2 + "/payment-intents", user,
+                "cg-intent-2", "");
+        String paymentNo2 = JsonPath.read(intent2, "$.paymentNo");
+        mvc.perform(post("/api/orders/" + orderId2 + "/cancel")
+                        .header("Authorization", "Bearer " + user))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CLOSED"));
+        assertEquals(PaymentStatus.CLOSED, payments.get(paymentNo2).status());
+        mvc.perform(post("/api/payments/" + paymentNo2 + "/mock-confirm")
+                        .header("Authorization", "Bearer " + user))
+                .andExpect(status().isConflict());
+        postJsonExpect("/api/orders/" + orderId2 + "/payments", user, "cg-pay-2", "", 409);
+        assertEquals(PaymentStatus.CLOSED, payments.get(paymentNo2).status());
+        assertEquals(OrderStatus.CLOSED, orders.get(orderId2).status());
+
+        channel.simulatePaymentSuccess(paymentNo2, "MOCK-CANCEL-LATE-" + UUID.randomUUID());
+        awaitLateRefund(orderId2, paymentNo2, 20L);
+        assertEquals(PaymentStatus.SUCCEEDED, payments.get(paymentNo2).status());
+        assertEquals(20L, payments.get(paymentNo2).refundedCents());
+        assertEquals(OrderStatus.CLOSED, orders.get(orderId2).status());
+        assertEquals(0L, payLedger.imbalance());
+        assertEquals(0L, tokenLedger.imbalance());
+    }
+
+    @Test
+    void channelSyncRevertsPayingToInitiatedSoCancelCanSucceed() throws Exception {
+        String user = register("syncrevertuser");
+        Product pack = products.create("syncrevert-pack", "同步回退包", 150, 15);
+        String created = postJson("/api/orders", user, "sr-order-1",
+                "{\"productId\":" + pack.id() + ",\"quantity\":1}");
+        long orderId = number(created, "$.id");
+        String intent = postJson("/api/orders/" + orderId + "/payment-intents", user,
+                "sr-intent-1", "");
+        String paymentNo = JsonPath.read(intent, "$.paymentNo");
+
+        channel.setChannelUnavailable(true);
+        try {
+            mvc.perform(post("/api/payments/" + paymentNo + "/mock-confirm")
+                            .header("Authorization", "Bearer " + user))
+                    .andExpect(status().isServiceUnavailable());
+            assertEquals(PaymentStatus.PAYING, payments.get(paymentNo).status());
+            mvc.perform(post("/api/orders/" + orderId + "/cancel")
+                            .header("Authorization", "Bearer " + user))
+                    .andExpect(status().isConflict());
+        } finally {
+            channel.setChannelUnavailable(false);
+        }
+
+        Payment synced = payments.syncFromChannel(paymentNo);
+        assertEquals(PaymentStatus.INITIATED, synced.status());
+        mvc.perform(post("/api/orders/" + orderId + "/cancel")
+                        .header("Authorization", "Bearer " + user))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CLOSED"));
+        assertEquals(PaymentStatus.CLOSED, payments.get(paymentNo).status());
+
+        channel.simulatePaymentSuccess(paymentNo, "MOCK-SYNC-LATE-" + UUID.randomUUID());
+        awaitLateRefund(orderId, paymentNo, 15L);
+        assertEquals(OrderStatus.CLOSED, orders.get(orderId).status());
+        assertEquals(0L, payLedger.imbalance());
+        assertEquals(0L, tokenLedger.imbalance());
+    }
+
+    @Test
+    void orderTimeoutWaitsForInFlightPaymentAndClosesUnstartedIntents() throws Exception {
+        String user = register("timeoutguard");
+        Product pack = products.create("timeout-guard-pack", "超时守卫包", 100, 10);
+        String created = postJson("/api/orders", user, "tg-order-a",
+                "{\"productId\":" + pack.id() + ",\"quantity\":1}");
+        long inFlightOrderId = number(created, "$.id");
+        String intent = postJson("/api/orders/" + inFlightOrderId + "/payment-intents", user,
+                "tg-intent-a", "");
+        String inFlightPaymentNo = JsonPath.read(intent, "$.paymentNo");
+
+        channel.setPaymentCallbacksEnabled(false);
+        try {
+            mvc.perform(post("/api/payments/" + inFlightPaymentNo + "/mock-confirm")
+                            .header("Authorization", "Bearer " + user))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("PAYING"));
+            jdbc.update("UPDATE ord_orders SET expires_at = ? WHERE id = ?",
+                    LocalDateTime.now(clock).minusSeconds(1), inFlightOrderId);
+            orders.closeExpired(0, 100);
+            assertEquals(OrderStatus.PENDING_PAYMENT, orders.get(inFlightOrderId).status());
+            assertEquals(PaymentStatus.PAYING, payments.get(inFlightPaymentNo).status());
+            assertTrue(channel.deliverPendingPaymentCallback(inFlightPaymentNo));
+        } finally {
+            channel.setPaymentCallbacksEnabled(true);
+        }
+        PaymentTestSupport.awaitPaymentStatus(jdbc, inFlightPaymentNo, "SUCCEEDED");
+        awaitFulfilled(user, inFlightOrderId);
+        assertEquals(OrderStatus.FULFILLED, orders.get(inFlightOrderId).status());
+
+        String created2 = postJson("/api/orders", user, "tg-order-b",
+                "{\"productId\":" + pack.id() + ",\"quantity\":1}");
+        long unstartedOrderId = number(created2, "$.id");
+        String intent2 = postJson("/api/orders/" + unstartedOrderId + "/payment-intents", user,
+                "tg-intent-b", "");
+        String unstartedPaymentNo = JsonPath.read(intent2, "$.paymentNo");
+        jdbc.update("UPDATE ord_orders SET expires_at = ? WHERE id = ?",
+                LocalDateTime.now(clock).minusSeconds(1), unstartedOrderId);
+        assertTrue(orders.closeExpired(0, 100) >= 1);
+        assertEquals(OrderStatus.CLOSED, orders.get(unstartedOrderId).status());
+        assertEquals(PaymentStatus.CLOSED, payments.get(unstartedPaymentNo).status());
+        mvc.perform(post("/api/payments/" + unstartedPaymentNo + "/mock-confirm")
+                        .header("Authorization", "Bearer " + user))
+                .andExpect(status().isConflict());
+        postJsonExpect("/api/orders/" + unstartedOrderId + "/payments", user, "tg-pay-b", "",
+                409);
         assertEquals(0L, payLedger.imbalance());
         assertEquals(0L, tokenLedger.imbalance());
     }

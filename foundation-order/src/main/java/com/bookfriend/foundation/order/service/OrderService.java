@@ -15,6 +15,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,16 +31,32 @@ public class OrderService {
     private final AuditService audit;
     private final LegacyHashPolicy legacyHashPolicy;
     private final Clock clock;
+    private final OrderPaymentPort paymentPort;
 
     @org.springframework.beans.factory.annotation.Autowired
     public OrderService(OrderMapper orders, ProductService products, OutboxWriter outbox,
+                        AuditService audit, LegacyHashPolicy legacyHashPolicy, Clock clock,
+                        ObjectProvider<OrderPaymentPort> paymentPorts) {
+        this(orders, products, outbox, audit, legacyHashPolicy, clock,
+                paymentPorts.getIfAvailable());
+    }
+
+    public OrderService(OrderMapper orders, ProductService products, OutboxWriter outbox,
                         AuditService audit, LegacyHashPolicy legacyHashPolicy, Clock clock) {
+        this(orders, products, outbox, audit, legacyHashPolicy, clock,
+                (OrderPaymentPort) null);
+    }
+
+    OrderService(OrderMapper orders, ProductService products, OutboxWriter outbox,
+                 AuditService audit, LegacyHashPolicy legacyHashPolicy, Clock clock,
+                 OrderPaymentPort paymentPort) {
         this.orders = orders;
         this.products = products;
         this.outbox = outbox;
         this.audit = audit;
         this.legacyHashPolicy = legacyHashPolicy;
         this.clock = clock;
+        this.paymentPort = paymentPort;
     }
 
     public OrderService(OrderMapper orders, ProductService products, OutboxWriter outbox,
@@ -207,9 +224,15 @@ public class OrderService {
                 && locked.status() != OrderStatus.CREATED) {
             throw new OrderExceptions.OrderStateConflictException("当前订单状态不可取消");
         }
+        if (paymentPort != null && paymentPort.hasInFlightPayment(orderId)) {
+            throw new OrderExceptions.OrderStateConflictException("支付处理中，暂不可取消");
+        }
         LocalDateTime now = LocalDateTime.now(clock);
         if (orders.close(orderId, now) == 0) {
             throw new OrderExceptions.OrderStateConflictException("订单状态已变化");
+        }
+        if (paymentPort != null) {
+            paymentPort.closeActivePayments(orderId, "ORDER_CANCELLED", now);
         }
         outbox.append("order", orderId, "order.closed",
                 "{\"orderId\":" + orderId + ",\"reason\":\"CANCELLED\"}", now);
@@ -224,11 +247,22 @@ public class OrderService {
         List<Order> expired = orders.findExpired(now.minusMinutes(timeoutMinutes), now, limit);
         int closed = 0;
         for (Order order : expired) {
-            if (orders.close(order.id(), now) > 0) {
-                outbox.append("order", order.id(), "order.closed",
-                        "{\"orderId\":" + order.id() + ",\"reason\":\"TIMEOUT\"}", now);
-                closed++;
+            Order locked = orders.lockById(order.id());
+            if (locked == null || locked.status() != OrderStatus.PENDING_PAYMENT) {
+                continue;
             }
+            if (paymentPort != null && paymentPort.hasInFlightPayment(order.id())) {
+                continue;
+            }
+            if (orders.close(order.id(), now) == 0) {
+                continue;
+            }
+            if (paymentPort != null) {
+                paymentPort.closeActivePayments(order.id(), "ORDER_TIMEOUT", now);
+            }
+            outbox.append("order", order.id(), "order.closed",
+                    "{\"orderId\":" + order.id() + ",\"reason\":\"TIMEOUT\"}", now);
+            closed++;
         }
         return closed;
     }

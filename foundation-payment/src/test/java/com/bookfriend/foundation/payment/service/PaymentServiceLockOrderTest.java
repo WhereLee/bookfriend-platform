@@ -9,6 +9,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.bookfriend.foundation.common.audit.AuditService;
@@ -110,6 +112,10 @@ class PaymentServiceLockOrderTest {
             state.set(payment(PaymentStatus.PAYING, null));
             return 1;
         });
+        when(payments.revertPayingToInitiated(eq(PAYMENT_ID), any())).thenAnswer(invocation -> {
+            state.set(payment(PaymentStatus.INITIATED, null));
+            return 1;
+        });
         when(channel.createPayment(any())).thenThrow(new PaymentChannelException(
                 PaymentChannelException.Kind.UNAVAILABLE, "down", 0));
         when(channel.queryPaymentByMerchantNo(anyString())).thenThrow(new PaymentChannelException(
@@ -117,7 +123,63 @@ class PaymentServiceLockOrderTest {
 
         assertThrows(PaymentExceptions.PaymentChannelUnavailableException.class,
                 () -> service.confirmMock(USER_ID, PAYMENT_NO));
+        assertEquals(PaymentStatus.INITIATED, state.get().status());
+        verify(payments).revertPayingToInitiated(eq(PAYMENT_ID), any());
+    }
+
+    @Test
+    void confirmMockRejectsCancelledOrderWithoutStartingPayment() {
+        AtomicReference<Payment> state = new AtomicReference<>(payment(PaymentStatus.INITIATED,
+                CHANNEL_PAYMENT_NO));
+        when(payments.findByPaymentNo(PAYMENT_NO)).thenAnswer(invocation -> state.get());
+        when(payments.lockByPaymentNo(PAYMENT_NO)).thenAnswer(invocation -> state.get());
+        when(orders.lockById(ORDER_ID)).thenReturn(order(OrderStatus.CLOSED));
+
+        assertThrows(PaymentExceptions.PaymentConflictException.class,
+                () -> service.confirmMock(USER_ID, PAYMENT_NO));
+
+        assertEquals(PaymentStatus.INITIATED, state.get().status());
+        verify(payments, never()).markPaying(anyLong(), any());
+        verify(channel, never()).confirmPayment(anyString(), any());
+    }
+
+    @Test
+    void confirmMockRejectsPayingPaymentWhenOrderWasClosed() {
+        AtomicReference<Payment> state = new AtomicReference<>(payment(PaymentStatus.PAYING,
+                CHANNEL_PAYMENT_NO));
+        when(payments.findByPaymentNo(PAYMENT_NO)).thenAnswer(invocation -> state.get());
+        when(payments.lockByPaymentNo(PAYMENT_NO)).thenAnswer(invocation -> state.get());
+        when(orders.lockById(ORDER_ID)).thenReturn(order(OrderStatus.CLOSED));
+
+        assertThrows(PaymentExceptions.PaymentConflictException.class,
+                () -> service.confirmMock(USER_ID, PAYMENT_NO));
+
         assertEquals(PaymentStatus.PAYING, state.get().status());
+        verify(channel, never()).confirmPayment(anyString(), any());
+    }
+
+    @Test
+    void channelSyncRevertsPayingWhenChannelStillNotStarted() {
+        AtomicReference<Payment> state = new AtomicReference<>(payment(PaymentStatus.PAYING,
+                CHANNEL_PAYMENT_NO));
+        when(payments.findByPaymentNo(PAYMENT_NO)).thenAnswer(invocation -> state.get());
+        when(orders.lockById(ORDER_ID)).thenReturn(order(OrderStatus.PENDING_PAYMENT));
+        when(payments.lockByPaymentNo(PAYMENT_NO)).thenAnswer(invocation -> state.get());
+        when(channel.queryPayment(CHANNEL_PAYMENT_NO)).thenReturn(new ChannelPayment(
+                CHANNEL_PAYMENT_NO, PAYMENT_NO, 1000L, "INITIATED", "http://mock-pay/cashier",
+                NOW.plusMinutes(15), null, null, null, NOW.minusMinutes(1), NOW.minusMinutes(1)));
+        when(payments.revertPayingToInitiated(eq(PAYMENT_ID), any())).thenAnswer(invocation -> {
+            state.set(payment(PaymentStatus.INITIATED, CHANNEL_PAYMENT_NO));
+            return 1;
+        });
+
+        Payment result = service.syncFromChannel(PAYMENT_NO);
+
+        assertEquals(PaymentStatus.INITIATED, result.status());
+        InOrder lockOrder = inOrder(orders, payments);
+        lockOrder.verify(orders).lockById(ORDER_ID);
+        lockOrder.verify(payments).lockByPaymentNo(PAYMENT_NO);
+        lockOrder.verify(payments).revertPayingToInitiated(eq(PAYMENT_ID), any());
     }
 
     @Test

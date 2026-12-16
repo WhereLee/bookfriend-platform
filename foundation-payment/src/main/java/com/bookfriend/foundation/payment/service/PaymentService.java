@@ -91,10 +91,21 @@ public class PaymentService {
     public Payment pay(long userId, long orderId, String idempotencyKey) {
         IntentOutcome outcome = createOrReuseIntent(userId, orderId, idempotencyKey,
                 "payment.pay", "payment.pay");
-        if (!isActive(outcome.payment().status())) {
-            return outcome.payment();
+        Payment payment = outcome.payment();
+        if (!isActive(payment.status())) {
+            if (payment.status() == PaymentStatus.SUCCEEDED) {
+                return payment;
+            }
+            Order order = orders.get(payment.orderId());
+            if (order == null) {
+                throw new OrderExceptions.OrderNotFoundException("订单不存在");
+            }
+            if (order.status() != OrderStatus.PENDING_PAYMENT) {
+                throw new PaymentExceptions.PaymentConflictException("订单状态不允许支付");
+            }
+            return payment;
         }
-        return confirm(userId, outcome.payment().paymentNo(), "SUCCESS", null);
+        return confirm(userId, payment.paymentNo(), "SUCCESS", null);
     }
 
     public Payment createIntent(long userId, long orderId, String idempotencyKey) {
@@ -117,7 +128,15 @@ public class PaymentService {
         if (prepared.status() == PaymentStatus.SUCCEEDED) {
             return prepared;
         }
-        Payment ensured = ensureChannelPayment(prepared);
+        Payment ensured;
+        try {
+            ensured = ensureChannelPayment(prepared);
+        } catch (RuntimeException error) {
+            if (prepared.status() == PaymentStatus.PAYING) {
+                revertPaying(prepared);
+            }
+            throw error;
+        }
         if (!isActive(ensured.status())) {
             return ensured;
         }
@@ -174,11 +193,34 @@ public class PaymentService {
         if (locked.status() != PaymentStatus.INITIATED && locked.status() != PaymentStatus.PAYING) {
             throw new PaymentExceptions.PaymentConflictException("支付单状态不允许支付");
         }
+        if (order.status() != OrderStatus.PENDING_PAYMENT) {
+            throw new PaymentExceptions.PaymentConflictException("订单状态不允许支付");
+        }
         if (locked.status() == PaymentStatus.INITIATED) {
             payments.markPaying(locked.id(), now);
             locked = payments.lockByPaymentNo(paymentNo);
         }
         return locked;
+    }
+
+    private void revertPaying(Payment payment) {
+        try {
+            retry.execute("payment.confirm.revert", () -> {
+                LocalDateTime now = LocalDateTime.now(clock);
+                Order order = orders.lockById(payment.orderId());
+                if (order == null) {
+                    return null;
+                }
+                if (order.status() == OrderStatus.PENDING_PAYMENT) {
+                    payments.revertPayingToInitiated(payment.id(), now);
+                } else {
+                    payments.markClosedIfActive(payment.id(), now);
+                }
+                return null;
+            });
+        } catch (RuntimeException error) {
+            metrics.counter("payment_confirm_revert_total", "result", "FAILED").increment();
+        }
     }
 
     private Payment awaitTerminal(String paymentNo) {
@@ -448,6 +490,10 @@ public class PaymentService {
                 return payments.findByPaymentNo(paymentNo);
             }
             if ("EXPIRED".equals(channelStatus)) {
+                Order order = orders.lockById(snapshot.orderId());
+                if (order == null) {
+                    throw new OrderExceptions.OrderNotFoundException("订单不存在");
+                }
                 Payment locked = payments.lockByPaymentNo(paymentNo);
                 if (locked == null) {
                     throw new PaymentExceptions.PaymentNotFoundException();
@@ -462,6 +508,10 @@ public class PaymentService {
                 }
                 return payments.findByPaymentNo(paymentNo);
             }
+            Order order = orders.lockById(snapshot.orderId());
+            if (order == null) {
+                throw new OrderExceptions.OrderNotFoundException("订单不存在");
+            }
             Payment locked = payments.lockByPaymentNo(paymentNo);
             if (locked == null) {
                 throw new PaymentExceptions.PaymentNotFoundException();
@@ -469,6 +519,16 @@ public class PaymentService {
             if (isActive(locked.status())) {
                 payments.updateChannelState(locked.id(), state.payUrl(), state.expireAt(),
                         channelStatus == null ? "INITIATED" : channelStatus, now);
+                if (order.status() != OrderStatus.PENDING_PAYMENT) {
+                    if (payments.markClosedIfActive(locked.id(), now) > 0) {
+                        metrics.counter("payment_closed_total").increment();
+                    }
+                } else if (locked.status() == PaymentStatus.PAYING
+                        && (channelStatus == null || "INITIATED".equalsIgnoreCase(channelStatus))) {
+                    if (payments.revertPayingToInitiated(locked.id(), now) > 0) {
+                        metrics.counter("payment_channel_confirm_not_started_total").increment();
+                    }
+                }
             }
             return payments.findByPaymentNo(paymentNo);
         });

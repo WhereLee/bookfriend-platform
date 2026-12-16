@@ -130,6 +130,13 @@ public interface PaymentMapper {
 
     @Update("""
             UPDATE pay_payments
+            SET status = 'INITIATED', version = version + 1, updated_at = #{now}
+            WHERE id = #{id} AND status = 'PAYING'
+            """)
+    int revertPayingToInitiated(@Param("id") long id, @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE pay_payments
             SET status = 'SUCCEEDED', external_txn_id = #{externalTxnId}, succeeded_at = #{now},
                 version = version + 1, updated_at = #{now}
             WHERE id = #{id} AND status IN ('INITIATED','PAYING')
@@ -192,6 +199,15 @@ public interface PaymentMapper {
     int closeOtherActiveForOrder(@Param("orderId") long orderId,
                                  @Param("exceptId") long exceptId,
                                  @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE pay_payments
+            SET status = 'CLOSED', failed_reason = #{reason},
+                version = version + 1, updated_at = #{now}
+            WHERE order_id = #{orderId} AND status IN ('INITIATED','PAYING')
+            """)
+    int closeActiveForOrder(@Param("orderId") long orderId, @Param("reason") String reason,
+                            @Param("now") LocalDateTime now);
 
     @Update("""
             UPDATE pay_payments

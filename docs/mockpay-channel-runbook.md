@@ -93,6 +93,15 @@
 - 回调 503：核心 nonce/inbox 存储不可用（DB 不可用）——恢复 MySQL 后渠道重试会自动重投。
 - 对账/渠道查询接口需要 HMAC；生产不暴露 8091，禁止将 `mock-payment` 端口映射到公网，禁止生产开启 `BOOKFRIEND_MOCKPAY_TEST_MODE`。
 
+### 4.6 取消 / 支付并发与关单语义
+
+- **支付处理中拒绝取消**：支付单为 `PAYING` 时，`POST /api/orders/{id}/cancel` 返回 409（`STATE_CONFLICT`）；`ORDER_TIMEOUT` 关单也会跳过该订单，等渠道结果收口后在下一轮关闭。渠道返回失败/过期后支付单变为 `FAILED`/`EXPIRED`，用户可再次取消。
+- **取消成功后禁止确认支付**：取消在同事务内关闭订单与未支付的活跃支付单（`INITIATED`，`failed_reason=ORDER_CANCELLED`）；之后 `mock-confirm`、`pay`（含同一 Idempotency-Key 重放）返回 409。对已成功支付单的历史幂等重放仍返回 `SUCCEEDED`。
+- **超时关单**：`ORDER_TIMEOUT` 关闭订单时同时关闭未开始的活跃支付单（`failed_reason=ORDER_TIMEOUT`）；`PAYING` 订单本轮跳过，待支付过期（`PaymentTimeoutJob`）或渠道收口后下一轮关单。
+- **渠道同步回退**：本地 `PAYING` 但渠道仍为 `INITIATED`（确认未送达/未开始）时，`PaymentChannelSyncJob`/`POST /api/admin/payments/{paymentNo}/sync` 将本地回退为 `INITIATED`，取消与重试确认随即恢复可用；渠道 `PAID` 则以渠道为准入账，渠道 `FAILED`/`EXPIRED` 对应置失败/过期。已关单订单上残留的活跃支付单会被同步任务置 `CLOSED`。
+- **迟到资金补偿**：取消或超时后渠道才发生成功（回调/主动查询）时，支付单允许迟到转 `SUCCEEDED`、订单保持 `CLOSED`，并自动创建 `LATE_PAYMENT_AUTO_REFUND` 退款；该路径不由用户确认 API 触发。
+- 运维排查：取消返回 409 且支付长期 `PAYING` 时，检查 `payment_channel_sync_total`、`pay_payments.channel_status/last_channel_sync_at` 与渠道侧状态；渠道恢复后等待 sync job 或以同一 Idempotency-Key 重试确认，必要时调用 admin sync 手动收口。
+
 ## 5. 测试与验收
 
 - CI：`mvn -B -ntp verify`（含 `foundation-app-mockpay` 与核心全部 `*IT`）+ `promtool test rules monitoring/alerts.test.yml`。
