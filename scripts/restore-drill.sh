@@ -558,7 +558,7 @@ fi
 # ---------------- RPO marker verification ----------------
 failed_stage="rpo-marker"
 if [[ -n "$rpo_pre_token" ]]; then
-  rpo_pre_sql="SELECT COUNT(*), COALESCE(CAST(UNIX_TIMESTAMP(MIN(created_at)) AS UNSIGNED), 0) FROM common_audit WHERE action = 'RPO_MARKER' AND INSTR(detail_json, '\"marker\":\"${rpo_pre_token}\"') > 0;"
+  rpo_pre_sql="SELECT COUNT(*), COALESCE(CAST(MAX(target_id) AS UNSIGNED), 0) FROM common_audit WHERE action = 'RPO_MARKER' AND INSTR(detail_json, '\"marker\":\"${rpo_pre_token}\"') > 0;"
   rpo_pre_row="$(bf_container_mysql_query "$mysql_c" "$rpo_pre_sql" | head -1 | tr -d '\r')"
   IFS=$'\t' read -r rpo_pre_count rpo_pre_epoch <<<"$rpo_pre_row"
   if ! bf_is_uint "${rpo_pre_count:-}" || (( rpo_pre_count < 1 )); then

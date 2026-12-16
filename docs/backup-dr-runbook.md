@@ -180,7 +180,7 @@ bash scripts/restore-drill.sh --keep
 4. **恢复 DB**：`gunzip -c foundation.sql.gz | docker exec -i <mysql> mysql foundation`，记录 `db_restore_ms`；查恢复库摘要 `db_*`。
 5. **恢复卷**：`uploads`/`python-data`/`archive` 解包到临时目录；uploads 逐文件 `sha256sum` 验证可读（`uploads_files_verified`、`uploads_readable=1`）；archive 交 manifest 校验。
 6. **归档 manifest 全量校验**：调用 `verify-archive-manifests.sh`：manifest 引用缺失/哈希不一致/非法路径 → 失败；孤儿文件 → 报告 `archive_orphan_file=...` + `archive_orphan_files=N`，仅 WARN（`archive_manifest_verification=ok-with-orphans`）。输出写入演练报告。
-7. **RPO marker**：`--rpo-pre` 必须在恢复库 `common_audit` 存在（`action=RPO_MARKER`、`detail_json` 含 token）；`--rpo-post` 必须**不存在**；否则失败。`rpo_upper_bound_seconds = metadata.data_snapshot_completed_epoch − pre marker created_at`（保守上界）。
+7. **RPO marker**：`--rpo-pre` 必须在恢复库 `common_audit` 存在（`action=RPO_MARKER`、`detail_json` 含 token）；`--rpo-post` 必须**不存在**；否则失败。`rpo_upper_bound_seconds = metadata.data_snapshot_completed_epoch − pre marker target_id`（`target_id` 即写入时的 Unix 秒，等价 `detail_json.written_at_epoch`；显式存 epoch 可避免生产 MySQL UTC 与隔离演练 MySQL `TZ=Asia/Shanghai` 的 `UNIX_TIMESTAMP(created_at)` 时区偏差）。保守上界。
 8. **核心对账 SQL**：`recon-sql-check.sh` 执行 23 项只读检查（与 `ReconService.run()` 对应；`orderPaymentLedgerConsistency` 改写为等价集合查询以适配放大数据），全部 `actual==expected` 才通过；并检查恢复库最新 `recon_reports`/`mockpay_recon_reports` 不得为 `MISMATCH`。
 9. **应用级验证**（默认开启）：
    - 镜像检查：`commerce-core` 镜像不存在则失败（`BOOKFRIEND_DRILL_APP=0` 或 `--skip-app` 可跳过）；
@@ -235,7 +235,7 @@ RPO marker 是写入 `common_audit` 的一行随机 token（不改迁移、不�
 
 - `pre`：备份**前**写入；备份成功 → 恢复后**必须存在** ⇒ 恢复点不早于 pre 写入时刻。
 - `post`：备份**后**写入；恢复后**必须不存在** ⇒ 恢复点不晚于 post 写入时刻（备份完成前）。
-- 二者夹住备份窗口；`rpo_upper_bound_seconds = data_snapshot_completed_epoch − pre_marker.created_at`（保守上界；quiesce 窗口内无写入时实际丢失为 0，但本指标不假设无写入）。`post` 仅用于证明恢复点不越过备份完成；恢复库存在 post 即失败。
+- 二者夹住备份窗口；`rpo_upper_bound_seconds = data_snapshot_completed_epoch − pre_marker.target_id`（`target_id` 为 marker 写入时的 Unix 秒；等价 `written_at_epoch`；不使用 `UNIX_TIMESTAMP(created_at)`，避免生产/隔离 MySQL 时区不一致造成 8 小时偏差；保守上界；quiesce 窗口内无写入时实际丢失为 0，但本指标不假设无写入）。`post` 仅用于证明恢复点不越过备份完成；恢复库存在 post 即失败。
 - 演练结束清理源库 pre/post marker（`rpo-marker.sh cleanup`，按 token 精确 `DELETE ... WHERE action='RPO_MARKER' AND INSTR(detail_json, ...)`）；`--keep-markers` 可保留排查。失败时 `trap` 也会尝试清理。marker 只写 `common_audit`，不影响业务表/对账。
 
 子命令：

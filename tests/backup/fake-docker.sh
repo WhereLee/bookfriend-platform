@@ -93,11 +93,19 @@ answer_sql() {
       ;;
     *"FROM common_audit"*"RPO_MARKER"*)
       token="$(printf '%s' "$sql" | grep -oE '[0-9a-f]{32}' | head -1)"
-      if [[ "$sql" == *"MIN(created_at)"* ]]; then
+      if [[ "$sql" == *"target_id"* ]]; then
         line="$(grep -m1 "^$token" "$marker_file" 2>/dev/null || true)"
         if [[ -n "$line" ]]; then
           epoch="${line#*$'\t'}"
           printf '1\t%s\n' "${epoch:-0}"
+        else
+          printf '0\t0\n'
+        fi
+      elif [[ "$sql" == *"MIN(created_at)"* || "$sql" == *"UNIX_TIMESTAMP"* ]]; then
+        line="$(grep -m1 "^$token" "$marker_file" 2>/dev/null || true)"
+        if [[ -n "$line" ]]; then
+          epoch="${line#*$'\t'}"
+          printf '1\t%s\n' "$(( ${epoch:-0} - 28800 ))"
         else
           printf '0\t0\n'
         fi
