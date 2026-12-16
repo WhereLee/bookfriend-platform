@@ -914,6 +914,50 @@ class RefundChannelFlowIT {
     }
 
     @Test
+    void refundGuardReleasesAfterFinalizeUnusedZeroUsage() {
+        Fixture f = fixture("finguard", 1000L, 100, OrderStatus.FULFILLED, 0);
+        Reservation reservation = quota.reserve(f.userId, unique("sess"), unique("msg"), "chat",
+                50L);
+        assertEquals(50L, reservation.reservedCredits());
+
+        PaymentExceptions.RefundNotAllowedException blocked = assertThrows(
+                PaymentExceptions.RefundNotAllowedException.class,
+                () -> refundService.refund(f.userId, f.orderId, null, "守卫拦截", unique("rk")));
+        assertTrue(blocked.getMessage().contains("额度预留"));
+        assertEquals(0L, count("SELECT COUNT(*) FROM pay_refunds WHERE order_id = ?", f.orderId));
+        assertEquals(0L, paymentRefunded(f.orderId));
+        verify(channel, never()).createRefund(any());
+
+        QuotaService.FinalizeUnusedResult finalized = quota.finalizeUnused(
+                new QuotaService.FinalizeUnusedCommand(reservation.reservationNo(), "PYTHON",
+                        unique("finalize"), "cancelled_without_usage"));
+        assertEquals("RELEASED", finalized.status());
+        assertEquals("CANCELLED", finalized.outcome());
+        assertEquals(0L, finalized.actualCredits());
+        assertFalse(finalized.charged());
+        assertFalse(finalized.idempotent());
+        assertFalse(quota.hasOpenReservations(f.userId));
+        assertEquals(100L, wallet.account(f.userId).availableCredits());
+        assertEquals(0L, wallet.account(f.userId).frozenCredits());
+        assertEquals(1L, count("""
+                SELECT COUNT(*) FROM qt_usages
+                WHERE reservation_no = ? AND outcome = 'CANCELLED' AND actual_credits = 0
+                  AND unbilled_credits = 0 AND source = 'PYTHON'
+                """, reservation.reservationNo()));
+
+        stubCreateSucceeded();
+        Refund refund = refundService.refund(f.userId, f.orderId, null, "零用量收口后退款",
+                unique("rk"));
+
+        assertEquals(RefundStatus.SUCCEEDED, refund.status());
+        assertEquals("REFUNDED", orderStatus(f.orderId));
+        assertEquals(100L, lotRefunded(f.orderId));
+        assertEquals(0L, wallet.account(f.userId).availableCredits());
+        assertEquals(0L, payLedger.imbalance());
+        assertEquals(0L, tokenLedger.imbalance());
+    }
+
+    @Test
     void refundGuardRejectsClosedOrderAndExpiredWindow() {
         Fixture closed = fixture("guardc", 1000L, 100, OrderStatus.CLOSED, 0);
         PaymentExceptions.RefundNotAllowedException closedError = assertThrows(

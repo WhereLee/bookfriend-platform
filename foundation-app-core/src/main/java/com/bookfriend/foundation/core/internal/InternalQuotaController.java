@@ -47,6 +47,20 @@ public class InternalQuotaController {
                 reservation.expiresAt());
     }
 
+    @PostMapping("/reservations/{no}/finalize-unused")
+    public FinalizeUnusedResponse finalizeUnused(@PathVariable String no,
+                                                 @RequestBody(required = false)
+                                                 FinalizeUnusedRequest body) {
+        QuotaService.FinalizeUnusedResult result = quota.finalizeUnused(
+                new QuotaService.FinalizeUnusedCommand(no,
+                        body == null ? null : body.source(),
+                        body == null ? null : body.source_request_id(),
+                        body == null ? null : body.reason()));
+        return new FinalizeUnusedResponse(result.reservationNo(), result.status(),
+                result.outcome(), result.actualCredits(), result.unbilledCredits(),
+                result.charged(), result.idempotent());
+    }
+
     @PostMapping("/usages")
     public SettleResponse reportUsage(@RequestBody UsageRequest body) {
         QuotaService.UsageCommand command = new QuotaService.UsageCommand(body.reservation_no(),
@@ -54,7 +68,7 @@ public class InternalQuotaController {
                 body.prompt_tokens(), body.completion_tokens(), body.reasoning_tokens(),
                 body.cached_tokens(), body.cache_miss_tokens(), body.llm_calls(),
                 body.tool_calls(), body.web_calls(), body.job_type(), body.occurred_at(),
-                body.provider(), body.model());
+                body.provider(), body.model(), body.source(), body.source_request_id());
         QuotaService.SettleResult result = quota.settle(body.user_id(), command);
         return new SettleResponse(result.reservationNo(), result.status(), result.actualCredits(),
                 result.unbilledCredits(), result.charged());
@@ -76,11 +90,20 @@ public class InternalQuotaController {
     public record RenewResponse(String reservation_no, String status, LocalDateTime expires_at) {
     }
 
+    public record FinalizeUnusedRequest(String source, String source_request_id, String reason) {
+    }
+
+    public record FinalizeUnusedResponse(String reservation_no, String status, String outcome,
+                                         long actual_credits, long unbilled_credits,
+                                         boolean charged, boolean idempotent) {
+    }
+
     public record UsageRequest(long user_id, String reservation_no, String outcome,
                                long prompt_tokens, long completion_tokens, long reasoning_tokens,
                                long cached_tokens, long cache_miss_tokens, int llm_calls,
                                int tool_calls, int web_calls, String job_type,
-                               LocalDateTime occurred_at, String provider, String model) {
+                               LocalDateTime occurred_at, String provider, String model,
+                               String source, String source_request_id) {
     }
 
     public record SettleResponse(String reservation_no, String status, long actual_credits,
