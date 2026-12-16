@@ -2,18 +2,21 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+preflight_db="${BOOKFRIEND_PREFLIGHT_MYSQL_DATABASE:-foundation}"
+
 if [[ -n "${BOOKFRIEND_PREFLIGHT_MYSQL_CONTAINER:-}" ]]; then
   query() {
     docker exec -i \
       -e "MYSQL_ROOT_PASSWORD=${BOOKFRIEND_PREFLIGHT_MYSQL_ROOT_PASSWORD:-}" \
+      -e "PREFLIGHT_DB=${preflight_db}" \
       "$BOOKFRIEND_PREFLIGHT_MYSQL_CONTAINER" sh -c '
-        mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -N -B foundation -e "$1"
+        mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -N -B "$PREFLIGHT_DB" -e "$1"
       ' sh "$1"
   }
 else
   query() {
-    docker compose exec -T mysql sh -c '
-      mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -N -B foundation -e "$1"
+    docker compose exec -T -e "PREFLIGHT_DB=${preflight_db}" mysql sh -c '
+      mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -N -B "$PREFLIGHT_DB" -e "$1"
     ' sh "$1"
   }
 fi

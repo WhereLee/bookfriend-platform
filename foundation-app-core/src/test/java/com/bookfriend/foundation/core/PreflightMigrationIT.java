@@ -120,6 +120,7 @@ class PreflightMigrationIT {
         builder.directory(script.getParent().getParent().toFile());
         builder.environment().put("BOOKFRIEND_PREFLIGHT_MYSQL_CONTAINER", MYSQL.getContainerId());
         builder.environment().put("BOOKFRIEND_PREFLIGHT_MYSQL_ROOT_PASSWORD", MYSQL.getPassword());
+        builder.environment().put("BOOKFRIEND_PREFLIGHT_MYSQL_DATABASE", MYSQL.getDatabaseName());
         builder.redirectErrorStream(true);
         Process process = builder.start();
         process.getOutputStream().close();
