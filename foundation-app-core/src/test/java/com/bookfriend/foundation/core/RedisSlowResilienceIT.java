@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -139,7 +140,7 @@ class RedisSlowResilienceIT {
         assertTrue(counter("cache_operations_total", null, null) >= 1.0);
 
         sleep(1600);
-        when(ops.get(anyString())).thenReturn("1|default|default|1|2|2|0");
+        doReturn("1|default|default|1|2|2|0").when(ops).get(anyString());
         doNothing().when(ops).set(anyString(), anyString(), any(Duration.class));
         PricingRule recovered = pricingCache.findDefault(pricingMapper, now);
         assertEquals(first, recovered);
@@ -183,8 +184,8 @@ class RedisSlowResilienceIT {
                 "circuit_open") >= 1.0);
 
         sleep(1600);
-        when(redis.execute(any(), anyList(), anyString(), anyString(), anyString(), anyString()))
-                .thenReturn(List.of("OK"));
+        doReturn(List.of("OK")).when(redis).execute(any(), anyList(), anyString(), anyString(),
+                anyString(), anyString());
         User sixth = accounts.register("slowredis5", "Password123", "slowredis");
         assertNotNull(flashSales.purchase(sixth.id(), activity.id(), "slow-redis-order-5"));
         verify(redis, times(5)).execute(any(), anyList(), anyString(), anyString(), anyString(),
