@@ -166,7 +166,7 @@ class RefundPricingFlowIT {
 
         var reservation = quota.reserve(uid, "s-ov1", "m-1", "chat", 0,
                 null, null, 1000, 1000);
-        assertEquals(5, reservation.reservedCredits());
+        assertEquals(3, reservation.reservedCredits());
 
         var settled = quota.settle(uid,
                 usage(reservation.reservationNo(), 10000, 1000, null, null));
@@ -226,6 +226,135 @@ class RefundPricingFlowIT {
 
         var fallback = quota.reserve(uid, "s-pr1", "m-3", "chat", 0, "nope", "nope-model", 2000, 0);
         assertEquals(2, fallback.reservedCredits());
+    }
+
+    @Test
+    void pricingRulesUseReasoningZeroAndRetireLegacySeeds() {
+        LocalDateTime now = LocalDateTime.now(clock);
+        String[][] expected = {
+                {"mimo", "mimo-v2.6-flash", "1", "2"},
+                {"mimo", "mimo-v2.6-pro", "4", "8"},
+                {"deepseek", "deepseek-flash", "1", "2"},
+                {"deepseek", "deepseek-v4-pro", "4", "8"},
+                {"default", "default", "1", "2"}
+        };
+        for (String[] model : expected) {
+            var legacy = jdbc.queryForMap("""
+                    SELECT input_credits_per_k, output_credits_per_k, reasoning_credits_per_k,
+                           cached_credits_per_k, active
+                    FROM qt_pricing_rules
+                    WHERE provider = ? AND model = ? AND effective_from = '2026-01-01 00:00:00'
+                    """, model[0], model[1]);
+            assertEquals(Long.parseLong(model[2]),
+                    ((Number) legacy.get("input_credits_per_k")).longValue());
+            assertEquals(Long.parseLong(model[3]),
+                    ((Number) legacy.get("output_credits_per_k")).longValue());
+            assertEquals(Long.parseLong(model[3]),
+                    ((Number) legacy.get("reasoning_credits_per_k")).longValue());
+            assertEquals(0L, ((Number) legacy.get("cached_credits_per_k")).longValue());
+            assertFalse((Boolean) legacy.get("active"));
+
+            var current = jdbc.queryForMap("""
+                    SELECT input_credits_per_k, output_credits_per_k, reasoning_credits_per_k,
+                           cached_credits_per_k, active
+                    FROM qt_pricing_rules
+                    WHERE provider = ? AND model = ? AND effective_from = '2026-01-02 00:00:00'
+                    """, model[0], model[1]);
+            assertEquals(Long.parseLong(model[2]),
+                    ((Number) current.get("input_credits_per_k")).longValue());
+            assertEquals(Long.parseLong(model[3]),
+                    ((Number) current.get("output_credits_per_k")).longValue());
+            assertEquals(0L, ((Number) current.get("reasoning_credits_per_k")).longValue());
+            assertEquals(0L, ((Number) current.get("cached_credits_per_k")).longValue());
+            assertTrue((Boolean) current.get("active"));
+
+            var selected = jdbc.queryForMap("""
+                    SELECT input_credits_per_k, output_credits_per_k, reasoning_credits_per_k,
+                           cached_credits_per_k,
+                           DATE_FORMAT(effective_from, '%Y-%m-%d %H:%i:%s') AS effective_from
+                    FROM qt_pricing_rules
+                    WHERE active = TRUE AND effective_from <= ?
+                      AND provider = ? AND model = ?
+                    ORDER BY effective_from DESC, id DESC
+                    LIMIT 1
+                    """, now, model[0], model[1]);
+            assertEquals("2026-01-02 00:00:00", selected.get("effective_from"));
+            assertEquals(0L, ((Number) selected.get("reasoning_credits_per_k")).longValue());
+        }
+    }
+
+    @Test
+    void reasoningTokensAreChargedOnceAndEstimatesUseCurrentPricing() {
+        long uid = uid("c1r");
+        wallet.issueOrderCredits(uid, LOT_SEQ.incrementAndGet(), 10_000, LocalDateTime.now(clock));
+
+        var defaultEstimate = quota.reserve(uid, "s-c1", "m-default", "chat", 0,
+                null, null, 1000, 1000);
+        assertEquals(3, defaultEstimate.reservedCredits());
+        assertEquals(0L, defaultEstimate.reasoningCreditsPerK());
+        var defaultCharged = quota.settle(uid,
+                usageWithReasoning(defaultEstimate.reservationNo(), 1000, 501, 500, null, null));
+        assertEquals(3, defaultCharged.actualCredits());
+
+        var flashEstimate = quota.reserve(uid, "s-c1", "m-flash", "chat", 0,
+                "mimo", "mimo-v2.6-flash", 1000, 1000);
+        assertEquals(3, flashEstimate.reservedCredits());
+        assertEquals(0L, flashEstimate.reasoningCreditsPerK());
+        var flashCharged = quota.settle(uid,
+                usageWithReasoning(flashEstimate.reservationNo(), 1000, 2000, 1500,
+                        "mimo", "mimo-v2.6-flash"));
+        assertEquals(5, flashCharged.actualCredits());
+
+        var flashPlainEstimate = quota.reserve(uid, "s-c1", "m-flash-plain", "chat", 0,
+                "mimo", "mimo-v2.6-flash", 1000, 1000);
+        assertEquals(3, flashPlainEstimate.reservedCredits());
+        var flashPlainCharged = quota.settle(uid,
+                usage(flashPlainEstimate.reservationNo(), 1000, 2000, "mimo", "mimo-v2.6-flash"));
+        assertEquals(5, flashPlainCharged.actualCredits());
+
+        var proEstimate = quota.reserve(uid, "s-c1", "m-pro", "chat", 0,
+                "mimo", "mimo-v2.6-pro", 1000, 1000);
+        assertEquals(12, proEstimate.reservedCredits());
+        var proCharged = quota.settle(uid,
+                usageWithReasoning(proEstimate.reservationNo(), 1000, 2000, 1500,
+                        "mimo", "mimo-v2.6-pro"));
+        assertEquals(20, proCharged.actualCredits());
+        var proUsage = jdbc.queryForMap("""
+                SELECT pricing_rule_id, input_credits_per_k, output_credits_per_k,
+                       reasoning_credits_per_k, cached_credits_per_k, actual_credits
+                FROM qt_usages WHERE reservation_no = ?
+                """, proEstimate.reservationNo());
+        Long currentProRuleId = jdbc.queryForObject("""
+                SELECT id FROM qt_pricing_rules
+                WHERE provider = 'mimo' AND model = 'mimo-v2.6-pro'
+                  AND effective_from = '2026-01-02 00:00:00'
+                """, Long.class);
+        assertEquals(currentProRuleId, ((Number) proUsage.get("pricing_rule_id")).longValue());
+        assertEquals(4L, ((Number) proUsage.get("input_credits_per_k")).longValue());
+        assertEquals(8L, ((Number) proUsage.get("output_credits_per_k")).longValue());
+        assertEquals(0L, ((Number) proUsage.get("reasoning_credits_per_k")).longValue());
+        assertEquals(0L, ((Number) proUsage.get("cached_credits_per_k")).longValue());
+        assertEquals(20L, ((Number) proUsage.get("actual_credits")).longValue());
+
+        var deepseekFlashEstimate = quota.reserve(uid, "s-c1", "m-ds-flash", "chat", 0,
+                "deepseek", "deepseek-flash", 1000, 1000);
+        assertEquals(3, deepseekFlashEstimate.reservedCredits());
+        var deepseekFlashCharged = quota.settle(uid,
+                usageWithReasoning(deepseekFlashEstimate.reservationNo(), 1000, 2000, 1500,
+                        "deepseek", "deepseek-flash"));
+        assertEquals(5, deepseekFlashCharged.actualCredits());
+
+        var deepseekProEstimate = quota.reserve(uid, "s-c1", "m-ds-pro", "chat", 0,
+                "deepseek", "deepseek-v4-pro", 1000, 1000);
+        assertEquals(12, deepseekProEstimate.reservedCredits());
+        var deepseekProCharged = quota.settle(uid,
+                usageWithReasoning(deepseekProEstimate.reservationNo(), 1000, 2000, 1500,
+                        "deepseek", "deepseek-v4-pro"));
+        assertEquals(20, deepseekProCharged.actualCredits());
+
+        assertEquals(9942, wallet.account(uid).availableCredits());
+        assertEquals(0, wallet.account(uid).frozenCredits());
+        assertEquals(0L, tokenLedger.imbalance());
     }
 
     @Test
@@ -978,6 +1107,13 @@ class RefundPricingFlowIT {
                                             String provider, String model) {
         return new QuotaService.UsageCommand(reservationNo, "SUCCESS", prompt, completion,
                 0, 0, 0, 1, 0, 0, "chat", LocalDateTime.now(clock), provider, model);
+    }
+
+    private QuotaService.UsageCommand usageWithReasoning(String reservationNo, long prompt,
+                                                         long completion, long reasoning,
+                                                         String provider, String model) {
+        return new QuotaService.UsageCommand(reservationNo, "SUCCESS", prompt, completion,
+                reasoning, 0, 0, 1, 0, 0, "chat", LocalDateTime.now(clock), provider, model);
     }
 
     private long uid(String username) {

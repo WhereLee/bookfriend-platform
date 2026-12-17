@@ -308,4 +308,65 @@ class ReconFlowIT {
                     reservation.reservationNo());
         }
     }
+
+    @Test
+    void reconAcceptsLegacyReasoningSnapshotAndCurrentPricingRows() {
+        User user = accounts.register("reconlegacy", "Password123", "reconlegacy");
+        LocalDateTime now = LocalDateTime.now(clock);
+        wallet.issueOrderCredits(user.id(), 8861, 100, now);
+        Long legacyRuleId = jdbc.queryForObject("""
+                SELECT id FROM qt_pricing_rules
+                WHERE provider = 'mimo' AND model = 'mimo-v2.6-flash'
+                  AND effective_from = '2026-01-01 00:00:00'
+                """, Long.class);
+        assertEquals(Boolean.FALSE, jdbc.queryForObject(
+                "SELECT active FROM qt_pricing_rules WHERE id = ?", Boolean.class, legacyRuleId));
+
+        var legacy = quota.reserve(user.id(), "s-recon-legacy", "m-1", "chat", 0,
+                "mimo", "mimo-v2.6-flash", 1000, 1000);
+        assertEquals(3, legacy.reservedCredits());
+        jdbc.update("""
+                UPDATE qt_reservations
+                SET pricing_rule_id = ?, input_credits_per_k = 1, output_credits_per_k = 2,
+                    reasoning_credits_per_k = 2, cached_credits_per_k = 0
+                WHERE reservation_no = ?
+                """, legacyRuleId, legacy.reservationNo());
+        var legacySettled = quota.settle(user.id(), new QuotaService.UsageCommand(
+                legacy.reservationNo(), "SUCCESS", 1000, 2000, 1500, 0, 0, 1, 0, 0,
+                "chat", now, "mimo", "mimo-v2.6-flash"));
+        assertEquals("SETTLED", legacySettled.status());
+        assertEquals(8, legacySettled.actualCredits());
+        var legacyUsage = jdbc.queryForMap("""
+                SELECT pricing_rule_id, reasoning_credits_per_k, actual_credits
+                FROM qt_usages WHERE reservation_no = ?
+                """, legacy.reservationNo());
+        assertEquals(legacyRuleId.longValue(),
+                ((Number) legacyUsage.get("pricing_rule_id")).longValue());
+        assertEquals(2L, ((Number) legacyUsage.get("reasoning_credits_per_k")).longValue());
+        assertEquals(8L, ((Number) legacyUsage.get("actual_credits")).longValue());
+
+        var current = quota.reserve(user.id(), "s-recon-legacy", "m-2", "chat", 0,
+                "mimo", "mimo-v2.6-flash", 1000, 1000);
+        assertEquals(3, current.reservedCredits());
+        assertEquals(0L, current.reasoningCreditsPerK());
+        var currentSettled = quota.settle(user.id(), new QuotaService.UsageCommand(
+                current.reservationNo(), "SUCCESS", 1000, 2000, 1500, 0, 0, 1, 0, 0,
+                "chat", now, "mimo", "mimo-v2.6-flash"));
+        assertEquals("SETTLED", currentSettled.status());
+        assertEquals(5, currentSettled.actualCredits());
+        var currentUsage = jdbc.queryForMap("""
+                SELECT reasoning_credits_per_k, actual_credits FROM qt_usages
+                WHERE reservation_no = ?
+                """, current.reservationNo());
+        assertEquals(0L, ((Number) currentUsage.get("reasoning_credits_per_k")).longValue());
+        assertEquals(5L, ((Number) currentUsage.get("actual_credits")).longValue());
+
+        ReconService.Report report = recon.run("test");
+        assertTrue(report.diffJson().contains("\"name\":\"usagePriceConsistency\",\"ok\":true"));
+        assertTrue(report.diffJson().contains(
+                "\"name\":\"reservationUsagePricingConsistency\",\"ok\":true"));
+        assertTrue(report.diffJson().contains("\"name\":\"usageDetailConsistency\",\"ok\":true"));
+        assertTrue(report.diffJson().contains("\"name\":\"settledReservationUsage\",\"ok\":true"));
+        assertEquals(87, wallet.account(user.id()).availableCredits());
+    }
 }
