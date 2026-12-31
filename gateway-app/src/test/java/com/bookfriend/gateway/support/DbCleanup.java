@@ -30,6 +30,8 @@ public final class DbCleanup {
         jdbc.update("DELETE FROM service_tokens WHERE user_id = ?", userId);
         jdbc.update("DELETE FROM device_codes WHERE user_id = ?", userId);
         jdbc.update("DELETE FROM wallets WHERE user_id = ?", userId);
+        jdbc.update("DELETE FROM password_reset_codes WHERE user_id = ?", userId);
+        jdbc.update("DELETE FROM outbound_messages WHERE recipient = (SELECT email FROM users WHERE id = ?)", userId);
         jdbc.update("DELETE FROM users WHERE id = ?", userId);
     }
 }

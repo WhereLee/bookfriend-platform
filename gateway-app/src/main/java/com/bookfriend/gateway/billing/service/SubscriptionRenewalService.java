@@ -51,6 +51,9 @@ public class SubscriptionRenewalService {
     private static final String STATUS_EXPIRED = "EXPIRED";
     private static final Set<String> PAID_FAMILY = Set.of("PAID", "PARTIAL_REFUNDED", "REFUNDED");
     private static final int BATCH = 100;
+    private static final long RELEASE_BACKOFF_BASE_MINUTES = 5;
+    private static final long RELEASE_BACKOFF_MAX_MINUTES = 360;
+    private static final int RELEASE_ALERT_AFTER_ATTEMPTS = 5;
 
     private final SubscriptionMapper subscriptionMapper;
     private final PlanMapper planMapper;
@@ -131,10 +134,19 @@ public class SubscriptionRenewalService {
         List<SubscriptionRow> pending = subscriptionMapper.selectPendingAgreementReleases(BATCH);
         int released = 0;
         for (SubscriptionRow sub : pending) {
+            // Exponential backoff between attempts: 5m, 10m, 20m, ... capped at 6h. The reader's
+            // cancellation already holds locally; this only paces channel cleanup and its alerts.
+            if (sub.getAgreementCancelLastAttemptAt() != null && sub.getAgreementCancelAttempts() > 0) {
+                long backoffMinutes = releaseBackoffMinutes(sub.getAgreementCancelAttempts());
+                if (now.isBefore(sub.getAgreementCancelLastAttemptAt().plus(backoffMinutes, ChronoUnit.MINUTES))) {
+                    continue;
+                }
+            }
             try {
                 channelRegistry.current().cancelAgreement(sub.getAutoDebitAgreementNo());
                 subscriptionMapper.markAgreementCancelled(sub.getId(), now);
                 released++;
+                metrics.subscriptionAgreementRelease("RELEASED");
                 log.info(
                         "pending agreement release confirmed by channel",
                         StructuredArguments.kv("event", "subscription_agreement_released"),
@@ -144,15 +156,31 @@ public class SubscriptionRenewalService {
                         StructuredArguments.kv("attempts", sub.getAgreementCancelAttempts() + 1));
             } catch (PaymentChannelException e) {
                 subscriptionMapper.markAgreementCancelAttempt(sub.getId(), now);
-                log.warn(
-                        "pending agreement release failed; will retry",
-                        StructuredArguments.kv("event", "subscription_agreement_release_failed"),
-                        StructuredArguments.kv("outcome", "degraded"),
-                        StructuredArguments.kv("subscriptionId", sub.getId()),
-                        StructuredArguments.kv("userId", sub.getUserId()),
-                        StructuredArguments.kv("reason", e.code()));
+                int attempts = sub.getAgreementCancelAttempts() + 1;
+                if (attempts >= RELEASE_ALERT_AFTER_ATTEMPTS) {
+                    metrics.subscriptionAgreementRelease("ALERT");
+                    log.error(
+                            "pending agreement release keeps failing; stuck after {} attempts",
+                            attempts,
+                            StructuredArguments.kv("event", "subscription_agreement_release_stuck"),
+                            StructuredArguments.kv("outcome", "alert"),
+                            StructuredArguments.kv("subscriptionId", sub.getId()),
+                            StructuredArguments.kv("userId", sub.getUserId()),
+                            StructuredArguments.kv("reason", e.code()));
+                } else {
+                    metrics.subscriptionAgreementRelease("FAILED");
+                    log.warn(
+                            "pending agreement release failed; will retry with backoff",
+                            StructuredArguments.kv("event", "subscription_agreement_release_failed"),
+                            StructuredArguments.kv("outcome", "degraded"),
+                            StructuredArguments.kv("subscriptionId", sub.getId()),
+                            StructuredArguments.kv("userId", sub.getUserId()),
+                            StructuredArguments.kv("attempts", attempts),
+                            StructuredArguments.kv("reason", e.code()));
+                }
             } catch (RuntimeException e) {
                 subscriptionMapper.markAgreementCancelAttempt(sub.getId(), now);
+                metrics.subscriptionAgreementRelease("ERROR");
                 log.error(
                         "pending agreement release errored; will retry",
                         StructuredArguments.kv("event", "subscription_agreement_release_error"),
@@ -162,6 +190,15 @@ public class SubscriptionRenewalService {
             }
         }
         return released;
+    }
+
+    /** Backoff before the next channel release attempt for a subscription with {@code attempts} failures. */
+    static long releaseBackoffMinutes(int attempts) {
+        if (attempts <= 0) {
+            return 0;
+        }
+        long minutes = RELEASE_BACKOFF_BASE_MINUTES << Math.min(attempts - 1, 10);
+        return Math.min(minutes, RELEASE_BACKOFF_MAX_MINUTES);
     }
 
     /** Processes every ACTIVE subscription whose period ended: debit, grace, retry or expire. */

@@ -20,7 +20,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Device authorization flow (RFC 8628 style): the client receives a long {@code deviceCode} plus a
@@ -42,18 +45,23 @@ public class DeviceCodeService {
     private final RefreshTokenService refreshTokenService;
     private final AuthProperties properties;
     private final Clock clock;
+    private final TransactionTemplate pollRecorder;
 
     public DeviceCodeService(
             DeviceCodeMapper deviceCodeMapper,
             UserMapper userMapper,
             RefreshTokenService refreshTokenService,
             AuthProperties properties,
-            Clock clock) {
+            Clock clock,
+            PlatformTransactionManager transactionManager) {
         this.deviceCodeMapper = deviceCodeMapper;
         this.userMapper = userMapper;
         this.refreshTokenService = refreshTokenService;
         this.properties = properties;
         this.clock = clock;
+        // Poll timestamps must survive the AUTHORIZATION_PENDING / slow_down rollbacks below.
+        this.pollRecorder = new TransactionTemplate(transactionManager);
+        this.pollRecorder.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -118,6 +126,16 @@ public class DeviceCodeService {
         }
         Instant now = clock.instant();
         boolean expired = !row.getExpiresAt().isAfter(now);
+        // RFC 8628 slow_down: while waiting for approval, a poll that arrives before the interval
+        // the server advertised is answered with 429 RATE_LIMITED (message starts with slow_down);
+        // the client adds 5s to its interval instead of treating it as a hard failure. Approved /
+        // expired / consumed codes are never gated so a just-approved device exchanges immediately.
+        if ("PENDING".equals(row.getStatus())
+                && row.getLastPolledAt() != null
+                && now.isBefore(row.getLastPolledAt().plusSeconds(row.getIntervalS()))) {
+            throw new ApiException(ErrorCode.RATE_LIMITED, "slow_down: 请按 intervalS=" + row.getIntervalS() + " 秒的间隔轮询");
+        }
+        pollRecorder.executeWithoutResult(status -> deviceCodeMapper.markPolled(deviceCodeHash, now));
         switch (row.getStatus()) {
             case "PENDING" -> {
                 if (expired) {

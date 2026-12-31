@@ -483,6 +483,188 @@
     return card;
   }
 
+  function ticketsSection() {
+    var status = el('p', { className: 'status' });
+    var filter = el('select', {},
+      el('option', { value: '', text: '全部状态' }),
+      el('option', { value: 'OPEN', text: '待处理 OPEN' }),
+      el('option', { value: 'IN_PROGRESS', text: '处理中 IN_PROGRESS' }),
+      el('option', { value: 'RESOLVED', text: '已解决 RESOLVED' }),
+      el('option', { value: 'CLOSED', text: '已结案 CLOSED' })
+    );
+    var listBox = el('div', {});
+    var detailBox = el('div', {});
+    var STATUS_LABELS = {
+      OPEN: '待处理', IN_PROGRESS: '处理中', RESOLVED: '已解决', CLOSED: '已结案'
+    };
+    var RESOLUTIONS = { EXPLAINED: '已说明', REFUNDED: '已退款', ADJUSTED: '已调账', NO_ACTION: '无需处理' };
+    var waitSort = function (a, b) {
+      var activeA = a.status === 'OPEN' || a.status === 'IN_PROGRESS';
+      var activeB = b.status === 'OPEN' || b.status === 'IN_PROGRESS';
+      if (activeA !== activeB) return activeA ? -1 : 1;
+      if (activeA) return String(a.createdAt).localeCompare(String(b.createdAt));
+      return String(b.updatedAt).localeCompare(String(a.updatedAt));
+    };
+    function waitingLabel(ticket) {
+      if (ticket.status !== 'OPEN' && ticket.status !== 'IN_PROGRESS') {
+        return BF.formatTime(ticket.updatedAt);
+      }
+      var created = Date.parse(ticket.createdAt);
+      if (!Number.isFinite(created)) return '-';
+      var minutes = Math.max(0, Math.round((Date.now() - created) / 60000));
+      return minutes >= 60 ? '已等待 ' + Math.floor(minutes / 60) + ' 小时' : '已等待 ' + minutes + ' 分钟';
+    }
+    async function load() {
+      try {
+        var query = '/api/ops/tickets?limit=30' + (filter.value ? '&status=' + filter.value : '');
+        var data = await BF.api('GET', query);
+        var items = (data.items || []).slice().sort(waitSort);
+        BF.clear(listBox);
+        BF.append(listBox, BF.buildTable(
+          ['工单号', '状态', '类别', '标题', '读者', '等待 / 更新', '认领', '操作'],
+          items,
+          function (t) {
+            return [
+              t.ticketNo,
+              STATUS_LABELS[t.status] || t.status,
+              t.category,
+              t.subject,
+              t.userEmail || ('#' + t.userId),
+              waitingLabel(t),
+              t.assignedOpsId ? ('#' + t.assignedOpsId) : '-',
+              el('button', {
+                className: 'secondary small',
+                text: '查看',
+                on: { click: function () { openDetail(t.ticketNo); } }
+              })
+            ];
+          }));
+      } catch (error) {
+        BF.setStatus(status, error.message, 'error');
+      }
+    }
+    async function openDetail(ticketNo) {
+      try {
+        renderDetail(await BF.api('GET', '/api/ops/tickets/' + encodeURIComponent(ticketNo)));
+      } catch (error) {
+        BF.setStatus(status, error.message, 'error');
+      }
+    }
+    function renderDetail(ticket) {
+      BF.clear(detailBox);
+      var thread = el('ul', { className: 'ticket-thread' },
+        (ticket.messages || []).map(function (message) {
+          return el('li', {},
+            el('span', { className: 'muted', text: (message.authorRole === 'OPS' ? '运营' : '读者') + ' · ' + BF.formatTime(message.createdAt) }),
+            el('p', { text: message.body })
+          );
+        }));
+      var replyInput = el('textarea', { placeholder: '回复读者（1–2000 字）', rows: '3' });
+      var resolution = el('select', {},
+        Object.keys(RESOLUTIONS).map(function (key) {
+          return el('option', { value: key, text: RESOLUTIONS[key] });
+        }));
+      var noteInput = el('input', { placeholder: '处理说明（4–500 字）' });
+      async function act(method, path, body, okMessage) {
+        try {
+          var updated = await BF.api(method, path, body);
+          BF.setStatus(status, okMessage, 'ok');
+          renderDetail(updated);
+          load();
+        } catch (error) {
+          BF.setStatus(status, error.message, 'error');
+        }
+      }
+      var actions = el('div', { className: 'row' });
+      if (ticket.status === 'OPEN' && !ticket.assignedOpsId) {
+        BF.append(actions, el('button', {
+          className: 'secondary small',
+          text: '认领工单',
+          on: { click: function () { act('POST', '/api/ops/tickets/' + encodeURIComponent(ticket.ticketNo) + '/claim', {}, '已认领'); } }
+        }));
+      }
+      if (ticket.status === 'OPEN' || ticket.status === 'IN_PROGRESS') {
+        BF.append(actions,
+          el('button', {
+            className: 'secondary small',
+            text: '回复',
+            on: { click: function () { act('POST', '/api/ops/tickets/' + encodeURIComponent(ticket.ticketNo) + '/messages', { body: replyInput.value }, '已回复并通知读者'); } }
+          }),
+          resolution,
+          noteInput,
+          el('button', {
+            className: 'secondary small',
+            text: '解决',
+            on: { click: function () { act('POST', '/api/ops/tickets/' + encodeURIComponent(ticket.ticketNo) + '/resolve', { resolution: resolution.value, note: noteInput.value }, '已解决并通知读者'); } }
+          })
+        );
+      }
+      if (ticket.status === 'RESOLVED') {
+        BF.append(actions, el('button', {
+          className: 'secondary small',
+          text: '结案',
+          on: { click: function () { act('POST', '/api/ops/tickets/' + encodeURIComponent(ticket.ticketNo) + '/close', {}, '已结案'); } }
+        }));
+      }
+      BF.append(detailBox,
+        el('div', { className: 'ticket-detail' },
+          el('div', { className: 'row' },
+            el('strong', { text: ticket.ticketNo + ' · ' + ticket.subject }),
+            el('span', { className: 'muted', text: (STATUS_LABELS[ticket.status] || ticket.status) + ' · ' + (ticket.userEmail || ('#' + ticket.userId)) })
+          ),
+          el('p', { className: 'muted', text: '类别 ' + ticket.category
+            + (ticket.requestId ? ' · 请求编号 ' + ticket.requestId : '')
+            + (ticket.orderNo ? ' · 订单号 ' + ticket.orderNo : '') }),
+          ticket.resolution ? el('p', { className: 'muted', text: '结论 ' + (RESOLUTIONS[ticket.resolution] || ticket.resolution) + (ticket.resolutionNote ? ' · ' + ticket.resolutionNote : '') }) : null,
+          thread,
+          replyInput,
+          actions
+        )
+      );
+    }
+    var card = el('section', { className: 'card' },
+      el('div', { className: 'row' },
+        el('h2', { text: '争议工单队列' }),
+        filter,
+        el('button', { className: 'secondary small', text: '刷新', on: { click: load } })
+      ),
+      listBox,
+      detailBox,
+      status
+    );
+    load();
+    return card;
+  }
+
+  function outboundSection() {
+    var status = el('p', { className: 'status' });
+    var box = el('div', {});
+    async function load() {
+      try {
+        var data = await BF.api('GET', '/api/ops/outbound-messages?limit=20');
+        BF.clear(box);
+        BF.append(box, BF.buildTable(
+          ['ID', '时间', '通道', '收件人', '模板', '正文（mock 通道，含验证码仅供本地演示）'],
+          data.items || [],
+          function (m) {
+            return [m.id, BF.formatTime(m.createdAt), m.channel, m.recipient, m.template, m.body];
+          }));
+      } catch (error) {
+        BF.setStatus(status, error.message, 'error');
+      }
+    }
+    var card = el('section', { className: 'card' },
+      el('div', { className: 'row' },
+        el('h2', { text: '外发消息（邮件 / 短信 mock）' }),
+        el('button', { className: 'secondary small', text: '刷新', on: { click: load } })
+      ),
+      box,
+      status
+    );
+    load();
+    return card;
+  }
+
   function renderOps() {
     BF.clear(app);
     BF.append(app,
@@ -493,6 +675,8 @@
       pricingSection(),
       catalogSection(),
       usersSection(),
+      ticketsSection(),
+      outboundSection(),
       auditSection()
     );
   }

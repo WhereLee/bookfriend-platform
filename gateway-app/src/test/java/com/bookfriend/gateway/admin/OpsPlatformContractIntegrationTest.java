@@ -170,7 +170,11 @@ class OpsPlatformContractIntegrationTest {
         assertThat(js.body()).contains("use strict").doesNotContain("innerHTML");
         HttpResponse<String> opsJs = get(port, "/app/ops.js", null, null);
         assertThat(opsJs.statusCode()).isEqualTo(200);
-        assertThat(opsJs.body()).doesNotContain("innerHTML").doesNotContain("eval(");
+        assertThat(opsJs.body())
+                .doesNotContain("innerHTML")
+                .doesNotContain("eval(")
+                .contains("/api/ops/tickets")
+                .contains("/api/ops/outbound-messages");
         HttpResponse<String> css = get(port, "/app/app.css", null, null);
         assertThat(css.statusCode()).isEqualTo(200);
         assertThat(css.headers().firstValue("Content-Type").orElse("")).contains("css");
@@ -197,6 +201,8 @@ class OpsPlatformContractIntegrationTest {
                 "/api/auth/login",
                 "/api/auth/refresh",
                 "/api/auth/device/start",
+                "/api/auth/password/forgot",
+                "/api/auth/password/reset",
                 "/api/me",
                 "/api/service-tokens",
                 "/api/wallet",
@@ -216,6 +222,7 @@ class OpsPlatformContractIntegrationTest {
                 "/api/ops/reconciliation/runs",
                 "/api/ops/reconciliation/items/{id}/resolve",
                 "/api/ops/audit-logs",
+                "/api/ops/outbound-messages",
                 "/api/ops/users/{id}/status",
                 "/api/me/tickets",
                 "/api/me/tickets/{ticketNo}",

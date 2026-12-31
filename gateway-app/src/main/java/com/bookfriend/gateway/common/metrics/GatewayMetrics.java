@@ -96,6 +96,14 @@ public class GatewayMetrics {
                 .increment();
     }
 
+    public void subscriptionAgreementRelease(String outcome) {
+        Counter.builder("bf.gateway.subscription.agreement.release")
+                .description("Pending auto-renew agreement release attempts by outcome")
+                .tag("outcome", safe(outcome))
+                .register(registry)
+                .increment();
+    }
+
     public void subscriptionGraceEntered() {
         Counter.builder("bf.gateway.subscription.grace.entered")
                 .description("Subscriptions that entered the renewal grace window")

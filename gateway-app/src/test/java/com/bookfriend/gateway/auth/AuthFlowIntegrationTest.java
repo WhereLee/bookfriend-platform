@@ -273,6 +273,13 @@ class AuthFlowIntegrationTest {
         assertThat(pending.statusCode()).isEqualTo(428);
         assertThat(json(pending.body()).get("error").get("code").asText()).isEqualTo("AUTHORIZATION_PENDING");
 
+        // Polling faster than the advertised interval while pending is answered with slow_down
+        // (RFC 8628) instead of another AUTHORIZATION_PENDING.
+        HttpResponse<String> tooFast =
+                postJson(port, "/api/auth/device/token", null, "{\"deviceCode\":\"" + deviceCode + "\"}");
+        assertThat(tooFast.statusCode()).isEqualTo(429);
+        assertThat(json(tooFast.body()).get("error").get("message").asText()).contains("slow_down");
+
         String sloppyCode = userCode.toLowerCase().replace("-", " ");
         HttpResponse<String> approved = postJson(
                 port, "/api/auth/device/approve", session.accessToken(), "{\"userCode\":\"" + sloppyCode + "\"}");

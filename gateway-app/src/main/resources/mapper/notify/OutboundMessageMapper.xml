@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.notify.mapper.OutboundMessageMapper">
+
+  <insert id="insert" parameterType="com.bookfriend.gateway.notify.model.OutboundMessageRow"
+          useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO outbound_messages (channel, recipient, template, subject, body, code, created_at)
+    VALUES (#{channel}, #{recipient}, #{template}, #{subject}, #{body}, #{code}, #{createdAt})
+  </insert>
+
+  <select id="selectRecent" resultType="com.bookfriend.gateway.notify.model.OutboundMessageRow">
+    SELECT id, channel, recipient, template, subject, body, code, created_at
+    FROM outbound_messages
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+</mapper>

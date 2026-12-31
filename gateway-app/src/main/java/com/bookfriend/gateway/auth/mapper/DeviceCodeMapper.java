@@ -18,4 +18,6 @@ public interface DeviceCodeMapper {
     int approve(@Param("userCode") String userCode, @Param("userId") long userId, @Param("now") Instant now);
 
     int consume(@Param("deviceCodeHash") String deviceCodeHash, @Param("now") Instant now);
+
+    int markPolled(@Param("deviceCodeHash") String deviceCodeHash, @Param("now") Instant now);
 }

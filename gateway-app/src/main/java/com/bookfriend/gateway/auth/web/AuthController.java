@@ -4,6 +4,7 @@ import com.bookfriend.gateway.auth.model.IssuedTokens;
 import com.bookfriend.gateway.auth.model.SessionResult;
 import com.bookfriend.gateway.auth.service.AuthRateLimiter;
 import com.bookfriend.gateway.auth.service.AuthService;
+import com.bookfriend.gateway.auth.service.PasswordResetService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -24,10 +25,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthService authService;
+    private final PasswordResetService passwordResetService;
     private final AuthRateLimiter rateLimiter;
 
-    public AuthController(AuthService authService, AuthRateLimiter rateLimiter) {
+    public AuthController(
+            AuthService authService, PasswordResetService passwordResetService, AuthRateLimiter rateLimiter) {
         this.authService = authService;
+        this.passwordResetService = passwordResetService;
         this.rateLimiter = rateLimiter;
     }
 
@@ -58,6 +62,31 @@ public class AuthController {
     public void logout(@Valid @RequestBody RefreshRequest request) {
         authService.logout(request.refreshToken());
     }
+
+    @PostMapping("/password/forgot")
+    public ForgotResponse forgotPassword(@Valid @RequestBody ForgotRequest request) {
+        passwordResetService.requestReset(request.email());
+        // Same answer for existing and unknown accounts: never confirm whether an email is registered.
+        return new ForgotResponse("如果该邮箱已注册，我们已发送 6 位验证码（10 分钟内有效）。");
+    }
+
+    @PostMapping("/password/reset")
+    public ResetResponse resetPassword(@Valid @RequestBody ResetRequest request) {
+        passwordResetService.resetPassword(request.email(), request.code(), request.newPassword());
+        return new ResetResponse("密码已重置，请使用新密码重新登录。");
+    }
+
+    public record ForgotRequest(
+            @NotBlank @Email @Size(max = 254) String email) {}
+
+    public record ForgotResponse(String message) {}
+
+    public record ResetRequest(
+            @NotBlank @Email @Size(max = 254) String email,
+            @NotBlank @Size(max = 6) String code,
+            @NotBlank @Size(min = 8, max = 72) String newPassword) {}
+
+    public record ResetResponse(String message) {}
 
     public record RegisterRequest(
             @NotBlank @Email @Size(max = 254) String email,

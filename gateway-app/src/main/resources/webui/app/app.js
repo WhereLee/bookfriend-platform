@@ -262,6 +262,70 @@
         setStatus(status, error.message, 'error');
       }
     }
+    var resetCode = el('input', { placeholder: '6 位验证码', autocomplete: 'one-time-code' });
+    var resetPassword = el('input', {
+      type: 'password',
+      placeholder: '新密码（8–72 位）',
+      autocomplete: 'new-password'
+    });
+    async function postJson(path, body) {
+      var response = await fetch(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      var data = null;
+      try {
+        data = await response.json();
+      } catch (ignored) {
+        data = null;
+      }
+      if (!response.ok) {
+        throw new Error(errorMessage(data, response.status));
+      }
+      return data;
+    }
+    var resetFlow = el('div', { className: 'hidden' },
+      el('label', {}, '验证码（mock 邮件通道发送，当前可在运营页外发消息里查看）', resetCode),
+      el('label', {}, '新密码', resetPassword),
+      el('div', { className: 'row' },
+        el('button', {
+          type: 'button',
+          className: 'secondary',
+          text: '发送验证码',
+          on: {
+            click: async function () {
+              setStatus(status, '发送中…');
+              try {
+                var sent = await postJson('/api/auth/password/forgot', { email: email.value.trim() });
+                setStatus(status, sent.message, 'ok');
+              } catch (error) {
+                setStatus(status, error.message, 'error');
+              }
+            }
+          }
+        }),
+        el('button', {
+          type: 'button',
+          text: '重置密码',
+          on: {
+            click: async function () {
+              setStatus(status, '重置中…');
+              try {
+                var done = await postJson('/api/auth/password/reset', {
+                  email: email.value.trim(),
+                  code: resetCode.value.trim(),
+                  newPassword: resetPassword.value
+                });
+                setStatus(status, done.message, 'ok');
+              } catch (error) {
+                setStatus(status, error.message, 'error');
+              }
+            }
+          }
+        })
+      )
+    );
     var form = el('form', {
       className: 'card auth-card',
       on: {
@@ -285,8 +349,19 @@
               submit(register);
             }
           }
+        }),
+        el('button', {
+          type: 'button',
+          className: 'secondary',
+          text: '忘记密码？',
+          on: {
+            click: function () {
+              resetFlow.classList.toggle('hidden');
+            }
+          }
         })
       ),
+      resetFlow,
       status
     );
     return form;

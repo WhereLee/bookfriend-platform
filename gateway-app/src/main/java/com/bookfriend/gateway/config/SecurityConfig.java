@@ -67,6 +67,8 @@ public class SecurityConfig {
                                 "/api/auth/logout",
                                 "/api/auth/device/start",
                                 "/api/auth/device/token",
+                                "/api/auth/password/forgot",
+                                "/api/auth/password/reset",
                                 "/api/webhooks/payment/virtualpay")
                         .permitAll()
                         .requestMatchers("/api/ops/**")

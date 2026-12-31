@@ -21,6 +21,9 @@ public class ReconciliationDiffService {
 
     private static final Logger log = LoggerFactory.getLogger(ReconciliationDiffService.class);
     private static final String KIND_USAGE = "USAGE";
+    private static final String KIND_PAYMENT = "PAYMENT";
+    /** Diff type emitted when a renewal payment still completes after the reader cancelled. */
+    public static final String TYPE_RENEWAL_AFTER_CANCEL = "RENEWAL_AFTER_CANCEL";
 
     private final ReconciliationMapper reconciliationMapper;
     private final BusinessCalendar calendar;
@@ -41,6 +44,49 @@ public class ReconciliationDiffService {
     @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
     public void recordSettleInvariantViolation(String requestId, long userId, long costMicros, String note) {
         record("SETTLE_INVARIANT_VIOLATION", requestId, costMicros, 0L, "userId=" + userId + "; " + note);
+    }
+
+    /**
+     * Records an open PAYMENT diff for a renewal that settled after the reader cancelled auto-renew:
+     * the money is with us and the period was extended, so ops must refund the unused period. The
+     * item carries the order number and is idempotent per order (dedupe key).
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    public boolean recordRenewalAfterCancel(String orderNo, long userId, long amountFen, String note) {
+        Instant now = clock.instant();
+        LocalDate bizDate = calendar.bizDate(now);
+        reconciliationMapper.ensureRun(KIND_PAYMENT, bizDate, "COMPLETED", now);
+        Long runId = reconciliationMapper.selectRunId(KIND_PAYMENT, bizDate);
+        if (runId == null) {
+            throw new IllegalStateException("reconciliation run missing after ensureRun");
+        }
+        String dedupeKey = "renewal_after_cancel:" + orderNo;
+        if (reconciliationMapper.countItemByDedupe(runId, dedupeKey) > 0) {
+            return false;
+        }
+        long amountMicros = amountFen * 10_000L;
+        reconciliationMapper.insertItem(
+                runId,
+                KIND_PAYMENT,
+                null,
+                orderNo,
+                amountMicros,
+                0L,
+                amountMicros,
+                TYPE_RENEWAL_AFTER_CANCEL,
+                "OPEN",
+                truncate("userId=" + userId + "; 取消自动续费后仍到账，待按未使用周期退款; " + note),
+                now,
+                dedupeKey);
+        log.warn(
+                "reconciliation diff created",
+                StructuredArguments.kv("event", "recon_diff_created"),
+                StructuredArguments.kv("outcome", "failed"),
+                StructuredArguments.kv("kind", KIND_PAYMENT),
+                StructuredArguments.kv("itemType", TYPE_RENEWAL_AFTER_CANCEL),
+                StructuredArguments.kv("ref", orderNo),
+                StructuredArguments.kv("diffMicros", amountMicros));
+        return true;
     }
 
     private void record(String type, String requestId, long localMicros, long externalMicros, String note) {

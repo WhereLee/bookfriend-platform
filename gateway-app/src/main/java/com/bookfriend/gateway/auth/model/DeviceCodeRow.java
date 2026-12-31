@@ -12,6 +12,7 @@ public class DeviceCodeRow {
     private String status;
     private Long userId;
     private int intervalS;
+    private Instant lastPolledAt;
     private Instant expiresAt;
     private Instant consumedAt;
     private Instant createdAt;
@@ -94,5 +95,13 @@ public class DeviceCodeRow {
 
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public Instant getLastPolledAt() {
+        return lastPolledAt;
+    }
+
+    public void setLastPolledAt(Instant lastPolledAt) {
+        this.lastPolledAt = lastPolledAt;
     }
 }

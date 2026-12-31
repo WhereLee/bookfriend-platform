@@ -602,8 +602,9 @@ class SubscriptionRenewalIntegrationTest {
         assertThat(pending.get("agreement_cancel_attempts")).isEqualTo(1);
         assertThat(STUB.agreementStatus(agreementNo)).isEqualTo("SIGNED");
 
-        // Even though the channel agreement still exists, a due period must not auto-debit; the
-        // same job run retries and confirms the channel termination.
+        // Even though the channel agreement still exists, a due period must not auto-debit. The
+        // release is paced by exponential backoff, so the first job run right after the failed
+        // attempt is skipped: the agreement stays pending and the subscription enters grace.
         setPeriodEnd(reader.userId(), Instant.now().minusSeconds(30));
         renewalService.processDue();
         Map<String, Object> graced = subscriptionRow(reader.userId());
@@ -613,8 +614,16 @@ class SubscriptionRenewalIntegrationTest {
                         Integer.class,
                         reader.userId()))
                 .isZero();
-        assertThat(graced.get("agreement_cancelled_at")).isNotNull();
-        assertThat(graced.get("auto_debit_agreement_no")).isNull();
+        assertThat(graced.get("agreement_cancelled_at")).isNull();
+        assertThat(graced.get("agreement_cancel_attempts")).isEqualTo(1);
+        assertThat(STUB.agreementStatus(agreementNo)).isEqualTo("SIGNED");
+
+        // Once the backoff window (5m after the first failure) has elapsed the job retries.
+        backdateAgreementCancelAttempt(reader.userId(), Instant.now().minus(6, ChronoUnit.MINUTES));
+        renewalService.processDue();
+        Map<String, Object> released = subscriptionRow(reader.userId());
+        assertThat(released.get("agreement_cancelled_at")).isNotNull();
+        assertThat(released.get("auto_debit_agreement_no")).isNull();
         assertThat(STUB.agreementStatus(agreementNo)).isEqualTo("CANCELLED");
         HttpResponse<String> after = get(port, "/api/me/subscription", reader.accessToken(), null);
         assertThat(after.statusCode()).isEqualTo(200);
@@ -680,6 +689,15 @@ class SubscriptionRenewalIntegrationTest {
                 reader.userId());
         assertThat(body).contains(orderNo).contains("退款");
 
+        // The automatic fallback is an open PAYMENT reconciliation diff carrying the order, so ops
+        // can find and refund it without relying on the notice being read.
+        Map<String, Object> diff = jdbc.queryForMap(
+                "SELECT * FROM reconciliation_items WHERE order_no = ? AND type = 'RENEWAL_AFTER_CANCEL'", orderNo);
+        assertThat(diff.get("kind")).isEqualTo("PAYMENT");
+        assertThat(diff.get("status")).isEqualTo("OPEN");
+        assertThat(((Number) diff.get("diff_micros")).longValue()).isEqualTo(PLAN_PRICE_FEN * 10_000L);
+        assertThat(String.valueOf(diff.get("note"))).contains("待按未使用周期退款");
+
         // Replaying the same paid order stays idempotent and does not duplicate the notice.
         assertThat(subscriptionService.renewByPaidOrder(
                         reader.userId(), planCode, PLAN_INCLUDED_MICROS, orderNo, orderId))
@@ -688,6 +706,11 @@ class SubscriptionRenewalIntegrationTest {
                         "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'RENEWAL_AFTER_CANCEL'",
                         Integer.class,
                         reader.userId()))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM reconciliation_items WHERE order_no = ? AND type = 'RENEWAL_AFTER_CANCEL'",
+                        Integer.class,
+                        orderNo))
                 .isEqualTo(1);
     }
 
@@ -954,6 +977,13 @@ class SubscriptionRenewalIntegrationTest {
         jdbc.update(
                 "UPDATE subscriptions SET period_end = ? WHERE user_id = ? AND status = 'ACTIVE'",
                 Timestamp.from(periodEnd),
+                userId);
+    }
+
+    private void backdateAgreementCancelAttempt(long userId, Instant at) {
+        jdbc.update(
+                "UPDATE subscriptions SET agreement_cancel_last_attempt_at = ? WHERE user_id = ? AND status = 'ACTIVE'",
+                Timestamp.from(at),
                 userId);
     }
 

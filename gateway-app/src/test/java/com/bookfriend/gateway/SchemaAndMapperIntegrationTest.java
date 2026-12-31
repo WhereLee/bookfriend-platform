@@ -68,7 +68,7 @@ class SchemaAndMapperIntegrationTest {
         String version = jdbc.queryForObject(
                 "SELECT version FROM flyway_schema_history WHERE success = 1 ORDER BY installed_rank DESC LIMIT 1",
                 String.class);
-        assertThat(version).isEqualTo("13");
+        assertThat(version).isEqualTo("14");
         List<String> channelColumns = jdbc.queryForList(
                 "SELECT column_name FROM information_schema.columns "
                         + "WHERE table_schema = DATABASE() AND table_name = 'upstream_channels'",
@@ -110,6 +110,21 @@ class SchemaAndMapperIntegrationTest {
                         + "WHERE table_schema = DATABASE() AND table_name = 'support_ticket_messages'",
                 String.class);
         assertThat(ticketMessageColumns).contains("ticket_id", "author_role", "author_id", "body");
+        List<String> outboundColumns = jdbc.queryForList(
+                "SELECT column_name FROM information_schema.columns "
+                        + "WHERE table_schema = DATABASE() AND table_name = 'outbound_messages'",
+                String.class);
+        assertThat(outboundColumns).contains("channel", "recipient", "template", "body", "code");
+        List<String> resetCodeColumns = jdbc.queryForList(
+                "SELECT column_name FROM information_schema.columns "
+                        + "WHERE table_schema = DATABASE() AND table_name = 'password_reset_codes'",
+                String.class);
+        assertThat(resetCodeColumns).contains("user_id", "code_hash", "attempts", "expires_at", "consumed_at");
+        List<String> deviceCodeColumns = jdbc.queryForList(
+                "SELECT column_name FROM information_schema.columns "
+                        + "WHERE table_schema = DATABASE() AND table_name = 'device_codes'",
+                String.class);
+        assertThat(deviceCodeColumns).contains("last_polled_at");
         List<String> itemColumns = jdbc.queryForList(
                 "SELECT column_name FROM information_schema.columns "
                         + "WHERE table_schema = DATABASE() AND table_name = 'reconciliation_items'",

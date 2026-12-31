@@ -13,6 +13,7 @@ import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.metrics.GatewayMetrics;
 import com.bookfriend.gateway.common.money.Micros;
 import com.bookfriend.gateway.notify.service.NotificationService;
+import com.bookfriend.gateway.reconciliation.service.ReconciliationDiffService;
 import com.bookfriend.gateway.wallet.model.Bucket;
 import com.bookfriend.gateway.wallet.service.WalletService;
 import java.time.Clock;
@@ -45,6 +46,7 @@ public class SubscriptionService {
     private final CreditGrantMapper creditGrantMapper;
     private final WalletService walletService;
     private final NotificationService notificationService;
+    private final ReconciliationDiffService reconciliationDiffService;
     private final GatewayMetrics metrics;
     private final Clock clock;
 
@@ -55,6 +57,7 @@ public class SubscriptionService {
             CreditGrantMapper creditGrantMapper,
             WalletService walletService,
             NotificationService notificationService,
+            ReconciliationDiffService reconciliationDiffService,
             GatewayMetrics metrics,
             Clock clock) {
         this.subscriptionMapper = subscriptionMapper;
@@ -63,6 +66,7 @@ public class SubscriptionService {
         this.creditGrantMapper = creditGrantMapper;
         this.walletService = walletService;
         this.notificationService = notificationService;
+        this.reconciliationDiffService = reconciliationDiffService;
         this.metrics = metrics;
         this.clock = clock;
     }
@@ -299,6 +303,9 @@ public class SubscriptionService {
         }
         if (afterCancel) {
             notificationService.renewedAfterCancel(subscription.getId(), userId, plan.getName(), orderNo, newPeriodEnd);
+            // Automatic fallback: open a PAYMENT reconciliation diff so ops refunds the unused period.
+            reconciliationDiffService.recordRenewalAfterCancel(
+                    orderNo, userId, plan.getPriceCents(), "plan=" + plan.getCode());
             log.warn(
                     "subscription renewed after cancellation request",
                     StructuredArguments.kv("event", "subscription_renewed_after_cancel"),
