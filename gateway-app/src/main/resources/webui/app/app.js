@@ -192,6 +192,17 @@
     return name;
   }
 
+  async function preview(path) {
+    var response = await request('GET', path);
+    if (!response.ok) {
+      throw new Error('HTTP ' + response.status);
+    }
+    var blob = await response.blob();
+    var url = URL.createObjectURL(blob);
+    window.open(url, '_blank', 'noopener');
+    window.setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+  }
+
   async function upload(path, file) {
     var form = new FormData();
     form.append('file', file);
@@ -433,6 +444,7 @@
     clear: clear,
     api: api,
     download: download,
+    preview: preview,
     upload: upload,
     login: login,
     register: register,

@@ -591,7 +591,17 @@
                     .catch(function (error) { BF.setStatus(status, error.message, 'error'); });
                 }
               }
-            })
+            }),
+            attachment.contentType.indexOf('image/') === 0 ? el('button', {
+              className: 'secondary small',
+              text: '预览',
+              on: {
+                click: function () {
+                  BF.preview('/api/ops/tickets/' + encodeURIComponent(ticket.ticketNo) + '/attachments/' + attachment.id)
+                    .catch(function (error) { BF.setStatus(status, error.message, 'error'); });
+                }
+              }
+            }) : null
           );
         }));
       var replyInput = el('textarea', { placeholder: '回复读者（1–2000 字）', rows: '3' });

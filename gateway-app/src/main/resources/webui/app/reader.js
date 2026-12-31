@@ -756,7 +756,17 @@
                     .catch(function (error) { BF.setStatus(status, error.message, 'error'); });
                 }
               }
-            })
+            }),
+            attachment.contentType.indexOf('image/') === 0 ? el('button', {
+              className: 'secondary small',
+              text: '预览',
+              on: {
+                click: function () {
+                  BF.preview('/api/me/tickets/' + encodeURIComponent(ticket.ticketNo) + '/attachments/' + attachment.id)
+                    .catch(function (error) { BF.setStatus(status, error.message, 'error'); });
+                }
+              }
+            }) : null
           );
         }));
       var thread = el('ul', { className: 'ticket-thread' },
