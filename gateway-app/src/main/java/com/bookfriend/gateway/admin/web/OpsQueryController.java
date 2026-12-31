@@ -69,13 +69,14 @@ public class OpsQueryController {
     }
 
     @GetMapping("/requests")
-    @Operation(summary = "查询全站请求记录（keyset 分页，不含正文）")
+    @Operation(summary = "查询全站请求记录（keyset 分页，可按请求编号精确定位，不含正文）")
     public OpsQueryService.Page<OpsQueryService.RequestAdminView> requests(
             @RequestParam(required = false) Long userId,
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String model,
+            @RequestParam(required = false) String requestId,
             @RequestParam(required = false) Long beforeId,
             @RequestParam(required = false) Integer limit) {
-        return queryService.requests(userId, status, model, beforeId, limit);
+        return queryService.requests(userId, status, model, requestId, beforeId, limit);
     }
 }

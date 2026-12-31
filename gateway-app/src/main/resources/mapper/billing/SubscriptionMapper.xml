@@ -5,7 +5,8 @@
   <sql id="subscriptionColumns">
     id, user_id, plan_id, status, period_start, period_end, auto_renew, auto_debit_agreement_no,
     grace_until, renewal_failures, renewal_last_attempt_at, cancel_requested_at, agreement_cancelled_at,
-    agreement_cancel_attempts, agreement_cancel_last_attempt_at, created_at, updated_at
+    agreement_cancel_attempts, agreement_cancel_last_attempt_at, pending_plan_id, pending_plan_requested_at,
+    created_at, updated_at
   </sql>
 
   <insert id="insert" parameterType="com.bookfriend.gateway.billing.model.SubscriptionRow"
@@ -14,12 +15,12 @@
                                auto_debit_agreement_no, grace_until, renewal_failures,
                                renewal_last_attempt_at, cancel_requested_at, agreement_cancelled_at,
                                agreement_cancel_attempts, agreement_cancel_last_attempt_at,
-                               created_at, updated_at)
+                               pending_plan_id, pending_plan_requested_at, created_at, updated_at)
     VALUES (#{userId}, #{planId}, #{status}, #{periodStart}, #{periodEnd}, #{autoRenew},
             #{autoDebitAgreementNo}, #{graceUntil}, #{renewalFailures},
             #{renewalLastAttemptAt}, #{cancelRequestedAt}, #{agreementCancelledAt},
             #{agreementCancelAttempts}, #{agreementCancelLastAttemptAt},
-            #{createdAt}, #{updatedAt})
+            #{pendingPlanId}, #{pendingPlanRequestedAt}, #{createdAt}, #{updatedAt})
   </insert>
 
   <select id="selectById" resultType="com.bookfriend.gateway.billing.model.SubscriptionRow">
@@ -91,16 +92,30 @@
 
   <update id="advancePeriod">
     UPDATE subscriptions
-    SET period_start = #{periodStart}, period_end = #{periodEnd},
-        grace_until = NULL, renewal_failures = 0, renewal_last_attempt_at = NULL, updated_at = #{now}
+    SET plan_id = #{planId}, period_start = #{periodStart}, period_end = #{periodEnd},
+        grace_until = NULL, renewal_failures = 0, renewal_last_attempt_at = NULL,
+        pending_plan_id = NULL, pending_plan_requested_at = NULL, updated_at = #{now}
     WHERE id = #{id} AND status = 'ACTIVE'
   </update>
 
   <update id="reactivate">
     UPDATE subscriptions
-    SET status = 'ACTIVE', period_start = #{periodStart}, period_end = #{periodEnd},
-        grace_until = NULL, renewal_failures = 0, renewal_last_attempt_at = NULL, updated_at = #{now}
+    SET status = 'ACTIVE', plan_id = #{planId}, period_start = #{periodStart}, period_end = #{periodEnd},
+        grace_until = NULL, renewal_failures = 0, renewal_last_attempt_at = NULL,
+        pending_plan_id = NULL, pending_plan_requested_at = NULL, updated_at = #{now}
     WHERE id = #{id} AND status = 'EXPIRED'
+  </update>
+
+  <update id="requestPlanChange">
+    UPDATE subscriptions
+    SET pending_plan_id = #{planId}, pending_plan_requested_at = #{now}, updated_at = #{now}
+    WHERE id = #{id} AND status = 'ACTIVE'
+  </update>
+
+  <update id="clearPlanChange">
+    UPDATE subscriptions
+    SET pending_plan_id = NULL, pending_plan_requested_at = NULL, updated_at = #{now}
+    WHERE id = #{id} AND status = 'ACTIVE'
   </update>
 
   <update id="enterGrace">

@@ -661,6 +661,20 @@ class OpsManagementIntegrationTest {
         assertThat(get(port, "/api/ops/requests?limit=201", ops.token(), null).statusCode())
                 .isEqualTo(400);
 
+        // A reader quoting the requestId from their usage detail can be located exactly by ops.
+        JsonNode byRequestId = json(get(port, "/api/ops/requests?requestId=" + requestId, ops.token(), null)
+                .body());
+        assertThat(byRequestId.get("items").size()).isEqualTo(1);
+        assertThat(byRequestId.get("items").get(0).get("requestId").asText()).isEqualTo(requestId);
+        assertThat(byRequestId.get("items").get(0).get("costMicros").isNumber()).isTrue();
+        JsonNode unknownRequestId =
+                json(get(port, "/api/ops/requests?requestId=bfreq_does_not_exist", ops.token(), null)
+                        .body());
+        assertThat(unknownRequestId.get("items").size()).isZero();
+        assertThat(get(port, "/api/ops/requests?requestId=" + requestId, reader.token(), null)
+                        .statusCode())
+                .isEqualTo(403);
+
         JsonNode users = json(get(port, "/api/ops/users?query=" + reader.email(), ops.token(), null)
                 .body());
         assertThat(users.get("items").size()).isEqualTo(1);

@@ -99,10 +99,10 @@ class OpsReconciliationIntegrationTest {
         String badGroup = UUID.randomUUID().toString().replace("-", "");
         jdbc.update(
                 "INSERT INTO ledger_entries (entry_group, account_id, amount_micros, entry_type, note, created_at) "
-                        + "VALUES (?, ?, 300, 'TEST', 'unbalanced recon fixture', NOW(3))",
+                        + "VALUES (?, ?, 300, 'TEST', 'unbalanced recon fixture', UTC_TIMESTAMP(3))",
                 badGroup,
                 packAccountId);
-        String heldRequest = insertHeldCase(reader.userId(), 500L, "HELD", "NOW() + INTERVAL 1 HOUR");
+        String heldRequest = insertHeldCase(reader.userId(), 500L, "HELD", "UTC_TIMESTAMP() + INTERVAL 1 HOUR");
         LocalDate today = calendar.bizDate(java.time.Instant.now());
 
         HttpResponse<String> runResponse = postJson(
@@ -253,14 +253,14 @@ class OpsReconciliationIntegrationTest {
         Session reader = register("recon-usage");
         String reqLedger = newRequestId();
         insertChatRequest(reqLedger, reader.userId(), "SETTLED", "COMPLETED", 500L);
-        insertHold(reqLedger, reader.userId(), 0L, 0L, "SETTLED", "NOW() + INTERVAL 1 HOUR");
+        insertHold(reqLedger, reader.userId(), 0L, 0L, "SETTLED", "UTC_TIMESTAMP() + INTERVAL 1 HOUR");
 
         String reqHold = newRequestId();
         insertChatRequest(reqHold, reader.userId(), "SETTLED", "COMPLETED", 300L);
-        insertHold(reqHold, reader.userId(), 0L, 0L, "HELD", "NOW() + INTERVAL 1 HOUR");
+        insertHold(reqHold, reader.userId(), 0L, 0L, "HELD", "UTC_TIMESTAMP() + INTERVAL 1 HOUR");
         // Balanced consumption ledger for reqHold so only the hold-status mismatch remains.
         jdbc.update(
-                "INSERT IGNORE INTO ledger_accounts (account_type, user_id, created_at) VALUES ('USER_PACK', ?, NOW(3))",
+                "INSERT IGNORE INTO ledger_accounts (account_type, user_id, created_at) VALUES ('USER_PACK', ?, UTC_TIMESTAMP(3))",
                 reader.userId());
         long packAccount = jdbc.queryForObject(
                 "SELECT id FROM ledger_accounts WHERE account_type = 'USER_PACK' AND user_id = ?",
@@ -272,8 +272,8 @@ class OpsReconciliationIntegrationTest {
         String consumptionGroup = UUID.randomUUID().toString().replace("-", "");
         jdbc.update(
                 "INSERT INTO ledger_entries (entry_group, account_id, amount_micros, entry_type, request_id, note, created_at) "
-                        + "VALUES (?, ?, -300, 'CONSUMPTION', ?, 'usage recon fixture', NOW(3)), "
-                        + "(?, ?, 300, 'CONSUMPTION', ?, 'usage recon fixture', NOW(3))",
+                        + "VALUES (?, ?, -300, 'CONSUMPTION', ?, 'usage recon fixture', UTC_TIMESTAMP(3)), "
+                        + "(?, ?, 300, 'CONSUMPTION', ?, 'usage recon fixture', UTC_TIMESTAMP(3))",
                 consumptionGroup,
                 packAccount,
                 reqHold,
@@ -283,7 +283,7 @@ class OpsReconciliationIntegrationTest {
 
         String stuckReq = newRequestId();
         insertChatRequest(stuckReq, reader.userId(), "HELD", "STREAMING", 700L);
-        insertHold(stuckReq, reader.userId(), 0L, 700L, "HELD", "NOW() - INTERVAL 1 HOUR");
+        insertHold(stuckReq, reader.userId(), 0L, 700L, "HELD", "UTC_TIMESTAMP() - INTERVAL 1 HOUR");
 
         Session ops = registerOps("recon-usage-ops");
         LocalDate today = calendar.bizDate(java.time.Instant.now());
@@ -411,7 +411,7 @@ class OpsReconciliationIntegrationTest {
         jdbc.update(
                 "INSERT INTO chat_requests (request_id, user_id, model, stream, status, settle_status, "
                         + "usage_source, prompt_tokens, completion_tokens, hold_micros, cost_micros, created_at, finished_at) "
-                        + "VALUES (?, ?, 'recon-model', 0, ?, ?, ?, 10, 10, ?, ?, NOW(3), NOW(3))",
+                        + "VALUES (?, ?, 'recon-model', 0, ?, ?, ?, 10, 10, ?, ?, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))",
                 requestId,
                 userId,
                 status,
@@ -425,7 +425,7 @@ class OpsReconciliationIntegrationTest {
             String requestId, long userId, long subHold, long packHold, String status, String expiresExpr) {
         jdbc.update(
                 "INSERT INTO holds (request_id, user_id, sub_hold_micros, pack_hold_micros, status, expires_at, created_at) "
-                        + "VALUES (?, ?, ?, ?, ?, " + expiresExpr + ", NOW(3))",
+                        + "VALUES (?, ?, ?, ?, ?, " + expiresExpr + ", UTC_TIMESTAMP(3))",
                 requestId,
                 userId,
                 subHold,

@@ -163,9 +163,18 @@ public class OpsQueryService {
     }
 
     public Page<RequestAdminView> requests(Long userId, String status, String model, Long beforeId, Integer limit) {
+        return requests(userId, status, model, null, beforeId, limit);
+    }
+
+    /**
+     * Ops request lookup; {@code requestId} is the exact number a reader reads from their usage
+     * detail and quotes when disputing a charge, so ops can locate the single request directly.
+     */
+    public Page<RequestAdminView> requests(
+            Long userId, String status, String model, String requestId, Long beforeId, Integer limit) {
         int size = normalizeLimit(limit);
-        List<AdminRequestRow> rows =
-                opsQueryMapper.selectRequests(userId, blankToNull(status), blankToNull(model), beforeId, size + 1);
+        List<AdminRequestRow> rows = opsQueryMapper.selectRequests(
+                userId, blankToNull(status), blankToNull(model), blankToNull(requestId), beforeId, size + 1);
         boolean hasMore = rows.size() > size;
         List<AdminRequestRow> page = hasMore ? rows.subList(0, size) : rows;
         List<RequestAdminView> items = page.stream()

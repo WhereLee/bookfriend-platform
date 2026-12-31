@@ -68,7 +68,7 @@ class SchemaAndMapperIntegrationTest {
         String version = jdbc.queryForObject(
                 "SELECT version FROM flyway_schema_history WHERE success = 1 ORDER BY installed_rank DESC LIMIT 1",
                 String.class);
-        assertThat(version).isEqualTo("11");
+        assertThat(version).isEqualTo("12");
         List<String> channelColumns = jdbc.queryForList(
                 "SELECT column_name FROM information_schema.columns "
                         + "WHERE table_schema = DATABASE() AND table_name = 'upstream_channels'",
@@ -88,7 +88,9 @@ class SchemaAndMapperIntegrationTest {
                         "cancel_requested_at",
                         "agreement_cancelled_at",
                         "agreement_cancel_attempts",
-                        "agreement_cancel_last_attempt_at");
+                        "agreement_cancel_last_attempt_at",
+                        "pending_plan_id",
+                        "pending_plan_requested_at");
         List<String> itemColumns = jdbc.queryForList(
                 "SELECT column_name FROM information_schema.columns "
                         + "WHERE table_schema = DATABASE() AND table_name = 'reconciliation_items'",

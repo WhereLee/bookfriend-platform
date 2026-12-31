@@ -2,7 +2,7 @@
 
 BookFriend 订阅接入网关（Java 21 / Spring Boot 3）。设计见 [../架构设计.md](../架构设计.md)，方向见 [../方向文档.md](../方向文档.md)；订阅体验的行业调研与补齐规划见补充文档 [../订阅体验调研与补齐方案.md](../订阅体验调研与补齐方案.md)（P0：续费扣款闭环/取消续费/我的套餐、额度用尽路径；P1：用量汇总/模型倍率）。
 
-当前进度：**M6（订阅体验补齐）已完成**（P0：续费扣款闭环——收银台勾选签约自动续费、VirtualPay 签约/代扣/解约、`SubscriptionRenewalJob` 到期代扣 + 6h/24h 间隔重试 + 72h 宽限 + 过期清零并关闭未成功代扣的续费单、`GET /api/me/subscription`/取消自动续费/手动续订订单、OPS `POST /api/ops/subscriptions/{userId}/renew-now` 审计演示、`QUOTA_WARN` 80% 预警、402 `error.actions` 与 429 `retryAfterSeconds`；P1：`GET /api/usage/summary` 用量汇总、模型相对倍率 `x_bf_multiplier` 与 `/v1/models` 扩展、读者页「我的套餐」「用量汇总」区块），并完成 **R1 边界修复**（查单/对账补单保留签约信息、代扣成功先落 `PAYING`、重试间隔按上次失败时间、手动续订与已签约自动续费互斥）。gateway 151 例 + virtualpay 19 例 = 170 例全绿。M0–M6 全部完成。
+当前进度：**M6（订阅体验补齐）已完成**（P0：续费扣款闭环——收银台勾选签约自动续费、VirtualPay 签约/代扣/解约、`SubscriptionRenewalJob` 到期代扣 + 6h/24h 间隔重试 + 72h 宽限 + 过期清零并关闭未成功代扣的续费单、`GET /api/me/subscription`/取消自动续费/手动续订订单、OPS `POST /api/ops/subscriptions/{userId}/renew-now` 审计演示、`QUOTA_WARN` 80% 预警、402 `error.actions` 与 429 `retryAfterSeconds`；P1：`GET /api/usage/summary` 用量汇总、模型相对倍率 `x_bf_multiplier` 与 `/v1/models` 扩展、读者页「我的套餐」「用量汇总」区块），并完成 **R1 边界修复**（查单/对账补单保留签约信息、代扣成功先落 `PAYING`、重试间隔按上次失败时间、手动续订与已签约自动续费互斥）。gateway 153 例 + virtualpay 19 例 = 172 例全绿。M0–M6 全部完成。
 
 （历史：M4 对账/运营/内置页/CORS/OpenAPI/`Asia/Shanghai` 日切；M3 VirtualPay 渠道+支付闭环+outbox/RocketMQ/通知/读者查询/切面链；M2 计量/价格快照/两桶钱包/复式账本/准入限流；M1 鉴权/OpenAI 兼容网关/SSE 透传/Resilience4j。）
 
@@ -119,6 +119,7 @@ HARNESS_MAX_OUTPUT_TOKENS=4096        # 取自 GET /v1/models 的 max_output_tok
 `POST /api/ops/users/{userId}/reset-password`（OPS）：生成一次性临时密码（`Tmp-…`，仅本次响应返回）、吊销该用户全部会话、写 `PASSWORD_RESET_BY_OPS` 审计；用于读者忘记密码的人工兜底，无自助邮件找回。
 | `GET /api/notifications` | 站内通知（`unreadOnly`、keyset、`unreadCount`）；`POST /api/notifications/{id}/read`（归属校验）、`POST /api/notifications/read-all` |
 | `GET /api/me/subscription` · `POST /api/me/subscription/renew` · `POST /api/me/subscription/cancel-renewal` | 订阅视图 / 续费 / 取消自动续费：`renew` 对**生效中且未签约自动续费**的订阅开放（提前续费——支付成功后 `period_end` 从当前到期时间顺延、本期余额保留、下一期额度按支付即入账，与 OPS `renew-now` 同一履约路径）；已签约自动续费 → 409 互斥（R1）。**取消自动续费（V10 解耦）**：本地先停扣（`auto_renew=0` + `cancel_requested_at`，续费任务此后永不再代扣），立即尝试渠道解约；渠道不可用时仍返回 200，视图 `agreementReleasePending=true`（保留 `auto_debit_agreement_no`），由续费任务每轮重试解约（`agreement_cancel_attempts/last_attempt_at`），确认后清空协议号并记 `agreement_cancelled_at`；完全释放后再取消 → 409。若取消申请前已进入 `PAYING` 的代扣随后仍成功，服务照常续期但写入 `RENEWAL_AFTER_CANCEL` 通知（V11，含订单号，指引联系运营按未使用周期退款），**不静默**、不自动退款 |
+| `POST /api/me/subscription/change-plan` · `DELETE /api/me/subscription/change-plan` | **下期生效的套餐变更（V12，D2：不折算、不退差额）**：`{planCode}` 登记待生效目标（当前套餐/权益/余额不动；已是当前套餐 409、套餐不存在 404、已下架 409）；下一次续费（自动代扣或手动续费）按目标套餐**定价并履约**，`period_end` 重设在新周期时切换 `plan_id`、发放目标套餐额度并清空待生效字段；存在未支付（CREATED/PAYING 未过期）续费订单时变更/撤销均 409（订单已按旧目标定价）；`DELETE` 撤销待生效变更（无待生效 409）。订阅视图返回 `pendingChange: {planCode, planName, priceCents, includedMicros, periodDays, requestedAt} | null` |
 | `POST /api/me/password` · `GET /api/me/sessions` · `DELETE /api/me/sessions/{familyId}` | 账号自救（仅 JWT 登录会话，服务令牌 403）：改密校验旧密码（错误 `401 INVALID_CREDENTIALS`）、新密码 8–72 位、吊销该用户全部旧 refresh token 并返回新令牌族；会话列表按 refresh token 家族聚合（`familyId/clientName/userAgent/createdAt/lastSeenAt`，只含仍有效的家族）；吊销他人或已失效家族返回 404，写 `PASSWORD_CHANGED` 审计 |
 
 异步链路：`outbox_events` → `OutboxRelay`（`FOR UPDATE SKIP LOCKED` 抢占，每 2s，失败指数退避至 `relay-max-attempts` 后 FAILED）→ RocketMQ（`bf_payment_events` / `bf_settlement_retry`）→ `GatewayMessageListener`（幂等消费；失败 `RECONSUME_LATER` → `%DLQ%`）。`PAYMENT_SUCCEEDED` 写 `PAYMENT_OK` 通知并按阈值（默认 ¥1）触发每日一次的 `LOW_BALANCE`；`SETTLEMENT_RETRY` 幂等重放已冻结请求的结算。`@AuditLog`（order 100，`REQUIRES_NEW` 审计，失败重试 1 次后记录指标）与 `@WalletMutation`（order 400，事务内断言与不变量校验）切面已落地。
@@ -171,7 +172,7 @@ HARNESS_MAX_OUTPUT_TOKENS=4096        # 取自 GET /v1/models 的 max_output_tok
 | `POST /api/ops/reconciliation/runs` · `GET /runs` · `GET /items` · `GET /items/{id}` · `POST /items/{id}/resolve` | 手动触发 `USAGE`/`LEDGER`/`PAYMENT` 对账（bizDate 默认昨日，幂等）；差异可按 `kind/status/type/requestId/orderNo/beforeId` 过滤；处置 `CONFIRM`/`IGNORE` 必须填写说明并写审计；已处置差异不会被同一运行重开 |
 | `GET /api/ops/overview` | 运营总览：净收入（实付−退款）、今日消耗/请求/失败、各 kind 未闭环差异数、outbox 待投递/失败、渠道状态与熔断状态 |
 | `GET /api/ops/users` · `PATCH /api/ops/users/{id}/status` | 用户与钱包余额查询；停用/启用（原因必填、不可停用自己或最后一个运营账号；停用立即吊销 refresh 令牌与服务令牌并驱逐 Redis 缓存） |
-| `GET /api/ops/audit-logs` · `GET /api/ops/requests` | 审计日志与全站请求 keyset 查询（不含对话正文） |
+| `GET /api/ops/audit-logs` · `GET /api/ops/requests` | 审计日志与全站请求 keyset 查询（不含对话正文）；`requests` 支持 `userId/status/model/requestId/beforeId/limit`，其中 `requestId` 为读者复制来的请求编号，可精确查扣费争议的该条请求（同理可用 `?orderNo=` 查退款/订单） |
 
 对账口径（默认每 5 分钟由 `ReconciliationJob` 对昨日业务日执行 `USAGE`+`LEDGER`，可配 `bf.gateway.jobs.reconciliation-*`）：
 - `USAGE`：当日 `SETTLED` 请求 `cost_micros` = 用户消耗分录合计（`REQUEST_LEDGER_MISMATCH`）、`holds.status=SETTLED` 一致（`HOLD_SETTLE_MISMATCH`）、过期仍 `HELD`（`STUCK_HELD`）；沿用既有 `LATE_USAGE_UNSETTLED`/`SETTLE_INVARIANT_VIOLATION` 即时差异单。

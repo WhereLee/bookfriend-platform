@@ -1,5 +1,6 @@
 package com.bookfriend.gateway.billing;
 
+import static com.bookfriend.gateway.support.WebTestSupport.delete;
 import static com.bookfriend.gateway.support.WebTestSupport.get;
 import static com.bookfriend.gateway.support.WebTestSupport.json;
 import static com.bookfriend.gateway.support.WebTestSupport.postJson;
@@ -691,6 +692,135 @@ class SubscriptionRenewalIntegrationTest {
     }
 
     @Test
+    void planChangeIsNextPeriodOnlyAndAppliedByManualAdvanceRenewal() throws Exception {
+        Session reader = register("plan-change-manual");
+        String planA = createPlan();
+        String planB = createPlan("高级套餐", 3990L, 30, 8_000_000L);
+        String planC = createPlan("轻量套餐", 990L, 30, 1_000_000L);
+        buyPlan(reader, planA, null);
+        consume(reader, 500_000L);
+        long balanceBefore = subBalance(reader.userId());
+        assertThat(balanceBefore).isEqualTo(PLAN_INCLUDED_MICROS - 500_000L);
+        Instant originalEnd = instant(subscriptionRow(reader.userId()), "period_end");
+
+        // A. Request the change: current plan and balance stay untouched until the next rollover.
+        HttpResponse<String> requested = postJson(
+                port, "/api/me/subscription/change-plan", reader.accessToken(), "{\"planCode\":\"" + planB + "\"}");
+        assertThat(requested.statusCode()).isEqualTo(200);
+        JsonNode pendingView = json(requested.body());
+        assertThat(pendingView.get("planCode").asText()).isEqualTo(planA);
+        assertThat(pendingView.get("periodRemainingMicros").asLong()).isEqualTo(balanceBefore);
+        JsonNode pendingChange = pendingView.get("pendingChange");
+        assertThat(pendingChange.get("planCode").asText()).isEqualTo(planB);
+        assertThat(pendingChange.get("planName").asText()).isEqualTo("高级套餐");
+        assertThat(pendingChange.get("priceCents").asLong()).isEqualTo(3990L);
+        assertThat(pendingChange.get("includedMicros").asLong()).isEqualTo(8_000_000L);
+        assertThat(pendingChange.get("periodDays").asInt()).isEqualTo(30);
+        assertThat(subscriptionRow(reader.userId()).get("plan_id"))
+                .isEqualTo(planByCode(planA).getId());
+
+        // Same plan / unknown plan are refused explicitly; the pending change can be withdrawn.
+        HttpResponse<String> samePlan = postJson(
+                port, "/api/me/subscription/change-plan", reader.accessToken(), "{\"planCode\":\"" + planA + "\"}");
+        assertThat(samePlan.statusCode()).isEqualTo(409);
+        HttpResponse<String> unknownPlan = postJson(
+                port, "/api/me/subscription/change-plan", reader.accessToken(), "{\"planCode\":\"missing-plan\"}");
+        assertThat(unknownPlan.statusCode()).isEqualTo(404);
+        HttpResponse<String> withdrawn = delete(port, "/api/me/subscription/change-plan", reader.accessToken());
+        assertThat(withdrawn.statusCode()).isEqualTo(200);
+        assertThat(json(withdrawn.body()).get("pendingChange").isNull()).isTrue();
+        HttpResponse<String> withdrawAgain = delete(port, "/api/me/subscription/change-plan", reader.accessToken());
+        assertThat(withdrawAgain.statusCode()).isEqualTo(409);
+        HttpResponse<String> reRequested = postJson(
+                port, "/api/me/subscription/change-plan", reader.accessToken(), "{\"planCode\":\"" + planB + "\"}");
+        assertThat(reRequested.statusCode()).isEqualTo(200);
+
+        // B. Manual advance renewal is priced for the target plan and carries its product code.
+        HttpResponse<String> renew = postJson(port, "/api/me/subscription/renew", reader.accessToken(), "{}");
+        assertThat(renew.statusCode()).isEqualTo(201);
+        JsonNode order = json(renew.body());
+        String orderNo = order.get("orderNo").asText();
+        assertThat(order.get("amountFen").asLong()).isEqualTo(3990L);
+        assertThat(order.get("includedMicros").asLong()).isEqualTo(8_000_000L);
+        assertThat(jdbc.queryForObject(
+                        "SELECT product_code FROM payment_orders WHERE order_no = ?", String.class, orderNo))
+                .isEqualTo(planB);
+        // C. While the renewal order is unpaid the change cannot be altered (price already fixed).
+        HttpResponse<String> blockedChange = postJson(
+                port, "/api/me/subscription/change-plan", reader.accessToken(), "{\"planCode\":\"" + planC + "\"}");
+        assertThat(blockedChange.statusCode()).isEqualTo(409);
+        assertThat(json(blockedChange.body()).get("error").get("message").asText())
+                .contains("未完成的续费订单");
+        assertThat(delete(port, "/api/me/subscription/change-plan", reader.accessToken())
+                        .statusCode())
+                .isEqualTo(409);
+
+        STUB.markPaid(orderNo);
+        assertThat(STUB.fireTradePaidCallback(port, orderNo, platformPrivateKey).statusCode())
+                .isEqualTo(200);
+
+        // D. The paid renewal retires the old period and starts the next one on the target plan:
+        // current remainder is kept, the target plan's included credit is granted (no proration).
+        Map<String, Object> after = subscriptionRow(reader.userId());
+        assertThat(after.get("plan_id")).isEqualTo(planByCode(planB).getId());
+        assertThat(after.get("pending_plan_id")).isNull();
+        assertThat(after.get("pending_plan_requested_at")).isNull();
+        assertThat(ChronoUnit.SECONDS.between(originalEnd, instant(after, "period_end")))
+                .isBetween(30L * 86_400L - 2L, 30L * 86_400L + 2L);
+        assertThat(subBalance(reader.userId())).isEqualTo(balanceBefore + 8_000_000L);
+        assertThat(ledgerGroupsBalanced(reader.userId())).isTrue();
+        JsonNode view = json(
+                get(port, "/api/me/subscription", reader.accessToken(), null).body());
+        assertThat(view.get("planCode").asText()).isEqualTo(planB);
+        assertThat(view.get("priceCents").asLong()).isEqualTo(3990L);
+        assertThat(view.get("includedMicros").asLong()).isEqualTo(8_000_000L);
+        assertThat(view.get("pendingChange").isNull()).isTrue();
+    }
+
+    @Test
+    void planChangeIsChargedAndAppliedByAutoDebitAtRenewal() throws Exception {
+        Session reader = register("plan-change-auto");
+        String planA = createPlan();
+        String planB = createPlan("高级套餐", 3990L, 30, 7_000_000L);
+        String agreementNo = "vpa_it_" + unique();
+        buyPlan(reader, planA, agreementNo);
+        consume(reader, 200_000L);
+        long balanceBefore = subBalance(reader.userId());
+        Instant originalEnd = instant(subscriptionRow(reader.userId()), "period_end");
+
+        HttpResponse<String> requested = postJson(
+                port, "/api/me/subscription/change-plan", reader.accessToken(), "{\"planCode\":\"" + planB + "\"}");
+        assertThat(requested.statusCode()).isEqualTo(200);
+        assertThat(json(requested.body()).get("pendingChange").get("planCode").asText())
+                .isEqualTo(planB);
+
+        setPeriodEnd(reader.userId(), Instant.now().minusSeconds(30));
+        Instant renewalAt = Instant.now();
+        renewalService.processDue();
+
+        Map<String, Object> orderRow = jdbc.queryForMap(
+                "SELECT * FROM payment_orders WHERE user_id = ? AND purpose = 'RENEWAL' ORDER BY id DESC LIMIT 1",
+                reader.userId());
+        assertThat(orderRow.get("status")).isEqualTo("PAID");
+        assertThat(((Number) orderRow.get("amount_fen")).longValue()).isEqualTo(3990L);
+        assertThat(orderRow.get("product_code")).isEqualTo(planB);
+
+        Map<String, Object> after = subscriptionRow(reader.userId());
+        assertThat(after.get("status")).isEqualTo("ACTIVE");
+        assertThat(after.get("plan_id")).isEqualTo(planByCode(planB).getId());
+        assertThat(after.get("pending_plan_id")).isNull();
+        // The ended period rolled over from the renewal moment on the target plan's 30 days.
+        assertThat(ChronoUnit.SECONDS.between(renewalAt, instant(after, "period_end")))
+                .isBetween(30L * 86_400L - 5L, 30L * 86_400L + 5L);
+        assertThat(instant(after, "period_end")).isAfter(originalEnd);
+        // The period had ended, so the old remainder was expired and only the target plan's
+        // included credit remains (no proration of the unused old-plan balance).
+        assertThat(balanceBefore).isEqualTo(PLAN_INCLUDED_MICROS - 200_000L);
+        assertThat(subBalance(reader.userId())).isEqualTo(7_000_000L);
+        assertThat(ledgerGroupsBalanced(reader.userId())).isTrue();
+    }
+
+    @Test
     void opsRenewNowRequiresOpsExtendsSignedSubscriptionAndWritesAudit() throws Exception {
         Session reader = register("renew-ops");
         String planCode = createPlan();
@@ -764,14 +894,18 @@ class SubscriptionRenewalIntegrationTest {
     }
 
     private String createPlan() {
+        return createPlan("测试套餐", PLAN_PRICE_FEN, 30, PLAN_INCLUDED_MICROS);
+    }
+
+    private String createPlan(String name, long priceFen, int periodDays, long includedMicros) {
         String code = "tplan-" + unique();
         planCodes.add(code);
         PlanRow plan = new PlanRow();
         plan.setCode(code);
-        plan.setName("测试套餐");
-        plan.setPriceCents(PLAN_PRICE_FEN);
-        plan.setPeriodDays(30);
-        plan.setIncludedMicros(PLAN_INCLUDED_MICROS);
+        plan.setName(name);
+        plan.setPriceCents(priceFen);
+        plan.setPeriodDays(periodDays);
+        plan.setIncludedMicros(includedMicros);
         plan.setMaxConcurrency(5);
         plan.setRpmLimit(60);
         plan.setTpmLimit(100000);
@@ -779,6 +913,10 @@ class SubscriptionRenewalIntegrationTest {
         plan.setCreatedAt(Instant.now());
         planMapper.insert(plan);
         return code;
+    }
+
+    private PlanRow planByCode(String code) {
+        return planMapper.selectByCode(code);
     }
 
     private String buyPlan(Session session, String planCode, String agreementNo) throws Exception {

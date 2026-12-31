@@ -37,6 +37,7 @@ public interface OpsQueryMapper {
             @Param("userId") Long userId,
             @Param("status") String status,
             @Param("model") String model,
+            @Param("requestId") String requestId,
             @Param("beforeId") Long beforeId,
             @Param("limit") int limit);
 }

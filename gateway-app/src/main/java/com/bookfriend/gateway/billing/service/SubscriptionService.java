@@ -197,6 +197,23 @@ public class SubscriptionService {
     }
 
     /**
+     * Plan the next renewal charges and activates: the pending target plan when it is still on
+     * sale, otherwise the current plan. Used by the renewal job and ops renew-now so pricing,
+     * order product code and fulfilment all name the same plan.
+     */
+    public PlanRow effectiveRenewalPlan(SubscriptionRow subscription) {
+        if (subscription.getPendingPlanId() != null) {
+            PlanRow pending = planMapper.selectById(subscription.getPendingPlanId());
+            if (pending != null
+                    && STATUS_ACTIVE.equals(pending.getStatus())
+                    && !pending.getId().equals(subscription.getPlanId())) {
+                return pending;
+            }
+        }
+        return planMapper.selectById(subscription.getPlanId());
+    }
+
+    /**
      * Fulfils a paid {@code RENEWAL} order for the reader's current (active, grace or expired)
      * subscription: expires the ended period's unheld remainder, grants the next period under
      * {@code pay:{orderNo}} and moves the subscription period. Idempotent per renewal order.
@@ -218,8 +235,17 @@ public class SubscriptionService {
             }
             subscription = latest;
         }
-        PlanRow plan = planMapper.selectById(subscription.getPlanId());
-        if (plan == null || !STATUS_ACTIVE.equals(plan.getStatus())) {
+        // A pending plan change is applied by the next renewal: the paid order names the target
+        // plan (it was priced when the order was created). Honour it even if the target was taken
+        // off sale afterwards — the reader already paid for it and the change was accepted earlier.
+        PlanRow currentPlan = planMapper.selectById(subscription.getPlanId());
+        PlanRow pendingPlan =
+                subscription.getPendingPlanId() == null ? null : planMapper.selectById(subscription.getPendingPlanId());
+        boolean changeApplies = pendingPlan != null
+                && pendingPlan.getCode().equals(planCode)
+                && !pendingPlan.getId().equals(subscription.getPlanId());
+        PlanRow plan = changeApplies ? pendingPlan : currentPlan;
+        if (plan == null || (!changeApplies && !STATUS_ACTIVE.equals(plan.getStatus()))) {
             throw new ApiException(ErrorCode.CONFLICT, "套餐不存在或已下架");
         }
         if (!plan.getCode().equals(planCode)) {
@@ -253,12 +279,24 @@ public class SubscriptionService {
         walletService.applyGrant(
                 userId, Bucket.SUBSCRIPTION, Micros.of(includedMicros), "SUBSCRIPTION_GRANT", planCode);
         int updated = expired
-                ? subscriptionMapper.reactivate(subscription.getId(), newPeriodStart, newPeriodEnd, now)
-                : subscriptionMapper.advancePeriod(subscription.getId(), newPeriodStart, newPeriodEnd, now);
+                ? subscriptionMapper.reactivate(subscription.getId(), plan.getId(), newPeriodStart, newPeriodEnd, now)
+                : subscriptionMapper.advancePeriod(
+                        subscription.getId(), plan.getId(), newPeriodStart, newPeriodEnd, now);
         if (updated != 1) {
             throw new IllegalStateException("subscription renewal affected " + updated);
         }
         metrics.subscriptionPeriodAdvanced();
+        if (changeApplies) {
+            log.info(
+                    "subscription plan change applied at renewal",
+                    StructuredArguments.kv("event", "subscription_plan_changed"),
+                    StructuredArguments.kv("outcome", "ok"),
+                    StructuredArguments.kv("userId", userId),
+                    StructuredArguments.kv("subscriptionId", subscription.getId()),
+                    StructuredArguments.kv("fromPlanId", subscription.getPlanId()),
+                    StructuredArguments.kv("toPlanId", plan.getId()),
+                    StructuredArguments.kv("orderNo", orderNo));
+        }
         if (afterCancel) {
             notificationService.renewedAfterCancel(subscription.getId(), userId, plan.getName(), orderNo, newPeriodEnd);
             log.warn(

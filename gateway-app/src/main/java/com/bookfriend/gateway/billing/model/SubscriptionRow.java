@@ -20,6 +20,8 @@ public class SubscriptionRow {
     private Instant agreementCancelledAt;
     private int agreementCancelAttempts;
     private Instant agreementCancelLastAttemptAt;
+    private Long pendingPlanId;
+    private Instant pendingPlanRequestedAt;
     private Instant createdAt;
     private Instant updatedAt;
 
@@ -157,5 +159,21 @@ public class SubscriptionRow {
 
     public void setAgreementCancelLastAttemptAt(Instant agreementCancelLastAttemptAt) {
         this.agreementCancelLastAttemptAt = agreementCancelLastAttemptAt;
+    }
+
+    public Long getPendingPlanId() {
+        return pendingPlanId;
+    }
+
+    public void setPendingPlanId(Long pendingPlanId) {
+        this.pendingPlanId = pendingPlanId;
+    }
+
+    public Instant getPendingPlanRequestedAt() {
+        return pendingPlanRequestedAt;
+    }
+
+    public void setPendingPlanRequestedAt(Instant pendingPlanRequestedAt) {
+        this.pendingPlanRequestedAt = pendingPlanRequestedAt;
     }
 }

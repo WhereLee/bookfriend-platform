@@ -37,6 +37,9 @@ public interface PaymentOrderMapper {
 
     int closeOpenRenewals(@Param("userId") long userId, @Param("now") Instant now);
 
+    /** Oldest-significant open (CREATED/PAYING, unexpired) RENEWAL order of the reader, if any. */
+    PaymentOrderRow selectOpenRenewal(@Param("userId") long userId, @Param("now") Instant now);
+
     List<PaymentOrderRow> selectCreatedBefore(@Param("createdBefore") Instant createdBefore, @Param("limit") int limit);
 
     List<PaymentOrderRow> selectPayingForQuery(

@@ -71,6 +71,15 @@
     WHERE user_id = #{userId} AND purpose = 'RENEWAL' AND status = 'CREATED'
   </update>
 
+  <select id="selectOpenRenewal" resultType="com.bookfriend.gateway.payment.model.PaymentOrderRow">
+    SELECT <include refid="orderColumns"/>
+    FROM payment_orders
+    WHERE user_id = #{userId} AND purpose = 'RENEWAL'
+      AND status IN ('CREATED', 'PAYING') AND expire_at &gt; #{now}
+    ORDER BY id DESC
+    LIMIT 1
+  </select>
+
   <select id="selectCreatedBefore" resultType="com.bookfriend.gateway.payment.model.PaymentOrderRow">
     SELECT <include refid="orderColumns"/>
     FROM payment_orders

@@ -104,7 +104,8 @@ public class SubscriptionRenewalService {
                 subscriptionMapper.selectUpcomingForReminders(now, now.plus(days, ChronoUnit.DAYS), BATCH);
         int sent = 0;
         for (SubscriptionRow sub : upcoming) {
-            PlanRow plan = planMapper.selectById(sub.getPlanId());
+            // Quote the plan the next debit will actually charge (pending change included).
+            PlanRow plan = subscriptionService.effectiveRenewalPlan(sub);
             if (plan == null) {
                 continue;
             }
@@ -216,7 +217,7 @@ public class SubscriptionRenewalService {
             if (!subscription.isAutoRenew() || agreementNo == null || agreementNo.isBlank()) {
                 throw new ApiException(ErrorCode.CONFLICT, "该订阅未签约自动续费，无法代扣续费");
             }
-            PlanRow plan = planMapper.selectById(subscription.getPlanId());
+            PlanRow plan = subscriptionService.effectiveRenewalPlan(subscription);
             if (plan == null || !STATUS_ACTIVE.equals(plan.getStatus())) {
                 throw new ApiException(ErrorCode.CONFLICT, "套餐不存在或已下架");
             }
@@ -310,7 +311,7 @@ public class SubscriptionRenewalService {
                 || sub.getPeriodEnd().isAfter(now)) {
             return null;
         }
-        PlanRow plan = planMapper.selectById(sub.getPlanId());
+        PlanRow plan = subscriptionService.effectiveRenewalPlan(sub);
         if (plan == null || !STATUS_ACTIVE.equals(plan.getStatus())) {
             return new Decision(Action.EXPIRE, sub);
         }

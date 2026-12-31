@@ -31,15 +31,21 @@ public interface SubscriptionMapper {
 
     int advancePeriod(
             @Param("id") long id,
+            @Param("planId") long planId,
             @Param("periodStart") Instant periodStart,
             @Param("periodEnd") Instant periodEnd,
             @Param("now") Instant now);
 
     int reactivate(
             @Param("id") long id,
+            @Param("planId") long planId,
             @Param("periodStart") Instant periodStart,
             @Param("periodEnd") Instant periodEnd,
             @Param("now") Instant now);
+
+    int requestPlanChange(@Param("id") long id, @Param("planId") long planId, @Param("now") Instant now);
+
+    int clearPlanChange(@Param("id") long id, @Param("now") Instant now);
 
     int enterGrace(@Param("id") long id, @Param("graceUntil") Instant graceUntil, @Param("now") Instant now);
 
