@@ -101,6 +101,19 @@ public class ReaderTicketController {
         return AttachmentResponse.of(attachmentService.contentForReader(principal.userId(), ticketNo, attachmentId));
     }
 
+    @PostMapping("/{ticketNo}/satisfaction")
+    @Operation(summary = "评价已解决/已结案的工单（满意 1 / 不满意 0，仅一次）")
+    public SupportTicketService.TicketView rate(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable String ticketNo,
+            @Valid @RequestBody SatisfactionRequest request) {
+        return ticketService.rate(principal.userId(), ticketNo, request.satisfied(), request.note());
+    }
+
+    public record SatisfactionRequest(
+            @jakarta.validation.constraints.NotNull Boolean satisfied,
+            @Size(max = 500) String note) {}
+
     public record CreateTicketRequest(
             @NotBlank @Size(max = 16) String category,
             @NotBlank @Size(max = 120) String subject,

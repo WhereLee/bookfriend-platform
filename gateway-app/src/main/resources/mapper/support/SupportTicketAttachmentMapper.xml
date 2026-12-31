@@ -9,9 +9,10 @@
   <insert id="insert" parameterType="com.bookfriend.gateway.support.model.SupportTicketAttachmentRow"
           useGeneratedKeys="true" keyProperty="id">
     INSERT INTO support_ticket_attachments (ticket_id, uploader_role, uploader_id, file_name,
-                                            content_type, size_bytes, sha256, content, created_at)
+                                            content_type, size_bytes, sha256, content, storage,
+                                            storage_key, created_at)
     VALUES (#{ticketId}, #{uploaderRole}, #{uploaderId}, #{fileName}, #{contentType},
-            #{sizeBytes}, #{sha256}, #{content}, #{createdAt})
+            #{sizeBytes}, #{sha256}, #{content}, #{storage}, #{storageKey}, #{createdAt})
   </insert>
 
   <select id="listByTicket" resultType="com.bookfriend.gateway.support.model.SupportTicketAttachmentRow">
@@ -22,7 +23,13 @@
   </select>
 
   <select id="selectContent" resultType="com.bookfriend.gateway.support.model.SupportTicketAttachmentRow">
-    SELECT <include refid="metaColumns"/>, content
+    SELECT <include refid="metaColumns"/>, content, storage, storage_key
+    FROM support_ticket_attachments
+    WHERE ticket_id = #{ticketId} AND id = #{id}
+  </select>
+
+  <select id="selectMeta" resultType="com.bookfriend.gateway.support.model.SupportTicketAttachmentRow">
+    SELECT <include refid="metaColumns"/>, storage, storage_key
     FROM support_ticket_attachments
     WHERE ticket_id = #{ticketId} AND id = #{id}
   </select>

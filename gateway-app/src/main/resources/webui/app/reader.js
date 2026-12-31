@@ -650,6 +650,31 @@
       }
     }
 
+    var kbQuery = el('input', { placeholder: '建单前先搜知识库（如：重复扣费 怎么退款）' });
+    var kbBox = el('div', {});
+    async function searchKb() {
+      try {
+        var hits = await BF.api('GET', '/api/kb/articles?q=' + encodeURIComponent(kbQuery.value.trim()));
+        BF.clear(kbBox);
+        if (!hits.length) {
+          BF.append(kbBox, el('p', { className: 'muted', text: '知识库没有匹配文章，可以直接提交工单。' }));
+          return;
+        }
+        hits.forEach(function (hit) {
+          BF.append(kbBox, el('div', { className: 'kb-hit' },
+            el('strong', { text: hit.title }),
+            el('p', { className: 'muted', text: hit.bodyMd }),
+            el('div', { className: 'row' },
+              el('button', { className: 'secondary small', text: '有帮助（已解决）', on: { click: function () { BF.api('POST', '/api/kb/articles/' + hit.id + '/feedback', { helpful: true }).then(function () { BF.setStatus(status, '感谢反馈：已记录为有帮助', 'ok'); }).catch(function (error) { BF.setStatus(status, error.message, 'error'); }); } } }),
+              el('button', { className: 'secondary small', text: '没解决', on: { click: function () { BF.api('POST', '/api/kb/articles/' + hit.id + '/feedback', { helpful: false }).then(function () { BF.setStatus(status, '已记录：请继续提交工单', 'ok'); }).catch(function (error) { BF.setStatus(status, error.message, 'error'); }); } } })
+            )
+          ));
+        });
+      } catch (error) {
+        BF.setStatus(status, error.message, 'error');
+      }
+    }
+
     async function create() {
       var payload = {
         category: category.value,
@@ -695,6 +720,25 @@
         parts.push('解决截止 ' + BF.formatTime(ticket.resolveDueAt));
       }
       return parts.join(' · ');
+    }
+
+    function satisfactionBlock(ticket) {
+      if (ticket.status !== 'RESOLVED' && ticket.status !== 'CLOSED') return null;
+      if (ticket.satisfaction !== null && ticket.satisfaction !== undefined) {
+        return el('p', { className: 'muted', text: '我的评价：' + (ticket.satisfaction === 1 ? '满意' : '不满意') + (ticket.satisfactionNote ? ' · ' + ticket.satisfactionNote : '') });
+      }
+      var note = el('input', { placeholder: '评价说明（可选）' });
+      function rate(satisfied) {
+        BF.api('POST', '/api/me/tickets/' + encodeURIComponent(ticket.ticketNo) + '/satisfaction', { satisfied: satisfied, note: note.value.trim() })
+          .then(function () { BF.setStatus(status, '评价已提交', 'ok'); openDetail(ticket.ticketNo); })
+          .catch(function (error) { BF.setStatus(status, error.message, 'error'); });
+      }
+      return el('div', { className: 'row' },
+        el('span', { className: 'muted', text: '这次处理你满意吗？' }),
+        note,
+        el('button', { className: 'secondary small', text: '满意', on: { click: function () { rate(true); } } }),
+        el('button', { className: 'secondary small', text: '不满意', on: { click: function () { rate(false); } } })
+      );
     }
 
     function renderDetail(ticket) {
@@ -759,6 +803,8 @@
             + (ticket.requestId ? ' · 请求编号 ' + ticket.requestId : '')
             + (ticket.orderNo ? ' · 订单号 ' + ticket.orderNo : '') }),
           el('p', { className: 'muted', text: 'SLA：' + slaText(ticket) }),
+          el('p', { className: 'muted', text: ticket.assignedOpsId || ticket.staffName ? ('处理人：工作人员' + (ticket.staffName ? '（' + ticket.staffName + '）' : '')) : '处理人：待工作人员认领' }),
+          satisfactionBlock(ticket),
           ticket.resolution ? el('p', { className: 'muted', text: '处理结论 ' + (RESOLUTIONS[ticket.resolution] || ticket.resolution) + (ticket.resolutionNote ? ' · ' + ticket.resolutionNote : '') }) : null,
           ticket.refundNo ? el('p', { className: 'muted', text: '关联退款单 ' + ticket.refundNo }) : null,
           el('h3', { text: '证据附件' }),
@@ -780,6 +826,8 @@
       ),
       listBox,
       el('h3', { text: '提交新工单' }),
+      el('div', { className: 'row' }, kbQuery, el('button', { className: 'secondary small', text: '先搜知识库', on: { click: searchKb } })),
+      kbBox,
       el('div', { className: 'row' }, category, subject),
       el('div', { className: 'row' }, requestId, orderNo),
       description,

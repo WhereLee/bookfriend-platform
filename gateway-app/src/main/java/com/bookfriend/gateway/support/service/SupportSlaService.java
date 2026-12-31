@@ -54,11 +54,26 @@ public class SupportSlaService {
         Instant now = clock.instant();
         int firstResponse = 0;
         int resolve = 0;
+        int released = 0;
         List<SupportTicketRow> firstOverdue = ticketMapper.listFirstResponseOverdue(now, SCAN_BATCH);
         for (SupportTicketRow ticket : firstOverdue) {
             if (ticketMapper.markFirstResponseBreached(ticket.getId(), now) == 1) {
                 firstResponse++;
                 alert(KIND_FIRST_RESPONSE, ticket, ticket.getFirstResponseDueAt());
+                // An assigned ticket that breached first response without any reply goes back to
+                // the shared pool so another staff member can pick it up (staff never auto-answers).
+                if (ticket.getAssignedOpsId() != null
+                        && SupportTicketService.STATUS_IN_PROGRESS.equals(ticket.getStatus())
+                        && ticketMapper.releaseEscalated(ticket.getId(), now) == 1) {
+                    released++;
+                    metrics.supportSlaBreached("ESCALATED_RELEASE");
+                    log.warn(
+                            "assigned ticket released back to pool after first-response breach",
+                            StructuredArguments.kv("event", "support_ticket_escalated_release"),
+                            StructuredArguments.kv("outcome", "escalated"),
+                            StructuredArguments.kv("ticketNo", ticket.getTicketNo()),
+                            StructuredArguments.kv("previousAssignee", ticket.getAssignedOpsId()));
+                }
             }
         }
         List<SupportTicketRow> resolveOverdue = ticketMapper.listResolveOverdue(now, SCAN_BATCH);
@@ -68,7 +83,24 @@ public class SupportSlaService {
                 alert(KIND_RESOLVE, ticket, ticket.getResolveDueAt());
             }
         }
-        return new ScanResult(firstResponse, resolve);
+        return new ScanResult(firstResponse, resolve, released);
+    }
+
+    /** Auto-closes RESOLVED tickets the reader did not follow up within {@code auto-close-days}. */
+    @Transactional(rollbackFor = Exception.class)
+    public int autoCloseResolved() {
+        Instant now = clock.instant();
+        Instant cutoff = now.minusSeconds(supportProperties.getAutoCloseDays() * 86400L);
+        int closed = ticketMapper.closeResolvedBefore(cutoff, now);
+        if (closed > 0) {
+            log.info(
+                    "resolved tickets auto closed",
+                    StructuredArguments.kv("event", "support_ticket_auto_closed"),
+                    StructuredArguments.kv("outcome", "ok"),
+                    StructuredArguments.kv("closed", closed),
+                    StructuredArguments.kv("cutoff", cutoff.toString()));
+        }
+        return closed;
     }
 
     private void alert(String kind, SupportTicketRow ticket, Instant dueAt) {
@@ -89,5 +121,5 @@ public class SupportSlaService {
     }
 
     /** Number of tickets that newly breached each clock in one scan. */
-    public record ScanResult(int firstResponse, int resolve) {}
+    public record ScanResult(int firstResponse, int resolve, int released) {}
 }

@@ -7,7 +7,11 @@ import com.bookfriend.gateway.support.mapper.SupportTicketAttachmentMapper;
 import com.bookfriend.gateway.support.mapper.SupportTicketMapper;
 import com.bookfriend.gateway.support.model.SupportTicketAttachmentRow;
 import com.bookfriend.gateway.support.model.SupportTicketRow;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
@@ -31,6 +35,9 @@ public class SupportTicketAttachmentService {
 
     private static final Logger log = LoggerFactory.getLogger(SupportTicketAttachmentService.class);
     private static final int MAX_FILE_NAME = 120;
+    private static final String STORAGE_DB = "DB";
+    private static final String STORAGE_FILE = "FILE";
+    private static final String EICAR_MARKER = "EICAR-STANDARD-ANTIVIRUS-TEST-FILE";
     private static final Map<String, String> EXTENSIONS = Map.of(
             "image/png", "png",
             "image/jpeg", "jpg",
@@ -61,6 +68,28 @@ public class SupportTicketAttachmentService {
         if (ticket == null || ticket.getUserId() != userId) {
             throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
         }
+        return store(ticket, ticketNo, "READER", userId, rawFileName, rawContentType, content);
+    }
+
+    /** Ops may add evidence (e.g. ledger export) to a ticket that is not closed yet. */
+    @Transactional(rollbackFor = Exception.class)
+    public SupportTicketService.AttachmentMeta addAsOps(
+            long operatorId, String ticketNo, String rawFileName, String rawContentType, byte[] content) {
+        SupportTicketRow ticket = ticketMapper.selectByTicketNoForUpdate(ticketNo);
+        if (ticket == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
+        }
+        return store(ticket, ticketNo, "OPS", operatorId, rawFileName, rawContentType, content);
+    }
+
+    private SupportTicketService.AttachmentMeta store(
+            SupportTicketRow ticket,
+            String ticketNo,
+            String uploaderRole,
+            long uploaderId,
+            String rawFileName,
+            String rawContentType,
+            byte[] content) {
         if (SupportTicketService.STATUS_CLOSED.equals(ticket.getStatus())) {
             throw new ApiException(ErrorCode.CONFLICT, "工单已结案，不能继续上传附件");
         }
@@ -76,6 +105,9 @@ public class SupportTicketAttachmentService {
                     ErrorCode.INVALID_REQUEST,
                     "附件超过大小上限（" + (supportProperties.getMaxAttachmentBytes() / (1024 * 1024)) + " MB）");
         }
+        if (containsEicar(content)) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "附件未通过安全扫描（EICAR 测试特征）");
+        }
         if (!sniffMatches(contentType, content)) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "附件内容与声明的文件类型不符");
         }
@@ -85,15 +117,24 @@ public class SupportTicketAttachmentService {
                     ErrorCode.CONFLICT, "每个工单最多 " + supportProperties.getMaxAttachmentsPerTicket() + " 个附件");
         }
         Instant now = clock.instant();
+        String sha256 = sha256Hex(content);
+        boolean fileStorage = "file".equalsIgnoreCase(supportProperties.getAttachmentStorage());
         SupportTicketAttachmentRow row = new SupportTicketAttachmentRow();
         row.setTicketId(ticket.getId());
-        row.setUploaderRole("READER");
-        row.setUploaderId(userId);
+        row.setUploaderRole(uploaderRole);
+        row.setUploaderId(uploaderId);
         row.setFileName(sanitizeFileName(rawFileName, contentType));
         row.setContentType(contentType);
         row.setSizeBytes(content.length);
-        row.setSha256(sha256Hex(content));
-        row.setContent(content);
+        row.setSha256(sha256);
+        if (fileStorage) {
+            row.setStorage(STORAGE_FILE);
+            row.setStorageKey(sha256);
+            writeFile(sha256, content);
+        } else {
+            row.setStorage(STORAGE_DB);
+            row.setContent(content);
+        }
         row.setCreatedAt(now);
         attachmentMapper.insert(row);
         log.info(
@@ -102,10 +143,39 @@ public class SupportTicketAttachmentService {
                 StructuredArguments.kv("outcome", "ok"),
                 StructuredArguments.kv("ticketNo", ticketNo),
                 StructuredArguments.kv("attachmentId", row.getId()),
+                StructuredArguments.kv("uploaderRole", uploaderRole),
+                StructuredArguments.kv("storage", row.getStorage()),
                 StructuredArguments.kv("contentType", contentType),
                 StructuredArguments.kv("sizeBytes", content.length));
         return new SupportTicketService.AttachmentMeta(
-                row.getId(), row.getFileName(), contentType, content.length, "READER", now);
+                row.getId(), row.getFileName(), contentType, content.length, uploaderRole, now);
+    }
+
+    private void writeFile(String key, byte[] content) {
+        try {
+            Path dir = Path.of(supportProperties.getAttachmentDir());
+            Files.createDirectories(dir);
+            Files.write(dir.resolve(key), content, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+        } catch (IOException e) {
+            throw new IllegalStateException("failed to store attachment file", e);
+        }
+    }
+
+    private byte[] readFile(String key) {
+        if (key == null || !key.matches("^[a-f0-9]{64}$")) {
+            throw new IllegalStateException("invalid attachment storage key");
+        }
+        try {
+            return Files.readAllBytes(
+                    Path.of(supportProperties.getAttachmentDir()).resolve(key));
+        } catch (IOException e) {
+            throw new IllegalStateException("attachment file is missing", e);
+        }
+    }
+
+    private static boolean containsEicar(byte[] content) {
+        String text = new String(content, StandardCharsets.ISO_8859_1);
+        return text.contains(EICAR_MARKER);
     }
 
     public AttachmentContent contentForReader(long userId, String ticketNo, long attachmentId) {
@@ -129,8 +199,11 @@ public class SupportTicketAttachmentService {
         if (row == null) {
             throw new ApiException(ErrorCode.NOT_FOUND, "附件不存在");
         }
-        return new AttachmentContent(
-                row.getId(), row.getFileName(), row.getContentType(), row.getSizeBytes(), row.getContent());
+        byte[] content = STORAGE_FILE.equals(row.getStorage()) ? readFile(row.getStorageKey()) : row.getContent();
+        if (content == null) {
+            throw new IllegalStateException("attachment content is missing");
+        }
+        return new AttachmentContent(row.getId(), row.getFileName(), row.getContentType(), row.getSizeBytes(), content);
     }
 
     private static String normalizeContentType(String raw) {

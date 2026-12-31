@@ -1,0 +1,239 @@
+package com.bookfriend.gateway.support.service;
+
+import com.bookfriend.gateway.common.api.ApiException;
+import com.bookfriend.gateway.common.api.ErrorCode;
+import com.bookfriend.gateway.common.metrics.GatewayMetrics;
+import com.bookfriend.gateway.config.SupportAssistantProperties;
+import com.bookfriend.gateway.support.assistant.AssistantContext;
+import com.bookfriend.gateway.support.assistant.AssistantDraft;
+import com.bookfriend.gateway.support.assistant.AssistantStatus;
+import com.bookfriend.gateway.support.assistant.LlmTicketAssistant;
+import com.bookfriend.gateway.support.assistant.TemplateTicketAssistant;
+import com.bookfriend.gateway.support.mapper.AssistantRunMapper;
+import com.bookfriend.gateway.support.mapper.SupportTicketMapper;
+import com.bookfriend.gateway.support.model.AssistantRunRow;
+import com.bookfriend.gateway.support.model.SupportTicketMessageRow;
+import com.bookfriend.gateway.support.model.SupportTicketRow;
+import com.bookfriend.gateway.support.service.SupportEvidenceService.EvidencePack;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import net.logstash.logback.argument.StructuredArguments;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+/**
+ * Ops-only ticket assistant orchestration. Tries the LLM provider when configured; on any failure
+ * (timeout, HTTP error, malformed JSON, schema violation, disallowed action) falls back to the
+ * deterministic template and records the run as FALLBACK. Every generation is persisted in
+ * {@code assistant_runs} with the evidence refs it saw; a draft only reaches the reader when an
+ * operator adopts it through the normal reply endpoint (which then links the run id).
+ */
+@Service
+public class SupportAssistantService {
+
+    private static final Logger log = LoggerFactory.getLogger(SupportAssistantService.class);
+    public static final String KIND_SUMMARY = "SUMMARY";
+    public static final String KIND_DRAFT = "DRAFT";
+    public static final String KIND_ACTIONS = "ACTIONS";
+    public static final Set<String> KINDS = Set.of(KIND_SUMMARY, KIND_DRAFT, KIND_ACTIONS);
+    private static final int DEFAULT_RUN_LIMIT = 10;
+    private static final int MAX_RUN_LIMIT = 30;
+
+    private final SupportTicketMapper ticketMapper;
+    private final SupportEvidenceService evidenceService;
+    private final TemplateTicketAssistant templateAssistant;
+    private final LlmTicketAssistant llmAssistant;
+    private final SupportAssistantProperties properties;
+    private final AssistantRunMapper runMapper;
+    private final ObjectMapper objectMapper;
+    private final GatewayMetrics metrics;
+    private final Clock clock;
+
+    public SupportAssistantService(
+            SupportTicketMapper ticketMapper,
+            SupportEvidenceService evidenceService,
+            TemplateTicketAssistant templateAssistant,
+            LlmTicketAssistant llmAssistant,
+            SupportAssistantProperties properties,
+            AssistantRunMapper runMapper,
+            ObjectMapper objectMapper,
+            GatewayMetrics metrics,
+            Clock clock) {
+        this.ticketMapper = ticketMapper;
+        this.evidenceService = evidenceService;
+        this.templateAssistant = templateAssistant;
+        this.llmAssistant = llmAssistant;
+        this.properties = properties;
+        this.runMapper = runMapper;
+        this.objectMapper = objectMapper;
+        this.metrics = metrics;
+        this.clock = clock;
+    }
+
+    public AssistantStatus status() {
+        boolean llmConfigured = llmAssistant.configured();
+        boolean templateOnly = "template".equalsIgnoreCase(properties.getProvider()) || !llmConfigured;
+        return new AssistantStatus(
+                templateOnly ? "template" : "llm",
+                llmConfigured,
+                !llmConfigured,
+                llmConfigured ? properties.getModel() : null,
+                llmConfigured ? null : "未配置模型，已使用确定性模板（template provider）");
+    }
+
+    public AssistantResult generate(long operatorId, String ticketNo, String rawKind) {
+        String kind = rawKind == null ? "" : rawKind.trim().toUpperCase(Locale.ROOT);
+        if (!KINDS.contains(kind)) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "助手类型需为 SUMMARY / DRAFT / ACTIONS");
+        }
+        SupportTicketRow ticket = ticketMapper.selectByTicketNo(ticketNo);
+        if (ticket == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
+        }
+        if (SupportTicketService.STATUS_CLOSED.equals(ticket.getStatus())) {
+            throw new ApiException(ErrorCode.CONFLICT, "工单已结案，无需再生成助手建议");
+        }
+        EvidencePack pack = evidenceService.build(ticket);
+        List<String> thread = new ArrayList<>();
+        for (SupportTicketMessageRow message : ticketMapper.listMessages(ticket.getId())) {
+            thread.add(("OPS".equals(message.getAuthorRole()) ? "工作人员：" : "读者：") + message.getBody());
+        }
+        AssistantContext context = new AssistantContext(
+                ticket.getTicketNo(),
+                ticket.getCategory(),
+                ticket.getPriority(),
+                ticket.getStatus(),
+                ticket.getSubject(),
+                ticket.getRequestId(),
+                ticket.getOrderNo(),
+                ticket.getResolution(),
+                thread,
+                pack);
+
+        long startedNanos = System.nanoTime();
+        String provider = "TEMPLATE";
+        String model = null;
+        boolean degraded = true;
+        String status = "OK";
+        AssistantDraft draft = null;
+        String configured = properties.getProvider() == null
+                ? "auto"
+                : properties.getProvider().trim().toLowerCase(Locale.ROOT);
+        boolean useLlm = !"template".equals(configured) && llmAssistant.configured();
+        if (useLlm) {
+            try {
+                draft = llmAssistant.generate(kind, context);
+                provider = "LLM";
+                model = properties.getModel();
+                degraded = false;
+            } catch (RuntimeException e) {
+                status = "FALLBACK";
+                log.warn(
+                        "assistant llm failed; falling back to template",
+                        StructuredArguments.kv("event", "support_assistant_fallback"),
+                        StructuredArguments.kv("outcome", "degraded"),
+                        StructuredArguments.kv("ticketNo", ticketNo),
+                        StructuredArguments.kv("kind", kind),
+                        StructuredArguments.kv("reason", e.getMessage()));
+            }
+        } else if ("llm".equals(configured)) {
+            status = "FALLBACK";
+        }
+        if (draft == null) {
+            draft = templateAssistant.generate(kind, context);
+        }
+        int latencyMs = (int) Math.min(Integer.MAX_VALUE, (System.nanoTime() - startedNanos) / 1_000_000L);
+        Instant now = clock.instant();
+        AssistantRunRow run = new AssistantRunRow();
+        run.setTicketId(ticket.getId());
+        run.setKind(kind);
+        run.setProvider(provider);
+        run.setModel(model);
+        run.setDegraded(degraded);
+        run.setStatus(status);
+        run.setLatencyMs(latencyMs);
+        run.setCreatedBy(operatorId);
+        run.setCreatedAt(now);
+        try {
+            run.setEvidenceRefs(objectMapper.writeValueAsString(pack.evidenceRefs()));
+            run.setOutputJson(objectMapper.writeValueAsString(draft));
+        } catch (Exception e) {
+            throw new IllegalStateException("failed to serialize assistant output", e);
+        }
+        runMapper.insert(run);
+        metrics.supportAssistant(provider, status);
+        log.info(
+                "support assistant run",
+                StructuredArguments.kv("event", "support_assistant_run"),
+                StructuredArguments.kv("outcome", status.toLowerCase(Locale.ROOT)),
+                StructuredArguments.kv("ticketNo", ticketNo),
+                StructuredArguments.kv("kind", kind),
+                StructuredArguments.kv("provider", provider),
+                StructuredArguments.kv("runId", run.getId()),
+                StructuredArguments.kv("latencyMs", latencyMs));
+        return new AssistantResult(
+                run.getId(),
+                kind,
+                provider,
+                model,
+                degraded,
+                status,
+                draft.text(),
+                draft.actions(),
+                pack.evidenceRefs(),
+                latencyMs,
+                now);
+    }
+
+    public List<AssistantRunView> runs(String ticketNo, Integer limit) {
+        SupportTicketRow ticket = ticketMapper.selectByTicketNo(ticketNo);
+        if (ticket == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
+        }
+        int size = limit == null || limit <= 0 ? DEFAULT_RUN_LIMIT : Math.min(limit, MAX_RUN_LIMIT);
+        return runMapper.listByTicket(ticket.getId(), size).stream()
+                .map(row -> new AssistantRunView(
+                        row.getId(),
+                        row.getKind(),
+                        row.getProvider(),
+                        row.getModel(),
+                        Boolean.TRUE.equals(row.getDegraded()),
+                        row.getStatus(),
+                        row.getLatencyMs(),
+                        row.getOutputJson(),
+                        row.getCreatedAt()))
+                .toList();
+    }
+
+    /** One generation result returned to the ops console (never auto-sent). */
+    public record AssistantResult(
+            long runId,
+            String kind,
+            String provider,
+            String model,
+            boolean degraded,
+            String status,
+            String text,
+            List<String> actions,
+            List<String> evidenceRefs,
+            int latencyMs,
+            Instant createdAt) {}
+
+    /** History row for the ops console. */
+    public record AssistantRunView(
+            long id,
+            String kind,
+            String provider,
+            String model,
+            boolean degraded,
+            String status,
+            Integer latencyMs,
+            String outputJson,
+            Instant createdAt) {}
+}

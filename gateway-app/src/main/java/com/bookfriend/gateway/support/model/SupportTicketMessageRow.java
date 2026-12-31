@@ -59,4 +59,14 @@ public class SupportTicketMessageRow {
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
     }
+
+    private Long assistantRunId;
+
+    public Long getAssistantRunId() {
+        return assistantRunId;
+    }
+
+    public void setAssistantRunId(Long assistantRunId) {
+        this.assistantRunId = assistantRunId;
+    }
 }

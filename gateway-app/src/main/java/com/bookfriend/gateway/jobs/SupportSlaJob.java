@@ -29,14 +29,17 @@ public class SupportSlaJob {
     public void run() {
         try {
             SupportSlaService.ScanResult result = slaService.scan();
-            if (result.firstResponse() > 0 || result.resolve() > 0) {
+            int autoClosed = slaService.autoCloseResolved();
+            if (result.firstResponse() > 0 || result.resolve() > 0 || result.released() > 0 || autoClosed > 0) {
                 log.info(
                         "support sla job finished",
                         StructuredArguments.kv("event", "job_finished"),
                         StructuredArguments.kv("outcome", "ok"),
                         StructuredArguments.kv("job", "support_sla"),
                         StructuredArguments.kv("firstResponse", result.firstResponse()),
-                        StructuredArguments.kv("resolve", result.resolve()));
+                        StructuredArguments.kv("resolve", result.resolve()),
+                        StructuredArguments.kv("released", result.released()),
+                        StructuredArguments.kv("autoClosed", autoClosed));
             }
         } catch (RuntimeException e) {
             log.error(

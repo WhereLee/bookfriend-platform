@@ -175,8 +175,15 @@ class OpsPlatformContractIntegrationTest {
                 .doesNotContain("eval(")
                 .contains("/api/ops/tickets")
                 .contains("/api/ops/outbound-messages")
+                .contains("/api/ops/staff")
+                .contains("/api/ops/kb/articles")
+                .contains("/api/ops/support/metrics")
                 .contains("/refund")
-                .contains("/attachments/");
+                .contains("/attachments/")
+                .contains("/assign")
+                .contains("/retriage")
+                .contains("/evidence")
+                .contains("/assistant");
         HttpResponse<String> readerJs = get(port, "/app/reader.js", null, null);
         assertThat(readerJs.statusCode()).isEqualTo(200);
         assertThat(readerJs.body())
@@ -184,6 +191,8 @@ class OpsPlatformContractIntegrationTest {
                 .doesNotContain("eval(")
                 .contains("/api/me/tickets")
                 .contains("/attachments")
+                .contains("/api/kb/articles")
+                .contains("/satisfaction")
                 .contains("我的工单");
         HttpResponse<String> css = get(port, "/app/app.css", null, null);
         assertThat(css.statusCode()).isEqualTo(200);
@@ -246,7 +255,24 @@ class OpsPlatformContractIntegrationTest {
                 "/api/ops/tickets/{ticketNo}/resolve",
                 "/api/ops/tickets/{ticketNo}/close",
                 "/api/ops/tickets/{ticketNo}/attachments/{attachmentId}",
+                "/api/ops/tickets/{ticketNo}/attachments",
                 "/api/ops/tickets/{ticketNo}/refund",
+                "/api/ops/tickets/{ticketNo}/assign",
+                "/api/ops/tickets/{ticketNo}/auto-assign",
+                "/api/ops/tickets/{ticketNo}/release",
+                "/api/ops/tickets/{ticketNo}/retriage",
+                "/api/ops/tickets/{ticketNo}/evidence",
+                "/api/ops/tickets/{ticketNo}/assistant",
+                "/api/ops/tickets/{ticketNo}/assistant/runs",
+                "/api/ops/staff",
+                "/api/ops/staff/suggest",
+                "/api/ops/support/metrics",
+                "/api/ops/support/assistant/status",
+                "/api/ops/kb/articles",
+                "/api/ops/kb/articles/{id}",
+                "/api/kb/articles",
+                "/api/kb/articles/{id}/feedback",
+                "/api/me/tickets/{ticketNo}/satisfaction",
                 "/v1/chat/completions",
                 "/v1/models",
                 "/api/webhooks/payment/virtualpay")) {

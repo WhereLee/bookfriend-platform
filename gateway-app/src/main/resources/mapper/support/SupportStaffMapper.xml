@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.support.mapper.SupportStaffMapper">
+
+  <sql id="cols">
+    id, user_id, display_name, categories, max_open, on_duty, created_at, updated_at
+  </sql>
+
+  <insert id="upsert" parameterType="com.bookfriend.gateway.support.model.SupportStaffRow">
+    INSERT INTO support_staff (user_id, display_name, categories, max_open, on_duty, created_at, updated_at)
+    VALUES (#{userId}, #{displayName}, #{categories}, #{maxOpen}, #{onDuty}, #{createdAt}, #{updatedAt})
+    ON DUPLICATE KEY UPDATE display_name = VALUES(display_name), categories = VALUES(categories),
+                            max_open = VALUES(max_open), on_duty = VALUES(on_duty),
+                            updated_at = VALUES(updated_at)
+  </insert>
+
+  <select id="selectById" resultType="com.bookfriend.gateway.support.model.SupportStaffRow">
+    SELECT <include refid="cols"/> FROM support_staff WHERE id = #{id}
+  </select>
+
+  <select id="selectByUserId" resultType="com.bookfriend.gateway.support.model.SupportStaffRow">
+    SELECT <include refid="cols"/> FROM support_staff WHERE user_id = #{userId}
+  </select>
+
+  <select id="listAll" resultType="com.bookfriend.gateway.support.model.SupportStaffRow">
+    SELECT <include refid="cols"/> FROM support_staff ORDER BY id ASC
+  </select>
+
+  <select id="selectOpenLoads" resultType="com.bookfriend.gateway.support.model.StaffLoadRow">
+    SELECT assigned_ops_id AS opsId, COUNT(*) AS openCount
+    FROM support_tickets
+    WHERE status IN ('OPEN', 'IN_PROGRESS') AND assigned_ops_id IS NOT NULL
+    GROUP BY assigned_ops_id
+  </select>
+
+</mapper>

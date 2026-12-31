@@ -9,6 +9,13 @@ public final class DbCleanup {
 
     public static void deleteUser(JdbcTemplate jdbc, long userId) {
         jdbc.update("DELETE FROM idempotency_keys WHERE user_id = ?", userId);
+        jdbc.update("DELETE FROM support_staff WHERE user_id = ?", userId);
+        jdbc.update("DELETE FROM kb_articles WHERE created_by = ?", userId);
+        jdbc.update(
+                "DELETE FROM assistant_runs WHERE ticket_id IN "
+                        + "(SELECT id FROM (SELECT id FROM support_tickets WHERE user_id = ?) tickets_to_delete)",
+                userId);
+        jdbc.update("DELETE FROM assistant_runs WHERE created_by = ?", userId);
         jdbc.update("DELETE FROM chat_requests WHERE user_id = ?", userId);
         jdbc.update("DELETE FROM notifications WHERE user_id = ?", userId);
         jdbc.update(

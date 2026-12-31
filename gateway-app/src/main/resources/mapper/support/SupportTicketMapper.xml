@@ -6,32 +6,39 @@
     t.id, t.ticket_no, t.user_id, t.category, t.subject, t.request_id, t.order_no, t.status,
     t.resolution, t.resolution_note, t.assigned_ops_id, t.created_at, t.updated_at,
     t.resolved_at, t.closed_at, t.first_response_due_at, t.resolve_due_at, t.first_responded_at,
-    t.first_response_breached_at, t.resolve_breached_at, t.refund_no
+    t.first_response_breached_at, t.resolve_breached_at, t.refund_no,
+    t.priority, t.priority_source, t.tags, t.triage_rule, t.possible_duplicate_of, t.escalated_at,
+    t.assigned_at, t.reopen_count, t.satisfaction, t.satisfaction_note, t.rated_at,
+    st.display_name AS staff_name
   </sql>
 
   <insert id="insertTicket" parameterType="com.bookfriend.gateway.support.model.SupportTicketRow"
           useGeneratedKeys="true" keyProperty="id">
     INSERT INTO support_tickets (ticket_no, user_id, category, subject, request_id, order_no,
-                                 status, created_at, updated_at, first_response_due_at, resolve_due_at)
+                                 status, created_at, updated_at, first_response_due_at, resolve_due_at,
+                                 priority, priority_source, tags, triage_rule, possible_duplicate_of)
     VALUES (#{ticketNo}, #{userId}, #{category}, #{subject}, #{requestId}, #{orderNo},
-            #{status}, #{createdAt}, #{updatedAt}, #{firstResponseDueAt}, #{resolveDueAt})
+            #{status}, #{createdAt}, #{updatedAt}, #{firstResponseDueAt}, #{resolveDueAt},
+            #{priority}, #{prioritySource}, #{tags}, #{triageRule}, #{possibleDuplicateOf})
   </insert>
 
   <insert id="insertMessage" parameterType="com.bookfriend.gateway.support.model.SupportTicketMessageRow"
           useGeneratedKeys="true" keyProperty="id">
-    INSERT INTO support_ticket_messages (ticket_id, author_role, author_id, body, created_at)
-    VALUES (#{ticketId}, #{authorRole}, #{authorId}, #{body}, #{createdAt})
+    INSERT INTO support_ticket_messages (ticket_id, author_role, author_id, body, created_at, assistant_run_id)
+    VALUES (#{ticketId}, #{authorRole}, #{authorId}, #{body}, #{createdAt}, #{assistantRunId})
   </insert>
 
   <select id="selectByTicketNo" resultType="com.bookfriend.gateway.support.model.SupportTicketRow">
     SELECT <include refid="ticketColumns"/>
     FROM support_tickets t
+    LEFT JOIN support_staff st ON st.user_id = t.assigned_ops_id
     WHERE t.ticket_no = #{ticketNo}
   </select>
 
   <select id="selectByTicketNoForUpdate" resultType="com.bookfriend.gateway.support.model.SupportTicketRow">
     SELECT <include refid="ticketColumns"/>
     FROM support_tickets t
+    LEFT JOIN support_staff st ON st.user_id = t.assigned_ops_id
     WHERE t.ticket_no = #{ticketNo}
     FOR UPDATE
   </select>
@@ -39,6 +46,7 @@
   <select id="listByUser" resultType="com.bookfriend.gateway.support.model.SupportTicketRow">
     SELECT <include refid="ticketColumns"/>
     FROM support_tickets t
+    LEFT JOIN support_staff st ON st.user_id = t.assigned_ops_id
     WHERE t.user_id = #{userId}
       <if test="beforeId != null">AND t.id &lt; #{beforeId}</if>
     ORDER BY t.id DESC
@@ -49,6 +57,7 @@
     SELECT <include refid="ticketColumns"/>, u.email AS user_email
     FROM support_tickets t
     JOIN users u ON u.id = t.user_id
+    LEFT JOIN support_staff st ON st.user_id = t.assigned_ops_id
     <where>
       <if test="status != null and status != ''">AND t.status = #{status}</if>
       <if test="beforeId != null">AND t.id &lt; #{beforeId}</if>
@@ -58,7 +67,7 @@
   </select>
 
   <select id="listMessages" resultType="com.bookfriend.gateway.support.model.SupportTicketMessageRow">
-    SELECT id, ticket_id, author_role, author_id, body, created_at
+    SELECT id, ticket_id, author_role, author_id, body, created_at, assistant_run_id
     FROM support_ticket_messages
     WHERE ticket_id = #{ticketId}
     ORDER BY id ASC
@@ -71,14 +80,14 @@
 
   <update id="claimOpen">
     UPDATE support_tickets
-    SET assigned_ops_id = #{opsId}, status = 'IN_PROGRESS', updated_at = #{now}
+    SET assigned_ops_id = #{opsId}, status = 'IN_PROGRESS', assigned_at = #{now}, updated_at = #{now}
     WHERE id = #{id} AND status = 'OPEN' AND assigned_ops_id IS NULL
   </update>
 
   <update id="assignOpsIfUnassigned">
     UPDATE support_tickets
     SET assigned_ops_id = #{opsId}, status = CASE WHEN status = 'OPEN' THEN 'IN_PROGRESS' ELSE status END,
-        updated_at = #{now}
+        assigned_at = COALESCE(assigned_at, #{now}), updated_at = #{now}
     WHERE id = #{id} AND assigned_ops_id IS NULL AND status IN ('OPEN', 'IN_PROGRESS')
   </update>
 
@@ -99,7 +108,7 @@
   <update id="reopenResolved">
     UPDATE support_tickets
     SET status = #{status}, resolution = NULL, resolution_note = NULL, resolved_at = NULL,
-        closed_at = NULL, updated_at = #{now}
+        closed_at = NULL, reopen_count = reopen_count + 1, updated_at = #{now}
     WHERE id = #{id} AND status = 'RESOLVED'
   </update>
 
@@ -122,6 +131,7 @@
   <select id="listFirstResponseOverdue" resultType="com.bookfriend.gateway.support.model.SupportTicketRow">
     SELECT <include refid="ticketColumns"/>
     FROM support_tickets t
+    LEFT JOIN support_staff st ON st.user_id = t.assigned_ops_id
     WHERE t.status IN ('OPEN', 'IN_PROGRESS')
       AND t.first_responded_at IS NULL
       AND t.first_response_breached_at IS NULL
@@ -134,6 +144,7 @@
   <select id="listResolveOverdue" resultType="com.bookfriend.gateway.support.model.SupportTicketRow">
     SELECT <include refid="ticketColumns"/>
     FROM support_tickets t
+    LEFT JOIN support_staff st ON st.user_id = t.assigned_ops_id
     WHERE t.status IN ('OPEN', 'IN_PROGRESS')
       AND t.resolve_breached_at IS NULL
       AND t.resolve_due_at IS NOT NULL
@@ -144,14 +155,91 @@
 
   <update id="markFirstResponseBreached">
     UPDATE support_tickets
-    SET first_response_breached_at = #{now}
+    SET first_response_breached_at = #{now}, escalated_at = COALESCE(escalated_at, #{now})
     WHERE id = #{id} AND first_response_breached_at IS NULL AND first_responded_at IS NULL
   </update>
 
   <update id="markResolveBreached">
     UPDATE support_tickets
-    SET resolve_breached_at = #{now}
+    SET resolve_breached_at = #{now}, escalated_at = COALESCE(escalated_at, #{now})
     WHERE id = #{id} AND resolve_breached_at IS NULL AND status IN ('OPEN', 'IN_PROGRESS')
   </update>
+
+  <update id="setMessageAssistantRun">
+    UPDATE support_ticket_messages SET assistant_run_id = #{assistantRunId} WHERE id = #{id}
+  </update>
+
+
+  <update id="assign">
+    UPDATE support_tickets
+    SET assigned_ops_id = #{opsId}, status = 'IN_PROGRESS', assigned_at = #{now}, updated_at = #{now}
+    WHERE id = #{id} AND status IN ('OPEN', 'IN_PROGRESS')
+  </update>
+
+  <update id="release">
+    UPDATE support_tickets
+    SET assigned_ops_id = NULL, status = 'OPEN', assigned_at = NULL, updated_at = #{now}
+    WHERE id = #{id} AND status = 'IN_PROGRESS' AND assigned_ops_id IS NOT NULL
+  </update>
+
+  <update id="releaseEscalated">
+    UPDATE support_tickets
+    SET assigned_ops_id = NULL, status = 'OPEN', assigned_at = NULL,
+        escalated_at = COALESCE(escalated_at, #{now}), updated_at = #{now}
+    WHERE id = #{id} AND status = 'IN_PROGRESS' AND assigned_ops_id IS NOT NULL
+      AND first_responded_at IS NULL
+  </update>
+
+  <update id="updateTriageByOps">
+    UPDATE support_tickets
+    SET category = #{category}, priority = #{priority}, tags = #{tags}, priority_source = 'OPS',
+        updated_at = #{now}
+    WHERE id = #{id}
+  </update>
+
+  <update id="rate">
+    UPDATE support_tickets
+    SET satisfaction = #{satisfaction}, satisfaction_note = #{note}, rated_at = #{now}, updated_at = #{now}
+    WHERE id = #{id} AND satisfaction IS NULL AND status IN ('RESOLVED', 'CLOSED')
+  </update>
+
+  <update id="closeResolvedBefore">
+    UPDATE support_tickets
+    SET status = 'CLOSED', closed_at = #{now}, updated_at = #{now}
+    WHERE status = 'RESOLVED' AND resolved_at IS NOT NULL AND resolved_at &lt; #{cutoff}
+  </update>
+
+  <select id="selectMetrics" resultType="com.bookfriend.gateway.support.model.SupportMetricsRow">
+    SELECT
+      COALESCE(SUM(CASE WHEN status IN ('OPEN', 'IN_PROGRESS') THEN 1 ELSE 0 END), 0) AS open_count,
+      COALESCE(SUM(CASE WHEN status = 'OPEN' AND assigned_ops_id IS NULL THEN 1 ELSE 0 END), 0) AS unclaimed_count,
+      COALESCE(SUM(CASE WHEN status IN ('OPEN', 'IN_PROGRESS') AND first_response_breached_at IS NOT NULL
+                         AND first_responded_at IS NULL THEN 1 ELSE 0 END), 0) AS unclaimed_overdue,
+      COALESCE(SUM(CASE WHEN first_responded_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS responded_count,
+      COALESCE(SUM(CASE WHEN first_responded_at IS NOT NULL AND first_response_breached_at IS NULL THEN 1 ELSE 0 END), 0) AS first_response_met,
+      COALESCE(SUM(CASE WHEN resolved_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS resolved_count,
+      COALESCE(SUM(CASE WHEN resolved_at IS NOT NULL AND resolve_breached_at IS NULL THEN 1 ELSE 0 END), 0) AS resolve_met,
+      COALESCE(SUM(CASE WHEN reopen_count > 0 THEN 1 ELSE 0 END), 0) AS reopened_count,
+      COALESCE(SUM(CASE WHEN satisfaction = 1 THEN 1 ELSE 0 END), 0) AS satisfied_count,
+      COALESCE(SUM(CASE WHEN satisfaction = 0 THEN 1 ELSE 0 END), 0) AS unsatisfied_count,
+      COALESCE(SUM(CASE WHEN satisfaction IS NOT NULL THEN 1 ELSE 0 END), 0) AS rated_count
+    FROM support_tickets
+  </select>
+
+  <select id="selectFirstResponseSeconds" resultType="java.lang.Long">
+    SELECT TIMESTAMPDIFF(SECOND, created_at, first_responded_at)
+    FROM support_tickets
+    WHERE first_responded_at IS NOT NULL
+    ORDER BY id DESC
+    LIMIT 500
+  </select>
+
+  <select id="selectResolveSeconds" resultType="java.lang.Long">
+    SELECT TIMESTAMPDIFF(SECOND, created_at, resolved_at)
+    FROM support_tickets
+    WHERE resolved_at IS NOT NULL
+    ORDER BY id DESC
+    LIMIT 500
+  </select>
 
 </mapper>

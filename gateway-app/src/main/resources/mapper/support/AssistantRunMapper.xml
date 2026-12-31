@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.support.mapper.AssistantRunMapper">
+
+  <insert id="insert" parameterType="com.bookfriend.gateway.support.model.AssistantRunRow"
+          useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO assistant_runs (ticket_id, kind, provider, model, degraded, evidence_refs, output_json,
+                                status, latency_ms, created_by, created_at)
+    VALUES (#{ticketId}, #{kind}, #{provider}, #{model}, #{degraded}, #{evidenceRefs}, #{outputJson},
+            #{status}, #{latencyMs}, #{createdBy}, #{createdAt})
+  </insert>
+
+  <select id="selectById" resultType="com.bookfriend.gateway.support.model.AssistantRunRow">
+    SELECT id, ticket_id, kind, provider, model, degraded, evidence_refs, output_json, status,
+           latency_ms, created_by, created_at
+    FROM assistant_runs WHERE id = #{id}
+  </select>
+
+  <select id="listByTicket" resultType="com.bookfriend.gateway.support.model.AssistantRunRow">
+    SELECT id, ticket_id, kind, provider, model, degraded, evidence_refs, output_json, status,
+           latency_ms, created_by, created_at
+    FROM assistant_runs WHERE ticket_id = #{ticketId} ORDER BY id DESC LIMIT #{limit}
+  </select>
+
+</mapper>

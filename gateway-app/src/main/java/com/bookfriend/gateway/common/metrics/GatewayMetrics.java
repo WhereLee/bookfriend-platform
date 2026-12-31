@@ -111,6 +111,23 @@ public class GatewayMetrics {
                 .increment();
     }
 
+    public void supportKb(String outcome) {
+        Counter.builder("bf.gateway.support.kb")
+                .description("Knowledge-base search/feedback outcomes")
+                .tag("outcome", safe(outcome))
+                .register(registry)
+                .increment();
+    }
+
+    public void supportAssistant(String provider, String status) {
+        Counter.builder("bf.gateway.support.assistant")
+                .description("Ticket assistant generations by provider and status")
+                .tag("provider", safe(provider))
+                .tag("status", safe(status))
+                .register(registry)
+                .increment();
+    }
+
     public void supportSlaBreached(String kind) {
         Counter.builder("bf.gateway.support.sla.breached")
                 .description("Support tickets that breached an SLA clock, by kind")

@@ -568,6 +568,8 @@
     }
     function renderDetail(ticket) {
       BF.clear(detailBox);
+      var base = '/api/ops/tickets/' + encodeURIComponent(ticket.ticketNo);
+      var adoptedRunId = null;
       var thread = el('ul', { className: 'ticket-thread' },
         (ticket.messages || []).map(function (message) {
           return el('li', {},
@@ -622,7 +624,7 @@
           el('button', {
             className: 'secondary small',
             text: '回复',
-            on: { click: function () { act('POST', '/api/ops/tickets/' + encodeURIComponent(ticket.ticketNo) + '/messages', { body: replyInput.value }, '已回复并通知读者'); } }
+            on: { click: function () { act('POST', base + '/messages', { body: replyInput.value, assistantRunId: adoptedRunId }, '已回复并通知读者'); } }
           }),
           resolution,
           noteInput,
@@ -652,8 +654,69 @@
         BF.append(actions, el('button', {
           className: 'secondary small',
           text: '结案',
-          on: { click: function () { act('POST', '/api/ops/tickets/' + encodeURIComponent(ticket.ticketNo) + '/close', {}, '已结案'); } }
+          on: { click: function () { act('POST', base + '/close', {}, '已结案'); } }
         }));
+      }
+      var intel = el('div', { className: 'ticket-intel' });
+      var prioritySelect = el('select', {},
+        ['P1', 'P2', 'P3'].map(function (p) { return el('option', { value: p, text: p }); }));
+      prioritySelect.value = ticket.priority || 'P2';
+      var tagsInput = el('input', { value: (ticket.tags || []).join(','), placeholder: '标签（逗号分隔）' });
+      BF.append(intel, el('p', { className: 'muted', text: '分诊：' + (ticket.priority || '-') + ' / ' + (ticket.prioritySource || 'RULE')
+        + (ticket.triageRule ? ' / 规则 ' + ticket.triageRule : '')
+        + (ticket.possibleDuplicateOf ? ' · 疑似重复：' + ticket.possibleDuplicateOf : '')
+        + (ticket.escalatedAt ? ' · 已升级 ' + BF.formatTime(ticket.escalatedAt) : '') }));
+      if (ticket.status !== 'CLOSED') {
+        BF.append(intel, el('div', { className: 'row' }, prioritySelect, tagsInput,
+          el('button', { className: 'secondary small', text: '改写分诊', on: { click: function () { act('POST', base + '/retriage', { priority: prioritySelect.value, tags: tagsInput.value }, '分诊已更新（priority_source=OPS）'); } } })));
+      }
+      if (ticket.status === 'OPEN' || ticket.status === 'IN_PROGRESS') {
+        var staffSelect = el('select', {});
+        BF.api('GET', '/api/ops/staff').then(function (list) {
+          list.forEach(function (staff) {
+            staffSelect.appendChild(el('option', { value: staff.id, text: staff.displayName + '（' + staff.openCount + '/' + staff.maxOpen + (staff.onDuty ? '' : '，未值班') + '）' }));
+          });
+        }).catch(function () { /* suggestions stay empty; manual id entry not needed */ });
+        BF.append(intel, el('div', { className: 'row' },
+          el('span', { className: 'muted', text: ticket.assignedOpsId ? ('已派发：' + (ticket.staffName || '工作人员')) : '未派发（共享队列，工作人员可认领）' }),
+          staffSelect,
+          el('button', { className: 'secondary small', text: '派发给所选工作人员', on: { click: function () { if (!staffSelect.value) { BF.setStatus(status, '请先选择工作人员', 'error'); return; } act('POST', base + '/assign', { staffId: Number(staffSelect.value) }, '已派发并通知队列'); } } }),
+          el('button', { className: 'secondary small', text: '自动派发', on: { click: function () { act('POST', base + '/auto-assign', {}, '已自动派发给最合适的工作人员'); } } }),
+          ticket.assignedOpsId ? el('button', { className: 'secondary small', text: '退回待办池', on: { click: function () { act('POST', base + '/release', {}, '已退回待办池'); } } }) : null
+        ));
+      }
+      var evidenceBox = el('div', {});
+      BF.append(intel, el('div', { className: 'row' },
+        el('button', { className: 'secondary small', text: '查看证据包', on: { click: function () { BF.api('GET', base + '/evidence').then(function (data) { BF.clear(evidenceBox); BF.append(evidenceBox, el('pre', { className: 'mono evidence', text: JSON.stringify(data, null, 2) })); }).catch(function (error) { BF.setStatus(status, error.message, 'error'); }); } } }),
+        el('span', { className: 'muted', text: '只读：订单 / 请求 / 订阅 / 钱包 / 对账差异 / 历史工单' })
+      ), evidenceBox);
+      var assistantBox = el('div', {});
+      function runAssistant(kind) {
+        BF.api('POST', base + '/assistant', { kind: kind }).then(function (result) {
+          BF.clear(assistantBox);
+          if (kind === 'ACTIONS') {
+            BF.append(assistantBox, el('p', { className: 'muted', text: '建议动作（仅供人工参考，不会自动执行）：' + (result.actions || []).join(' / ') }));
+            return;
+          }
+          BF.append(assistantBox,
+            el('p', { className: 'muted', text: (kind === 'SUMMARY' ? '助手摘要' : '助手草稿') + ' · ' + result.provider + (result.degraded ? '（降级：模板）' : '') + ' · ' + result.status }),
+            el('p', { text: result.text }));
+          if (kind === 'DRAFT') {
+            BF.append(assistantBox, el('button', { className: 'secondary small', text: '采用草稿（填入回复框）', on: { click: function () { replyInput.value = result.text; adoptedRunId = result.runId; BF.setStatus(status, '草稿已填入回复框；点「回复」发送并记录 assistantRunId', 'ok'); } } }));
+          }
+        }).catch(function (error) { BF.setStatus(status, error.message, 'error'); });
+      }
+      if (ticket.status !== 'CLOSED') {
+        BF.append(intel, el('div', { className: 'row' },
+          el('span', { className: 'muted', text: '助手（只生成建议，不自动发送、不自动动钱）' }),
+          el('button', { className: 'secondary small', text: '摘要', on: { click: function () { runAssistant('SUMMARY'); } } }),
+          el('button', { className: 'secondary small', text: '草稿', on: { click: function () { runAssistant('DRAFT'); } } }),
+          el('button', { className: 'secondary small', text: '建议动作', on: { click: function () { runAssistant('ACTIONS'); } } })
+        ), assistantBox);
+        var opsFile = el('input', { type: 'file' });
+        BF.append(intel, el('div', { className: 'row' }, opsFile,
+          el('button', { className: 'secondary small', text: '上传运营证据', on: { click: function () { var f = opsFile.files && opsFile.files[0]; if (!f) { BF.setStatus(status, '请先选择文件', 'error'); return; } BF.upload(base + '/attachments', f).then(function () { BF.setStatus(status, '已上传', 'ok'); openDetail(ticket.ticketNo); load(); }).catch(function (error) { BF.setStatus(status, error.message, 'error'); }); } } })
+        ));
       }
       BF.append(detailBox,
         el('div', { className: 'ticket-detail' },
@@ -673,6 +736,7 @@
           ticket.refundNo ? el('p', { className: 'muted', text: '已关联退款单 ' + ticket.refundNo }) : null,
           attachmentList,
           thread,
+          intel,
           replyInput,
           resolution.value === 'REFUNDED' && !ticket.refundNo
             ? el('p', { className: 'muted', text: '「已退款」结论需要工单已有真实退款单：请先在上面发起对关联订单的退款。' })
@@ -690,6 +754,136 @@
       ),
       listBox,
       detailBox,
+      status
+    );
+    load();
+    return card;
+  }
+
+  function staffSection() {
+    var status = el('p', { className: 'status' });
+    var box = el('div', {});
+    var userInput = el('input', { placeholder: 'OPS 账号 ID', value: (BF.currentUser() && BF.currentUser().id) ? String(BF.currentUser().id) : '' });
+    var nameInput = el('input', { placeholder: '显示名（2–32 字）' });
+    var catsInput = el('input', { placeholder: '负责类别，逗号分隔（空=全部）' });
+    var capInput = el('input', { placeholder: '最大同时处理数（默认 20）' });
+    var dutyInput = el('input', { type: 'checkbox' });
+    dutyInput.checked = true;
+    async function load() {
+      try {
+        var list = await BF.api('GET', '/api/ops/staff');
+        BF.clear(box);
+        BF.append(box, BF.buildTable(['ID', '账号', '显示名', '负责类别', '值班', '负载'], list, function (staff) {
+          return [staff.id, '#' + staff.userId, staff.displayName, (staff.categories || []).join(',') || '全部', staff.onDuty ? '在岗' : '未值班', staff.openCount + '/' + staff.maxOpen];
+        }));
+      } catch (error) {
+        BF.setStatus(status, error.message, 'error');
+      }
+    }
+    async function save() {
+      try {
+        await BF.api('POST', '/api/ops/staff', {
+          userId: Number(userInput.value),
+          displayName: nameInput.value.trim(),
+          categories: catsInput.value.trim(),
+          maxOpen: capInput.value.trim() ? Number(capInput.value.trim()) : null,
+          onDuty: dutyInput.checked
+        });
+        BF.setStatus(status, '工作人员档案已保存', 'ok');
+        await load();
+      } catch (error) {
+        BF.setStatus(status, error.message, 'error');
+      }
+    }
+    var card = el('section', { className: 'card' },
+      el('div', { className: 'row' },
+        el('h2', { text: '工作人员（派发与认领）' }),
+        el('button', { className: 'secondary small', text: '刷新', on: { click: load } })
+      ),
+      box,
+      el('div', { className: 'row' }, userInput, nameInput, catsInput, capInput, el('label', {}, dutyInput, ' 值班'), el('button', { text: '保存工作人员', on: { click: save } })),
+      el('p', { className: 'muted', text: '工作人员 = OPS 账号的值班/技能/容量档案；默认共享队列 + 认领，多工作人员时可按值班/类别/负载派发。' }),
+      status
+    );
+    load();
+    return card;
+  }
+
+  function metricsSection() {
+    var status = el('p', { className: 'status' });
+    var box = el('div', {});
+    var assistantLine = el('p', { className: 'muted' });
+    var LABELS = {
+      openCount: '未结工单', unclaimedCount: '未派发', unclaimedOverdue: '未派发且首响超时',
+      firstResponseMedianMinutes: '首响中位数（分）', resolveMedianMinutes: '解决中位数（分）',
+      firstResponseMetRate: '首响达标率', resolveMetRate: '解决达标率', reopenRate: '重开率',
+      satisfactionRate: '满意率', ratedCount: '评价数', kbHelpfulCount: '知识库有帮助', kbUnhelpfulCount: '知识库没帮助', kbHelpfulRate: '知识库有帮助率'
+    };
+    async function load() {
+      try {
+        var data = await BF.api('GET', '/api/ops/support/metrics');
+        BF.clear(box);
+        Object.keys(LABELS).forEach(function (key) {
+          var value = data[key];
+          BF.append(box, el('p', { className: 'muted', text: LABELS[key] + '：' + (value === null || value === undefined ? '—' : value) }));
+        });
+        var assistant = await BF.api('GET', '/api/ops/support/assistant/status');
+        assistantLine.textContent = '助手：provider=' + assistant.provider + '，llmConfigured=' + assistant.llmConfigured
+          + (assistant.model ? '，model=' + assistant.model : '') + (assistant.reason ? '（' + assistant.reason + '）' : '');
+      } catch (error) {
+        BF.setStatus(status, error.message, 'error');
+      }
+    }
+    var card = el('section', { className: 'card' },
+      el('div', { className: 'row' },
+        el('h2', { text: '工单指标' }),
+        el('button', { className: 'secondary small', text: '刷新', on: { click: load } })
+      ),
+      box, assistantLine, status
+    );
+    load();
+    return card;
+  }
+
+  function kbSection() {
+    var status = el('p', { className: 'status' });
+    var box = el('div', {});
+    var slugInput = el('input', { placeholder: 'slug（可空，自动生成）' });
+    var titleInput = el('input', { placeholder: '标题（4–120 字）' });
+    var bodyInput = el('textarea', { placeholder: '正文 Markdown（10–4000 字）', rows: '2' });
+    var tagsInput = el('input', { placeholder: '关键词，逗号分隔' });
+    var stateSelect = el('select', {}, el('option', { value: 'PUBLISHED', text: '发布 PUBLISHED' }), el('option', { value: 'DRAFT', text: '草稿 DRAFT' }));
+    async function load() {
+      try {
+        var list = await BF.api('GET', '/api/ops/kb/articles');
+        BF.clear(box);
+        BF.append(box, BF.buildTable(['ID', 'slug', '标题', '关键词', '状态', '有帮助/没帮助'], list, function (a) {
+          return [a.id, a.slug, a.title, (a.tags || []).join(','), a.status === 'PUBLISHED' ? '已发布' : '草稿', a.helpfulCount + ' / ' + a.unhelpfulCount];
+        }));
+      } catch (error) {
+        BF.setStatus(status, error.message, 'error');
+      }
+    }
+    async function create() {
+      try {
+        await BF.api('POST', '/api/ops/kb/articles', { slug: slugInput.value.trim() || null, title: titleInput.value.trim(), bodyMd: bodyInput.value.trim(), tags: tagsInput.value.trim(), status: stateSelect.value });
+        BF.setStatus(status, '文章已保存', 'ok');
+        titleInput.value = '';
+        bodyInput.value = '';
+        await load();
+      } catch (error) {
+        BF.setStatus(status, error.message, 'error');
+      }
+    }
+    var card = el('section', { className: 'card' },
+      el('div', { className: 'row' },
+        el('h2', { text: '知识库（读者建单前自助检索）' }),
+        el('button', { className: 'secondary small', text: '刷新', on: { click: load } })
+      ),
+      box,
+      el('div', { className: 'row' }, slugInput, titleInput, tagsInput, stateSelect),
+      bodyInput,
+      el('button', { text: '保存文章', on: { click: create } }),
       status
     );
     load();
@@ -736,6 +930,9 @@
       catalogSection(),
       usersSection(),
       ticketsSection(),
+      staffSection(),
+      kbSection(),
+      metricsSection(),
       outboundSection(),
       auditSection()
     );

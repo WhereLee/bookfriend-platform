@@ -196,6 +196,16 @@ bf:
       ops-alert-email: ${GATEWAY_OPS_ALERT_EMAIL:ops@bookfriend.local}
       max-attachment-bytes: 2097152
       max-attachments-per-ticket: 5
+      attachment-storage: ${GATEWAY_ATTACHMENT_STORAGE:db}
+      attachment-dir: ${GATEWAY_ATTACHMENT_DIR:data/support-attachments}
+      auto-close-days: 7
+      assistant:
+        provider: ${GATEWAY_ASSISTANT_PROVIDER:auto}
+        base-url: ${GATEWAY_ASSISTANT_BASE_URL:}
+        api-key: ${GATEWAY_ASSISTANT_API_KEY:}
+        model: ${GATEWAY_ASSISTANT_MODEL:}
+        timeout-ms: 4000
+        max-tokens: 400
     notify:
       low-balance-micros: 1000000
     mq:

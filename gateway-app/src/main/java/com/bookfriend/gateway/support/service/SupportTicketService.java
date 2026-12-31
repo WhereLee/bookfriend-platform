@@ -11,8 +11,11 @@ import com.bookfriend.gateway.notify.service.NotificationService;
 import com.bookfriend.gateway.payment.mapper.PaymentOrderMapper;
 import com.bookfriend.gateway.payment.model.PaymentOrderRow;
 import com.bookfriend.gateway.payment.service.RefundService;
+import com.bookfriend.gateway.support.mapper.AssistantRunMapper;
 import com.bookfriend.gateway.support.mapper.SupportTicketAttachmentMapper;
 import com.bookfriend.gateway.support.mapper.SupportTicketMapper;
+import com.bookfriend.gateway.support.model.AssistantRunRow;
+import com.bookfriend.gateway.support.model.SupportStaffRow;
 import com.bookfriend.gateway.support.model.SupportTicketAttachmentRow;
 import com.bookfriend.gateway.support.model.SupportTicketMessageRow;
 import com.bookfriend.gateway.support.model.SupportTicketRow;
@@ -45,6 +48,8 @@ public class SupportTicketService {
     public static final String STATUS_CLOSED = "CLOSED";
     private static final Set<String> STATUSES = Set.of(STATUS_OPEN, STATUS_IN_PROGRESS, STATUS_RESOLVED, STATUS_CLOSED);
     private static final Set<String> CATEGORIES = Set.of("BILLING", "USAGE", "ACCOUNT", "OTHER");
+    private static final Set<String> PRIORITIES = Set.of("P1", "P2", "P3");
+    private static final int MAX_TAGS = 6;
     private static final Set<String> RESOLUTIONS = Set.of("EXPLAINED", "REFUNDED", "ADJUSTED", "NO_ACTION");
     private static final Pattern REQUEST_ID = Pattern.compile("^[A-Za-z0-9_-]{4,80}$");
     private static final Pattern ORDER_NO = Pattern.compile("^[A-Za-z0-9_-]{4,64}$");
@@ -60,6 +65,9 @@ public class SupportTicketService {
     private final SupportTicketAttachmentMapper attachmentMapper;
     private final OpsRefundService opsRefundService;
     private final SupportProperties supportProperties;
+    private final SupportTriageService triageService;
+    private final SupportStaffService staffService;
+    private final AssistantRunMapper assistantRunMapper;
     private final Clock clock;
 
     public SupportTicketService(
@@ -70,6 +78,9 @@ public class SupportTicketService {
             SupportTicketAttachmentMapper attachmentMapper,
             OpsRefundService opsRefundService,
             SupportProperties supportProperties,
+            SupportTriageService triageService,
+            SupportStaffService staffService,
+            AssistantRunMapper assistantRunMapper,
             Clock clock) {
         this.ticketMapper = ticketMapper;
         this.chatRequestMapper = chatRequestMapper;
@@ -78,6 +89,9 @@ public class SupportTicketService {
         this.attachmentMapper = attachmentMapper;
         this.opsRefundService = opsRefundService;
         this.supportProperties = supportProperties;
+        this.triageService = triageService;
+        this.staffService = staffService;
+        this.assistantRunMapper = assistantRunMapper;
         this.clock = clock;
     }
 
@@ -140,6 +154,13 @@ public class SupportTicketService {
         ticket.setUpdatedAt(now);
         ticket.setFirstResponseDueAt(now.plusSeconds(supportProperties.getFirstResponseMinutes() * 60L));
         ticket.setResolveDueAt(now.plusSeconds(supportProperties.getResolveMinutes() * 60L));
+        SupportTriageService.TriageResult triage = triageService.triage(
+                category, subject, description, requestId, orderNo, ticketMapper.listByUser(userId, null, 20), now);
+        ticket.setPriority(triage.priority());
+        ticket.setPrioritySource(triage.prioritySource());
+        ticket.setTags(triage.tags());
+        ticket.setTriageRule(triage.triageRule());
+        ticket.setPossibleDuplicateOf(triage.possibleDuplicateOf());
         ticketMapper.insertTicket(ticket);
         insertMessage(ticket.getId(), "READER", userId, description, now);
         log.info(
@@ -149,6 +170,9 @@ public class SupportTicketService {
                 StructuredArguments.kv("userId", userId),
                 StructuredArguments.kv("ticketNo", ticket.getTicketNo()),
                 StructuredArguments.kv("category", category),
+                StructuredArguments.kv("priority", triage.priority()),
+                StructuredArguments.kv("triageRule", triage.triageRule()),
+                StructuredArguments.kv("duplicate", triage.possibleDuplicateOf() != null),
                 StructuredArguments.kv("hasRequestId", requestId != null),
                 StructuredArguments.kv("hasOrderNo", orderNo != null));
         return toView(ticketMapper.selectByTicketNo(ticket.getTicketNo()), false);
@@ -259,7 +283,7 @@ public class SupportTicketService {
 
     @AuditLog(action = "TICKET_REPLIED", targetType = "TICKET", targetId = "#p1")
     @Transactional(rollbackFor = Exception.class)
-    public TicketView replyAsOps(long operatorId, String ticketNo, String rawBody) {
+    public TicketView replyAsOps(long operatorId, String ticketNo, String rawBody, Long assistantRunId) {
         String body = requireBody(rawBody);
         Instant now = clock.instant();
         SupportTicketRow ticket = ticketMapper.selectByTicketNoForUpdate(ticketNo);
@@ -272,10 +296,22 @@ public class SupportTicketService {
         if (STATUS_RESOLVED.equals(ticket.getStatus())) {
             throw new ApiException(ErrorCode.CONFLICT, "工单已解决，如需补充请等待读者回复重新打开或新开工单");
         }
+        if (assistantRunId != null) {
+            AssistantRunRow run = assistantRunMapper.selectById(assistantRunId);
+            if (run == null || !run.getTicketId().equals(ticket.getId())) {
+                throw new ApiException(ErrorCode.INVALID_REQUEST, "助手草稿不存在或不属于本工单");
+            }
+            if (!"DRAFT".equals(run.getKind())) {
+                throw new ApiException(ErrorCode.INVALID_REQUEST, "只有回复草稿可以被采用");
+            }
+        }
         if (ticket.getAssignedOpsId() == null) {
             ticketMapper.assignOpsIfUnassigned(ticket.getId(), operatorId, now);
         }
         SupportTicketMessageRow message = insertMessage(ticket.getId(), "OPS", operatorId, body, now);
+        if (assistantRunId != null) {
+            ticketMapper.setMessageAssistantRun(message.getId(), assistantRunId);
+        }
         ticketMapper.touch(ticket.getId(), now);
         ticketMapper.markFirstResponded(ticket.getId(), now);
         notificationService.ticketReplied(
@@ -400,7 +436,215 @@ public class SupportTicketService {
         return toView(ticketMapper.selectByTicketNo(ticketNo), true);
     }
 
+    // ---------- dispatch (工作人员 / 派发与认领) ----------
+
+    @AuditLog(action = "TICKET_ASSIGNED", targetType = "TICKET", targetId = "#p1")
+    @Transactional(rollbackFor = Exception.class)
+    public TicketView assign(long operatorId, String ticketNo, Long staffId) {
+        if (staffId == null) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "请选择工作人员");
+        }
+        Instant now = clock.instant();
+        SupportTicketRow ticket = ticketMapper.selectByTicketNoForUpdate(ticketNo);
+        if (ticket == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
+        }
+        requireDispatchable(ticket);
+        SupportStaffRow staff = staffService.findById(staffId);
+        if (staff == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "工作人员不存在");
+        }
+        if (!Boolean.TRUE.equals(staff.getOnDuty())) {
+            throw new ApiException(ErrorCode.CONFLICT, "该工作人员当前未值班，不能派发");
+        }
+        java.util.List<String> categories = SupportStaffService.splitCsv(staff.getCategories());
+        if (!categories.isEmpty() && !categories.contains(ticket.getCategory())) {
+            throw new ApiException(ErrorCode.CONFLICT, "该工作人员不处理此类工单");
+        }
+        int load = staffService.loadOf(staff.getUserId());
+        if (Long.valueOf(staff.getUserId()).equals(ticket.getAssignedOpsId())) {
+            load = Math.max(0, load - 1);
+        }
+        if (load >= staff.getMaxOpen()) {
+            throw new ApiException(ErrorCode.CONFLICT, "该工作人员已达同时处理上限");
+        }
+        if (ticketMapper.assign(ticket.getId(), staff.getUserId(), now) != 1) {
+            throw new ApiException(ErrorCode.CONFLICT, "工单状态已变化，请刷新后重试");
+        }
+        log.info(
+                "support ticket assigned",
+                StructuredArguments.kv("event", "support_ticket_assigned"),
+                StructuredArguments.kv("outcome", "ok"),
+                StructuredArguments.kv("operatorId", operatorId),
+                StructuredArguments.kv("ticketNo", ticketNo),
+                StructuredArguments.kv("staffUserId", staff.getUserId()),
+                StructuredArguments.kv("mode", "manual"));
+        return toView(ticketMapper.selectByTicketNo(ticketNo), true);
+    }
+
+    @AuditLog(action = "TICKET_RELEASED", targetType = "TICKET", targetId = "#p1")
+    @Transactional(rollbackFor = Exception.class)
+    public TicketView release(long operatorId, String ticketNo) {
+        Instant now = clock.instant();
+        SupportTicketRow ticket = ticketMapper.selectByTicketNoForUpdate(ticketNo);
+        if (ticket == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
+        }
+        if (!STATUS_IN_PROGRESS.equals(ticket.getStatus()) || ticket.getAssignedOpsId() == null) {
+            throw new ApiException(ErrorCode.CONFLICT, "工单当前不在处理中或未被认领，不能退回待办池");
+        }
+        if (ticketMapper.release(ticket.getId(), now) != 1) {
+            throw new ApiException(ErrorCode.CONFLICT, "工单状态已变化，请刷新后重试");
+        }
+        log.info(
+                "support ticket released to pool",
+                StructuredArguments.kv("event", "support_ticket_released"),
+                StructuredArguments.kv("outcome", "ok"),
+                StructuredArguments.kv("operatorId", operatorId),
+                StructuredArguments.kv("ticketNo", ticketNo));
+        return toView(ticketMapper.selectByTicketNo(ticketNo), true);
+    }
+
+    @AuditLog(action = "TICKET_ASSIGNED", targetType = "TICKET", targetId = "#p1")
+    @Transactional(rollbackFor = Exception.class)
+    public TicketView autoAssign(long operatorId, String ticketNo) {
+        Instant now = clock.instant();
+        SupportTicketRow ticket = ticketMapper.selectByTicketNoForUpdate(ticketNo);
+        if (ticket == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
+        }
+        requireDispatchable(ticket);
+        SupportStaffService.SuggestView suggest = staffService.suggest(ticket.getCategory());
+        SupportStaffService.CandidateView picked = null;
+        for (SupportStaffService.CandidateView candidate : suggest.candidates()) {
+            if (candidate.eligible()) {
+                picked = candidate;
+                break;
+            }
+        }
+        if (picked == null) {
+            throw new ApiException(ErrorCode.CONFLICT, "当前没有可派发的工作人员（未值班/类别不符/已达上限）");
+        }
+        if (ticketMapper.assign(ticket.getId(), picked.userId(), now) != 1) {
+            throw new ApiException(ErrorCode.CONFLICT, "工单状态已变化，请刷新后重试");
+        }
+        log.info(
+                "support ticket auto assigned",
+                StructuredArguments.kv("event", "support_ticket_assigned"),
+                StructuredArguments.kv("outcome", "ok"),
+                StructuredArguments.kv("operatorId", operatorId),
+                StructuredArguments.kv("ticketNo", ticketNo),
+                StructuredArguments.kv("staffUserId", picked.userId()),
+                StructuredArguments.kv("openCount", picked.openCount()),
+                StructuredArguments.kv("mode", "auto"));
+        return toView(ticketMapper.selectByTicketNo(ticketNo), true);
+    }
+
+    @AuditLog(action = "TICKET_RETRIAGED", targetType = "TICKET", targetId = "#p1")
+    @Transactional(rollbackFor = Exception.class)
+    public TicketView retriage(
+            long operatorId, String ticketNo, String rawCategory, String rawPriority, String rawTags) {
+        if (rawCategory == null && rawPriority == null && rawTags == null) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "至少需要提供类别、优先级或标签中的一项");
+        }
+        Instant now = clock.instant();
+        SupportTicketRow ticket = ticketMapper.selectByTicketNoForUpdate(ticketNo);
+        if (ticket == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
+        }
+        if (STATUS_CLOSED.equals(ticket.getStatus())) {
+            throw new ApiException(ErrorCode.CONFLICT, "工单已结案，不能改写分诊");
+        }
+        String category = ticket.getCategory();
+        if (rawCategory != null) {
+            category = rawCategory.trim().toUpperCase(java.util.Locale.ROOT);
+            if (!CATEGORIES.contains(category)) {
+                throw new ApiException(ErrorCode.INVALID_REQUEST, "工单类别不正确");
+            }
+        }
+        String priority = ticket.getPriority();
+        if (rawPriority != null) {
+            priority = rawPriority.trim().toUpperCase(java.util.Locale.ROOT);
+            if (!PRIORITIES.contains(priority)) {
+                throw new ApiException(ErrorCode.INVALID_REQUEST, "优先级需为 P1 / P2 / P3");
+            }
+        }
+        String tags = ticket.getTags() == null ? "" : ticket.getTags();
+        if (rawTags != null) {
+            java.util.LinkedHashSet<String> parsed = new java.util.LinkedHashSet<>();
+            for (String part : rawTags.split("[,，;；\\s]+")) {
+                String cleaned = part.trim().toUpperCase(java.util.Locale.ROOT);
+                if (cleaned.isEmpty()) {
+                    continue;
+                }
+                if (cleaned.length() > 24) {
+                    throw new ApiException(ErrorCode.INVALID_REQUEST, "单个标签不能超过 24 个字符");
+                }
+                parsed.add(cleaned);
+            }
+            if (parsed.size() > MAX_TAGS) {
+                throw new ApiException(ErrorCode.INVALID_REQUEST, "标签最多 " + MAX_TAGS + " 个");
+            }
+            tags = String.join(",", parsed);
+        }
+        ticketMapper.updateTriageByOps(ticket.getId(), category, priority, tags, now);
+        log.info(
+                "support ticket retriaged",
+                StructuredArguments.kv("event", "support_ticket_retriaged"),
+                StructuredArguments.kv("outcome", "ok"),
+                StructuredArguments.kv("operatorId", operatorId),
+                StructuredArguments.kv("ticketNo", ticketNo),
+                StructuredArguments.kv("priority", priority));
+        return toView(ticketMapper.selectByTicketNo(ticketNo), true);
+    }
+
+    /** Reader rates how the handling went; only after RESOLVED/CLOSED and only once. */
+    public TicketView rate(long userId, String ticketNo, Boolean satisfied, String rawNote) {
+        if (satisfied == null) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "请选择满意或不满意");
+        }
+        String note = trim(rawNote);
+        if (note.length() > 500) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "评价说明不能超过 500 个字符");
+        }
+        SupportTicketRow ticket = ticketMapper.selectByTicketNo(ticketNo);
+        if (ticket == null || ticket.getUserId() != userId) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
+        }
+        if (!STATUS_RESOLVED.equals(ticket.getStatus()) && !STATUS_CLOSED.equals(ticket.getStatus())) {
+            throw new ApiException(ErrorCode.CONFLICT, "工单解决后才能评价");
+        }
+        if (ticket.getSatisfaction() != null) {
+            throw new ApiException(ErrorCode.CONFLICT, "工单已评价过");
+        }
+        if (ticketMapper.rate(ticket.getId(), satisfied ? 1 : 0, note.isEmpty() ? null : note, clock.instant()) != 1) {
+            throw new ApiException(ErrorCode.CONFLICT, "工单已评价过或状态已变化");
+        }
+        log.info(
+                "support ticket rated",
+                StructuredArguments.kv("event", "support_ticket_rated"),
+                StructuredArguments.kv("outcome", "ok"),
+                StructuredArguments.kv("ticketNo", ticketNo),
+                StructuredArguments.kv("satisfied", satisfied));
+        return toView(ticketMapper.selectByTicketNo(ticketNo), false);
+    }
+
+    private static void requireDispatchable(SupportTicketRow ticket) {
+        if (STATUS_CLOSED.equals(ticket.getStatus()) || STATUS_RESOLVED.equals(ticket.getStatus())) {
+            throw new ApiException(ErrorCode.CONFLICT, "工单已解决或已结案，不能派发");
+        }
+    }
+
     // ---------- helpers ----------
+
+    /** Loads a ticket for read-only helpers (evidence pack); 404 when missing. */
+    public SupportTicketRow requireTicket(String ticketNo) {
+        SupportTicketRow ticket = ticketMapper.selectByTicketNo(ticketNo);
+        if (ticket == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
+        }
+        return ticket;
+    }
 
     private boolean hasRefundBacking(SupportTicketRow ticket) {
         if (ticket.getRefundNo() != null) {
@@ -427,11 +671,23 @@ public class SupportTicketService {
     private TicketView toView(SupportTicketRow row, boolean opsView) {
         List<TicketMessageView> messages = ticketMapper.listMessages(row.getId()).stream()
                 .map(message -> new TicketMessageView(
-                        message.getId(), message.getAuthorRole(), message.getBody(), message.getCreatedAt()))
+                        message.getId(),
+                        message.getAuthorRole(),
+                        message.getBody(),
+                        message.getCreatedAt(),
+                        message.getAssistantRunId()))
                 .toList();
         List<AttachmentMeta> attachments = attachmentMapper.listByTicket(row.getId()).stream()
                 .map(SupportTicketService::toAttachmentMeta)
                 .toList();
+        Long assignedOpsId = row.getAssignedOpsId();
+        String staffName = null;
+        if (assignedOpsId != null) {
+            staffName = row.getStaffName() == null ? "工作人员" : row.getStaffName();
+            if (!opsView) {
+                assignedOpsId = null;
+            }
+        }
         return new TicketView(
                 row.getTicketNo(),
                 row.getCategory(),
@@ -441,9 +697,15 @@ public class SupportTicketService {
                 row.getOrderNo(),
                 row.getResolution(),
                 row.getResolutionNote(),
-                row.getAssignedOpsId(),
+                assignedOpsId,
+                staffName,
                 opsView ? row.getUserId() : null,
                 opsView ? row.getUserEmail() : null,
+                row.getPriority(),
+                row.getPrioritySource(),
+                SupportStaffService.splitCsv(row.getTags()),
+                row.getTriageRule(),
+                row.getPossibleDuplicateOf(),
                 row.getCreatedAt(),
                 row.getUpdatedAt(),
                 row.getResolvedAt(),
@@ -454,6 +716,12 @@ public class SupportTicketService {
                 row.getFirstResponseBreachedAt(),
                 row.getResolveBreachedAt(),
                 row.getRefundNo(),
+                row.getEscalatedAt(),
+                row.getAssignedAt(),
+                row.getReopenCount(),
+                row.getSatisfaction(),
+                row.getSatisfactionNote(),
+                row.getRatedAt(),
                 messages,
                 attachments);
     }
@@ -469,6 +737,14 @@ public class SupportTicketService {
     }
 
     private static TicketSummaryView toSummary(SupportTicketRow row, boolean opsView) {
+        Long assignedOpsId = row.getAssignedOpsId();
+        String staffName = null;
+        if (assignedOpsId != null) {
+            staffName = row.getStaffName() == null ? "工作人员" : row.getStaffName();
+            if (!opsView) {
+                assignedOpsId = null;
+            }
+        }
         return new TicketSummaryView(
                 row.getTicketNo(),
                 row.getCategory(),
@@ -476,9 +752,12 @@ public class SupportTicketService {
                 row.getStatus(),
                 row.getRequestId(),
                 row.getOrderNo(),
-                row.getAssignedOpsId(),
+                assignedOpsId,
+                staffName,
                 opsView ? row.getUserId() : null,
                 opsView ? row.getUserEmail() : null,
+                row.getPriority(),
+                SupportStaffService.splitCsv(row.getTags()),
                 row.getCreatedAt(),
                 row.getUpdatedAt(),
                 row.getResolvedAt(),
@@ -486,7 +765,10 @@ public class SupportTicketService {
                 row.getResolveDueAt(),
                 row.getFirstResponseBreachedAt(),
                 row.getResolveBreachedAt(),
-                row.getRefundNo());
+                row.getRefundNo(),
+                row.getEscalatedAt(),
+                row.getAssignedAt(),
+                row.getReopenCount());
     }
 
     private static int normalizeLimit(Integer limit) {
@@ -530,16 +812,16 @@ public class SupportTicketService {
     }
 
     /** One message inside a ticket thread; authorRole is READER or OPS. */
-    public record TicketMessageView(long id, String authorRole, String body, Instant createdAt) {}
+    public record TicketMessageView(long id, String authorRole, String body, Instant createdAt, Long assistantRunId) {}
 
     /** Public metadata of one ticket attachment (content is fetched through its own download route). */
     public record AttachmentMeta(
             long id, String fileName, String contentType, Integer sizeBytes, String uploaderRole, Instant createdAt) {}
 
     /**
-     * Reader or ops view of a ticket; userId/email/assignee are filled on ops views. The SLA clocks
-     * are exposed as raw timestamps plus the two breach stamps so each client can render its own
-     * countdown without trusting client clocks.
+     * Reader or ops view of a ticket. Readers never see the assignee's internal user id: they only
+     * see {@code staffName} ("工作人员" or the staff display name). Ops views additionally carry
+     * userId/email. SLA clocks and triage fields are raw; clients render their own countdown.
      */
     public record TicketView(
             String ticketNo,
@@ -551,8 +833,14 @@ public class SupportTicketService {
             String resolution,
             String resolutionNote,
             Long assignedOpsId,
+            String staffName,
             Long userId,
             String userEmail,
+            String priority,
+            String prioritySource,
+            List<String> tags,
+            String triageRule,
+            String possibleDuplicateOf,
             Instant createdAt,
             Instant updatedAt,
             Instant resolvedAt,
@@ -563,6 +851,12 @@ public class SupportTicketService {
             Instant firstResponseBreachedAt,
             Instant resolveBreachedAt,
             String refundNo,
+            Instant escalatedAt,
+            Instant assignedAt,
+            Integer reopenCount,
+            Integer satisfaction,
+            String satisfactionNote,
+            Instant ratedAt,
             List<TicketMessageView> messages,
             List<AttachmentMeta> attachments) {}
 
@@ -574,8 +868,11 @@ public class SupportTicketService {
             String requestId,
             String orderNo,
             Long assignedOpsId,
+            String staffName,
             Long userId,
             String userEmail,
+            String priority,
+            List<String> tags,
             Instant createdAt,
             Instant updatedAt,
             Instant resolvedAt,
@@ -583,7 +880,10 @@ public class SupportTicketService {
             Instant resolveDueAt,
             Instant firstResponseBreachedAt,
             Instant resolveBreachedAt,
-            String refundNo) {}
+            String refundNo,
+            Instant escalatedAt,
+            Instant assignedAt,
+            Integer reopenCount) {}
 
     public record TicketPage(List<TicketSummaryView> items, Long nextBeforeId) {}
 }

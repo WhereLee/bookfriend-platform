@@ -30,6 +30,16 @@ public class SupportProperties {
     @Min(1)
     private int maxAttachmentsPerTicket = 5;
 
+    /** Attachment storage backend: {@code db} (MEDIUMBLOB in-row, default) or {@code file}. */
+    private String attachmentStorage = "db";
+
+    /** Directory used when {@code attachmentStorage=file} (relative paths resolve from the work dir). */
+    private String attachmentDir = "data/support-attachments";
+
+    /** RESOLVED tickets older than this many days are closed by the SLA job. */
+    @Min(1)
+    private int autoCloseDays = 7;
+
     public long getFirstResponseMinutes() {
         return firstResponseMinutes;
     }
@@ -68,5 +78,29 @@ public class SupportProperties {
 
     public void setMaxAttachmentsPerTicket(int maxAttachmentsPerTicket) {
         this.maxAttachmentsPerTicket = maxAttachmentsPerTicket;
+    }
+
+    public String getAttachmentStorage() {
+        return attachmentStorage;
+    }
+
+    public void setAttachmentStorage(String attachmentStorage) {
+        this.attachmentStorage = attachmentStorage;
+    }
+
+    public String getAttachmentDir() {
+        return attachmentDir;
+    }
+
+    public void setAttachmentDir(String attachmentDir) {
+        this.attachmentDir = attachmentDir;
+    }
+
+    public int getAutoCloseDays() {
+        return autoCloseDays;
+    }
+
+    public void setAutoCloseDays(int autoCloseDays) {
+        this.autoCloseDays = autoCloseDays;
     }
 }

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.support.mapper.KbArticleMapper">
+
+  <sql id="cols">
+    id, slug, title, body_md, tags, status, helpful_count, unhelpful_count, created_by, created_at, updated_at
+  </sql>
+
+  <insert id="insert" parameterType="com.bookfriend.gateway.support.model.KbArticleRow"
+          useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO kb_articles (slug, title, body_md, tags, status, helpful_count, unhelpful_count,
+                             created_by, created_at, updated_at)
+    VALUES (#{slug}, #{title}, #{bodyMd}, #{tags}, #{status}, 0, 0, #{createdBy}, #{createdAt}, #{updatedAt})
+  </insert>
+
+  <select id="selectById" resultType="com.bookfriend.gateway.support.model.KbArticleRow">
+    SELECT <include refid="cols"/> FROM kb_articles WHERE id = #{id}
+  </select>
+
+  <select id="selectBySlug" resultType="com.bookfriend.gateway.support.model.KbArticleRow">
+    SELECT <include refid="cols"/> FROM kb_articles WHERE slug = #{slug}
+  </select>
+
+  <select id="listAll" resultType="com.bookfriend.gateway.support.model.KbArticleRow">
+    SELECT <include refid="cols"/> FROM kb_articles ORDER BY id DESC
+  </select>
+
+  <select id="listPublished" resultType="com.bookfriend.gateway.support.model.KbArticleRow">
+    SELECT <include refid="cols"/> FROM kb_articles WHERE status = 'PUBLISHED' ORDER BY id ASC
+  </select>
+
+  <update id="updateArticle" parameterType="com.bookfriend.gateway.support.model.KbArticleRow">
+    UPDATE kb_articles
+    SET title = #{title}, body_md = #{bodyMd}, tags = #{tags}, status = #{status}, updated_at = #{updatedAt}
+    WHERE id = #{id}
+  </update>
+
+  <update id="addFeedback">
+    UPDATE kb_articles
+    SET helpful_count = helpful_count + CASE WHEN #{helpful} THEN 1 ELSE 0 END,
+        unhelpful_count = unhelpful_count + CASE WHEN #{helpful} THEN 0 ELSE 1 END
+    WHERE id = #{id}
+  </update>
+
+</mapper>

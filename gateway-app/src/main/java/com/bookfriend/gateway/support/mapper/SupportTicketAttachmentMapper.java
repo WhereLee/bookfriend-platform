@@ -16,4 +16,6 @@ public interface SupportTicketAttachmentMapper {
     SupportTicketAttachmentRow selectContent(@Param("ticketId") long ticketId, @Param("id") long id);
 
     int countByTicket(@Param("ticketId") long ticketId);
+
+    SupportTicketAttachmentRow selectMeta(@Param("ticketId") long ticketId, @Param("id") long id);
 }

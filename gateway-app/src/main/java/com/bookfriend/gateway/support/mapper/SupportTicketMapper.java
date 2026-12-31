@@ -1,5 +1,6 @@
 package com.bookfriend.gateway.support.mapper;
 
+import com.bookfriend.gateway.support.model.SupportMetricsRow;
 import com.bookfriend.gateway.support.model.SupportTicketMessageRow;
 import com.bookfriend.gateway.support.model.SupportTicketRow;
 import java.time.Instant;
@@ -56,4 +57,33 @@ public interface SupportTicketMapper {
     int markFirstResponseBreached(@Param("id") long id, @Param("now") Instant now);
 
     int markResolveBreached(@Param("id") long id, @Param("now") Instant now);
+
+    int assign(@Param("id") long id, @Param("opsId") long opsId, @Param("now") Instant now);
+
+    int release(@Param("id") long id, @Param("now") Instant now);
+
+    int releaseEscalated(@Param("id") long id, @Param("now") Instant now);
+
+    int updateTriageByOps(
+            @Param("id") long id,
+            @Param("category") String category,
+            @Param("priority") String priority,
+            @Param("tags") String tags,
+            @Param("now") Instant now);
+
+    int rate(
+            @Param("id") long id,
+            @Param("satisfaction") int satisfaction,
+            @Param("note") String note,
+            @Param("now") Instant now);
+
+    SupportMetricsRow selectMetrics();
+
+    List<Long> selectFirstResponseSeconds();
+
+    List<Long> selectResolveSeconds();
+
+    int closeResolvedBefore(@Param("cutoff") Instant cutoff, @Param("now") Instant now);
+
+    int setMessageAssistantRun(@Param("id") long id, @Param("assistantRunId") long assistantRunId);
 }

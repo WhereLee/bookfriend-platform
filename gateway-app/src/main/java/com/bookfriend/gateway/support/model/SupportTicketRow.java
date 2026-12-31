@@ -204,4 +204,113 @@ public class SupportTicketRow {
     public void setRefundNo(String refundNo) {
         this.refundNo = refundNo;
     }
+
+    private String priority;
+    private String prioritySource;
+    private String tags;
+    private String triageRule;
+    private String possibleDuplicateOf;
+    private Instant escalatedAt;
+    private Instant assignedAt;
+    private Integer reopenCount;
+    private String staffName;
+    private Integer satisfaction;
+    private String satisfactionNote;
+    private Instant ratedAt;
+
+    public String getPriority() {
+        return priority;
+    }
+
+    public void setPriority(String priority) {
+        this.priority = priority;
+    }
+
+    public String getPrioritySource() {
+        return prioritySource;
+    }
+
+    public void setPrioritySource(String prioritySource) {
+        this.prioritySource = prioritySource;
+    }
+
+    public String getTags() {
+        return tags;
+    }
+
+    public void setTags(String tags) {
+        this.tags = tags;
+    }
+
+    public String getTriageRule() {
+        return triageRule;
+    }
+
+    public void setTriageRule(String triageRule) {
+        this.triageRule = triageRule;
+    }
+
+    public String getPossibleDuplicateOf() {
+        return possibleDuplicateOf;
+    }
+
+    public void setPossibleDuplicateOf(String possibleDuplicateOf) {
+        this.possibleDuplicateOf = possibleDuplicateOf;
+    }
+
+    public Instant getEscalatedAt() {
+        return escalatedAt;
+    }
+
+    public void setEscalatedAt(Instant escalatedAt) {
+        this.escalatedAt = escalatedAt;
+    }
+
+    public Instant getAssignedAt() {
+        return assignedAt;
+    }
+
+    public void setAssignedAt(Instant assignedAt) {
+        this.assignedAt = assignedAt;
+    }
+
+    public Integer getReopenCount() {
+        return reopenCount;
+    }
+
+    public void setReopenCount(Integer reopenCount) {
+        this.reopenCount = reopenCount;
+    }
+
+    public String getStaffName() {
+        return staffName;
+    }
+
+    public void setStaffName(String staffName) {
+        this.staffName = staffName;
+    }
+
+    public Integer getSatisfaction() {
+        return satisfaction;
+    }
+
+    public void setSatisfaction(Integer satisfaction) {
+        this.satisfaction = satisfaction;
+    }
+
+    public String getSatisfactionNote() {
+        return satisfactionNote;
+    }
+
+    public void setSatisfactionNote(String satisfactionNote) {
+        this.satisfactionNote = satisfactionNote;
+    }
+
+    public Instant getRatedAt() {
+        return ratedAt;
+    }
+
+    public void setRatedAt(Instant ratedAt) {
+        this.ratedAt = ratedAt;
+    }
 }

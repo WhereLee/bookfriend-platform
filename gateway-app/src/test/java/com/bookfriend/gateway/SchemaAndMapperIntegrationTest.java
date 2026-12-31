@@ -69,11 +69,14 @@ class SchemaAndMapperIntegrationTest {
                         "support_ticket_messages",
                         "support_ticket_attachments",
                         "outbound_messages",
-                        "password_reset_codes");
+                        "password_reset_codes",
+                        "support_staff",
+                        "kb_articles",
+                        "assistant_runs");
         String version = jdbc.queryForObject(
                 "SELECT version FROM flyway_schema_history WHERE success = 1 ORDER BY installed_rank DESC LIMIT 1",
                 String.class);
-        assertThat(version).isEqualTo("15");
+        assertThat(version).isEqualTo("17");
         List<String> channelColumns = jdbc.queryForList(
                 "SELECT column_name FROM information_schema.columns "
                         + "WHERE table_schema = DATABASE() AND table_name = 'upstream_channels'",
@@ -115,7 +118,18 @@ class SchemaAndMapperIntegrationTest {
                         "first_responded_at",
                         "first_response_breached_at",
                         "resolve_breached_at",
-                        "refund_no");
+                        "refund_no",
+                        "priority",
+                        "priority_source",
+                        "tags",
+                        "triage_rule",
+                        "possible_duplicate_of",
+                        "escalated_at",
+                        "assigned_at",
+                        "reopen_count",
+                        "satisfaction",
+                        "satisfaction_note",
+                        "rated_at");
         List<String> ticketMessageColumns = jdbc.queryForList(
                 "SELECT column_name FROM information_schema.columns "
                         + "WHERE table_schema = DATABASE() AND table_name = 'support_ticket_messages'",
@@ -134,7 +148,31 @@ class SchemaAndMapperIntegrationTest {
                         "size_bytes",
                         "sha256",
                         "content",
+                        "storage",
+                        "storage_key",
                         "created_at");
+        List<String> staffColumns = jdbc.queryForList(
+                "SELECT column_name FROM information_schema.columns "
+                        + "WHERE table_schema = DATABASE() AND table_name = 'support_staff'",
+                String.class);
+        assertThat(staffColumns).contains("user_id", "display_name", "categories", "max_open", "on_duty");
+        List<String> kbColumns = jdbc.queryForList(
+                "SELECT column_name FROM information_schema.columns "
+                        + "WHERE table_schema = DATABASE() AND table_name = 'kb_articles'",
+                String.class);
+        assertThat(kbColumns)
+                .contains("slug", "title", "body_md", "tags", "status", "helpful_count", "unhelpful_count");
+        List<String> runColumns = jdbc.queryForList(
+                "SELECT column_name FROM information_schema.columns "
+                        + "WHERE table_schema = DATABASE() AND table_name = 'assistant_runs'",
+                String.class);
+        assertThat(runColumns)
+                .contains("ticket_id", "kind", "provider", "degraded", "evidence_refs", "output_json", "status");
+        List<String> messageColumns = jdbc.queryForList(
+                "SELECT column_name FROM information_schema.columns "
+                        + "WHERE table_schema = DATABASE() AND table_name = 'support_ticket_messages'",
+                String.class);
+        assertThat(messageColumns).contains("assistant_run_id");
         List<String> outboundColumns = jdbc.queryForList(
                 "SELECT column_name FROM information_schema.columns "
                         + "WHERE table_schema = DATABASE() AND table_name = 'outbound_messages'",
