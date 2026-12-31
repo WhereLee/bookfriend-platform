@@ -1,0 +1,107 @@
+package com.bookfriend.gateway.admin.web;
+
+import com.bookfriend.gateway.admin.service.OpsQueryService;
+import com.bookfriend.gateway.admin.service.OpsRefundService;
+import com.bookfriend.gateway.admin.service.OpsWalletAdjustmentService;
+import com.bookfriend.gateway.auth.model.AuthPrincipal;
+import com.bookfriend.gateway.billing.service.SubscriptionRenewalService;
+import com.bookfriend.gateway.common.api.ApiException;
+import com.bookfriend.gateway.common.api.ErrorCode;
+import com.bookfriend.gateway.payment.service.RefundService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/** Ops finance APIs: manual wallet adjustments, orders, refunds (idempotent + audited). */
+@RestController
+@RequestMapping("/api/ops")
+@PreAuthorize("hasRole('OPS')")
+@Tag(name = "Ops - Finance", description = "人工调账、支付订单与退款")
+public class OpsFinanceController {
+
+    private final OpsWalletAdjustmentService adjustmentService;
+    private final OpsRefundService opsRefundService;
+    private final OpsQueryService queryService;
+    private final SubscriptionRenewalService renewalService;
+
+    public OpsFinanceController(
+            OpsWalletAdjustmentService adjustmentService,
+            OpsRefundService opsRefundService,
+            OpsQueryService queryService,
+            SubscriptionRenewalService renewalService) {
+        this.adjustmentService = adjustmentService;
+        this.opsRefundService = opsRefundService;
+        this.queryService = queryService;
+        this.renewalService = renewalService;
+    }
+
+    @PostMapping("/wallet-adjustments")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "人工调账（原因必填、金额上限、幂等、写审计；可关联对账差异并自动处置）")
+    public OpsWalletAdjustmentService.AdjustResult adjust(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody OpsWalletAdjustmentService.AdjustRequest request) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "缺少 Idempotency-Key 请求头");
+        }
+        return adjustmentService.adjust(principal.userId(), idempotencyKey.trim(), request);
+    }
+
+    @PostMapping("/subscriptions/{userId}/renew-now")
+    @Operation(summary = "演示/支持：对已签约自动续费的订阅立即代扣续费（写审计）")
+    public java.util.Map<String, Object> renewNow(
+            @AuthenticationPrincipal AuthPrincipal principal, @PathVariable long userId) {
+        String status = renewalService.renewNowByOps(principal.userId(), userId);
+        return java.util.Map.of("status", status);
+    }
+
+    @GetMapping("/orders")
+    @Operation(summary = "查询支付订单（keyset 分页，可按状态/用户过滤）")
+    public OpsQueryService.Page<OpsQueryService.OrderAdminView> orders(
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Long userId,
+            @RequestParam(required = false) Long beforeId,
+            @RequestParam(required = false) Integer limit) {
+        return queryService.orders(status, userId, beforeId, limit);
+    }
+
+    @PostMapping("/orders/{orderNo}/refunds")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "运营发起退款（原因必填、幂等、审计）")
+    public RefundService.RefundView refund(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable String orderNo,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @Valid @RequestBody OpsRefundRequest request) {
+        return opsRefundService.applyRefund(
+                principal.userId(), orderNo, request.reason(), idempotencyKey == null ? null : idempotencyKey.trim());
+    }
+
+    @GetMapping("/refunds")
+    @Operation(summary = "查询退款单（keyset 分页）")
+    public OpsQueryService.Page<OpsQueryService.RefundAdminView> refunds(
+            @RequestParam(required = false) String orderNo,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Long beforeId,
+            @RequestParam(required = false) Integer limit) {
+        return queryService.refunds(orderNo, status, beforeId, limit);
+    }
+
+    public record OpsRefundRequest(
+            @NotBlank @Size(max = 255) String reason) {}
+}

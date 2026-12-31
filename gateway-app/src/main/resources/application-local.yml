@@ -1,0 +1,21 @@
+bf:
+  gateway:
+    openapi:
+      public-docs: true
+    # Local-development-only defaults; real deployments must provide secrets via environment.
+    crypto:
+      master-key: ${BF_GW_MASTER_KEY:v1:QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=}
+    auth:
+      jwt:
+        secrets: ${GATEWAY_JWT_SECRETS:d1:Ym9va2ZyaWVuZC1sb2NhbC1kZXYtand0LXNlY3JldC0wMQ==}
+    dev-seed:
+      enabled: ${GATEWAY_DEV_SEED_ENABLED:true}
+    # Local-development-only VirtualPay keys (same throwaway pair as the simulator's local profile).
+    payment:
+      virtualpay:
+        merchant-private-key: ${VIRTUALPAY_MERCHANT_PRIVATE_KEY:MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCum79dVbr1jYityRBH8qqvIw7xPSa8aXd3MZqpshjK8PsGMTrDVFC2BimgIVbqwmsrSP+PiDU3anKVdt6WzjXQ6KBdLu/09O0Ou/i96tEAIwioOaRC2W1g9XZMlRMayCSj+J//YieTqwo9Dwo2OZyik2+xGItJHXjwZcyKCkIBPPoa3pcOYJfARGjYPTkDHwuCwfLfx63A+0+ASQmxBpuKUyDIbNa/hYWbhjwLCwKgBGzIDo3A2TYx3UaVRsBQ4JcjBjEdbeMDQyJ21eV4eSlMIeNZo1I/ZyKd0MdFm+MxQWgtXpyv7QWMsUzopksg0JuY3vW1DvPMnk72DvBc3EvPAgMBAAECggEAJ1tLwwnz3i1MxX8wgEceWeOZFp8mAAn1t5QivGU8WWH/8uFd0XFLz/uLnmBlavzvkw4dLIkTFa6UrUPh4DQSxUfp/Zb610fttwh/hK9M9K7w4Jo9gCPqF5S8WX6wk7TRLXR4++Nv8ET5RdICBz7tI2gAIPbbTluqSuVnOSYewpBQpCUq8TduHEcyEhatXvhWGflGwFwVl7M3jcbaORLbmZm264CKOXL1h2WOIBbh2VIzgUpteIR7nSUsYzg+c49uRqrfX9Wtik1hGaPIVhK6eXTSQnQd5RFCRMX5KlSlFukpHJBbxFTRg92SbjyEA+do8kaRWsxu6yvdxudCf6+b4QKBgQDaG9Dv1yjUNYyReiJH0gaqK2SFsJjHcDzVDoEhVka1lCPI58MUNBwrfoI/6mJDFAp9heeLKtehGVyN6Hlf/SZ3Dp0NDk8Ept3sVXHmitqfskwMjLCd+QoltZ+5KGSShb89X2j1lNflwmEOZp2w3EbRMO+TYMG7Ef4VxlAXVa3yHQKBgQDM8UvrLXjMSAJjplL2XLzKHRPLtXoUEhB/R5epIrhUqIX8E425f5tHxZ5VuvLjLIV2TaBF2E/XwPAF9drdYmPtpcFraX79+KmAmPPwnbWK2HGbVheB28NitA78OWXojvqThIYcUISyqxDYeMNQBLRE72U8Le+/fp2SoY0wqs9R2wKBgDR6xu4+rhNJgzYp1f/D+FiPslM8p7YtOmXlZIq58K+WInof0d+VnkWU3hA0/Em5k8CaLJleyJ15tbxreHDxP4UcHgvbKoYrBHDuKkbXmD0esI/Admq8VoW2SuVJY9Ghnt9Miru0gbJF8AaACGdayStig/LJMDQr4yAoJHNI6V69AoGAJ7bq21woeI3LyLvGf+9gtloEKAm26oTFpaSeAyyzQ9SUglDXuga8dKAbGsnrn5JVGqPYVzCf6FN/L+iAzT3v13GzlbkP3u99CWqaexpUv99JxKxeSc/ogQwbi00kLnjmngekZYBE9sqnrQtZ7fu7Y1Bw8cSFHTrQFkYwMionmtkCgYEAz0ODh8v8wrO0elXeHbB/4Nd1Rj7kEnvjctRy8VXRyn88TmWm4d3hIGaqE7765Na+eTh7Zy/HpCtaDxFtIDKgIGvaQoCb2bCNgX4Tiz2140dGKPrSq5Lb1vr/ggaQYYWYi5rBnA/b6t54iyuVDpU4LvsEoRa/mqkaWoCI6We4yBg=}
+        platform-public-key: ${VIRTUALPAY_PLATFORM_PUBLIC_KEY:MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA6wyZNzBb6gCXyAgGtZK/RJ1EpGtYH70ynL41SXPSZGTczxZtlluooXBXfbGXGGN6JCe7X5e9r7BAwlCc1jNHBj6wAV2vChjIl4Q61P1wixNNAMpLen7LfoTR4VKPSRcHj1FhBhaH/NDMGrfWi8DSXNz9TXXVfu4VbdeVUMJuPq1iI5QfdP0xBaQIQdlGluvh3Twhq7dL2mObbBGroD2IApXcb7oTzOGX4bYHeWVDJ6c7RrUSbGXIOROaugCDoEYhwlaUcLT/4/EO2qGkNLGlmY0OuYBoiJX7V1InBki3ml+IpbGhj2escb6EAAnv5xHguTquwUNC5LmVZnuzZe+FhQIDAQAB}
+
+logging:
+  level:
+    com.bookfriend.gateway: INFO

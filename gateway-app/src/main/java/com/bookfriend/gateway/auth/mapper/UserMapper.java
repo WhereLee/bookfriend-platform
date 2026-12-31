@@ -1,0 +1,25 @@
+package com.bookfriend.gateway.auth.mapper;
+
+import com.bookfriend.gateway.auth.model.UserRow;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+
+/** MyBatis mapper for {@code users}. SQL lives in {@code mapper/auth/UserMapper.xml}. */
+@Mapper
+public interface UserMapper {
+
+    int insert(UserRow user);
+
+    UserRow selectById(@Param("id") long id);
+
+    UserRow selectByEmail(@Param("email") String email);
+
+    long count();
+
+    int updateStatus(@Param("id") long id, @Param("status") String status, @Param("now") java.time.Instant now);
+
+    int updatePassword(
+            @Param("id") long id, @Param("passwordHash") String passwordHash, @Param("now") java.time.Instant now);
+
+    long countActiveOpsExcluding(@Param("userId") long userId);
+}

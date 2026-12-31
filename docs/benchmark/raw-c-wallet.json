@@ -1,0 +1,222 @@
+{
+  "layer": "C",
+  "model": "bf-mock-1",
+  "maxTokens": 16,
+  "channelCapacityAdjustments": [],
+  "scenarios": [
+    {
+      "requests": 500,
+      "successful": 500,
+      "success_rate": 1.0,
+      "status_counts": {
+        "200": 500
+      },
+      "error_codes": {},
+      "ttft_ms": {
+        "p50": 5740.47,
+        "p95": 10338.72,
+        "p99": 10719.27
+      },
+      "total_ms": {
+        "p50": 15287.6,
+        "p95": 19526.51,
+        "p99": 19924.7
+      },
+      "ttft_ms_all": {
+        "p50": 5740.47,
+        "p95": 10338.72,
+        "p99": 10719.27
+      },
+      "total_ms_all": {
+        "p50": 15287.6,
+        "p95": 19526.51,
+        "p99": 19924.7
+      },
+      "duration_s": 20.265,
+      "success_per_s": 24.7,
+      "concurrency": 500,
+      "mode": "generous",
+      "creditMicros": 1000000,
+      "insufficientBalance402": 0,
+      "expectedBalanceMicros": 947000,
+      "wallet": {
+        "subBalanceMicros": 0,
+        "packBalanceMicros": 947000,
+        "heldMicros": 0,
+        "availableMicros": 947000,
+        "expectedBalanceMicros": 947000,
+        "ledgerSumMicros": 947000,
+        "ledgerEntries": 501
+      },
+      "hold_latency": {
+        "metric": "wallet_hold (bf_gateway_wallet_hold_seconds, result=ok)",
+        "count": 500,
+        "mean_ms": 3.302,
+        "p95_ms_bucket_upper": 5.59,
+        "p99_ms_bucket_upper": 5.59
+      }
+    },
+    {
+      "requests": 500,
+      "successful": 9,
+      "success_rate": 0.018,
+      "status_counts": {
+        "200": 9,
+        "402": 491
+      },
+      "error_codes": {
+        "INSUFFICIENT_BALANCE": 491
+      },
+      "ttft_ms": {
+        "p50": 506.84,
+        "p95": 1385.54,
+        "p99": 1385.54
+      },
+      "total_ms": {
+        "p50": 1157.73,
+        "p95": 4815.25,
+        "p99": 4815.25
+      },
+      "ttft_ms_all": {
+        "p50": 2612.3,
+        "p95": 4320.76,
+        "p99": 4512.66
+      },
+      "total_ms_all": {
+        "p50": 2624.14,
+        "p95": 4324.61,
+        "p99": 4522.38
+      },
+      "duration_s": 4.852,
+      "success_per_s": 1.9,
+      "concurrency": 500,
+      "mode": "tight",
+      "creditMicros": 1060,
+      "insufficientBalance402": 491,
+      "expectedBalanceMicros": 106,
+      "wallet": {
+        "subBalanceMicros": 0,
+        "packBalanceMicros": 106,
+        "heldMicros": 0,
+        "availableMicros": 106,
+        "expectedBalanceMicros": 106,
+        "ledgerSumMicros": 106,
+        "ledgerEntries": 10
+      },
+      "hold_latency": {
+        "metric": "wallet_hold (bf_gateway_wallet_hold_seconds, result=ok)",
+        "count": 9,
+        "mean_ms": 5.242,
+        "p95_ms_bucket_upper": 11.18,
+        "p99_ms_bucket_upper": 11.18
+      }
+    },
+    {
+      "requests": 1000,
+      "successful": 1000,
+      "success_rate": 1.0,
+      "status_counts": {
+        "200": 1000
+      },
+      "error_codes": {},
+      "ttft_ms": {
+        "p50": 10352.52,
+        "p95": 18825.41,
+        "p99": 19629.75
+      },
+      "total_ms": {
+        "p50": 28322.95,
+        "p95": 36692.11,
+        "p99": 37505.71
+      },
+      "ttft_ms_all": {
+        "p50": 10352.52,
+        "p95": 18825.41,
+        "p99": 19629.75
+      },
+      "total_ms_all": {
+        "p50": 28322.95,
+        "p95": 36692.11,
+        "p99": 37505.71
+      },
+      "duration_s": 38.226,
+      "success_per_s": 26.2,
+      "concurrency": 1000,
+      "mode": "generous",
+      "creditMicros": 1000000,
+      "insufficientBalance402": 0,
+      "expectedBalanceMicros": 894000,
+      "wallet": {
+        "subBalanceMicros": 0,
+        "packBalanceMicros": 894000,
+        "heldMicros": 0,
+        "availableMicros": 894000,
+        "expectedBalanceMicros": 894000,
+        "ledgerSumMicros": 894000,
+        "ledgerEntries": 1001
+      },
+      "hold_latency": {
+        "metric": "wallet_hold (bf_gateway_wallet_hold_seconds, result=ok)",
+        "count": 1000,
+        "mean_ms": 3.266,
+        "p95_ms_bucket_upper": 5.59,
+        "p99_ms_bucket_upper": 6.99
+      }
+    },
+    {
+      "requests": 1000,
+      "successful": 18,
+      "success_rate": 0.018,
+      "status_counts": {
+        "200": 18,
+        "402": 982
+      },
+      "error_codes": {
+        "INSUFFICIENT_BALANCE": 982
+      },
+      "ttft_ms": {
+        "p50": 981.75,
+        "p95": 2686.87,
+        "p99": 2686.87
+      },
+      "total_ms": {
+        "p50": 2096.84,
+        "p95": 9346.17,
+        "p99": 9346.17
+      },
+      "ttft_ms_all": {
+        "p50": 5045.66,
+        "p95": 8527.86,
+        "p99": 8867.6
+      },
+      "total_ms_all": {
+        "p50": 5067.88,
+        "p95": 8536.83,
+        "p99": 8881.91
+      },
+      "duration_s": 9.44,
+      "success_per_s": 1.9,
+      "concurrency": 1000,
+      "mode": "tight",
+      "creditMicros": 2120,
+      "insufficientBalance402": 982,
+      "expectedBalanceMicros": 212,
+      "wallet": {
+        "subBalanceMicros": 0,
+        "packBalanceMicros": 212,
+        "heldMicros": 0,
+        "availableMicros": 212,
+        "expectedBalanceMicros": 212,
+        "ledgerSumMicros": 212,
+        "ledgerEntries": 19
+      },
+      "hold_latency": {
+        "metric": "wallet_hold (bf_gateway_wallet_hold_seconds, result=ok)",
+        "count": 18,
+        "mean_ms": 7.164,
+        "p95_ms_bucket_upper": 50.33,
+        "p99_ms_bucket_upper": 50.33
+      }
+    }
+  ]
+}

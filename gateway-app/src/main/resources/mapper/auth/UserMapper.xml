@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.auth.mapper.UserMapper">
+
+  <sql id="userColumns">
+    id, email, password_hash, role, status, created_at, updated_at
+  </sql>
+
+  <insert id="insert" parameterType="com.bookfriend.gateway.auth.model.UserRow"
+          useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO users (email, password_hash, role, status, created_at, updated_at)
+    VALUES (#{email}, #{passwordHash}, #{role}, #{status}, #{createdAt}, #{updatedAt})
+  </insert>
+
+  <select id="selectById" resultType="com.bookfriend.gateway.auth.model.UserRow">
+    SELECT <include refid="userColumns"/>
+    FROM users
+    WHERE id = #{id}
+  </select>
+
+  <select id="selectByEmail" resultType="com.bookfriend.gateway.auth.model.UserRow">
+    SELECT <include refid="userColumns"/>
+    FROM users
+    WHERE email = #{email}
+  </select>
+
+  <select id="count" resultType="long">
+    SELECT COUNT(*) FROM users
+  </select>
+
+  <update id="updateStatus">
+    UPDATE users
+    SET status = #{status}, updated_at = #{now}
+    WHERE id = #{id}
+  </update>
+
+  <update id="updatePassword">
+    UPDATE users
+    SET password_hash = #{passwordHash}, updated_at = #{now}
+    WHERE id = #{id}
+  </update>
+
+  <select id="countActiveOpsExcluding" resultType="long">
+    SELECT COUNT(*)
+    FROM users
+    WHERE role = 'OPS' AND status = 'ACTIVE' AND id &lt;&gt; #{userId}
+  </select>
+
+</mapper>

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.payment.mapper.PaymentCallbackMapper">
+
+  <insert id="insert">
+    INSERT INTO payment_callbacks (channel, event_type, notify_id, channel_trade_no, signature_valid,
+                                   payload_hash, payload_json, result, processed_at)
+    VALUES (#{channel}, #{eventType}, #{notifyId}, #{channelTradeNo}, #{signatureValid},
+            #{payloadHash}, CAST(#{payloadJson} AS JSON), #{result}, #{processedAt})
+  </insert>
+
+  <select id="selectByNotifyId" resultType="com.bookfriend.gateway.payment.model.PaymentCallbackRow">
+    SELECT id, channel, event_type, notify_id, channel_trade_no, signature_valid, payload_hash,
+           CAST(payload_json AS CHAR) AS payload_json, result, processed_at
+    FROM payment_callbacks
+    WHERE channel = #{channel} AND notify_id = #{notifyId}
+  </select>
+
+</mapper>

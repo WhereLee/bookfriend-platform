@@ -1,0 +1,529 @@
+(function () {
+  'use strict';
+  var BF = window.BF;
+  var el = BF.el;
+  var app = document.getElementById('app');
+
+  function refreshHeader() {
+    var user = BF.currentUser();
+    document.getElementById('who').textContent = user ? user.email + '（' + user.role + '）' : '';
+    document.getElementById('logout').classList.toggle('hidden', !user);
+  }
+
+  function field(label, input) {
+    return el('label', {}, label, input);
+  }
+
+  function numberValue(input) {
+    var parsed = Number(input.value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+
+  function overviewSection() {
+    var status = el('p', { className: 'status' });
+    var statsBox = el('div', { className: 'stats' });
+    var channelsBox = el('div', {});
+    async function load() {
+      try {
+        var data = await BF.api('GET', '/api/ops/overview');
+        BF.clear(statsBox);
+        var items = [
+          ['业务日（Asia/Shanghai）', data.bizDate],
+          ['用户总数', data.usersTotal],
+          ['生效订阅', data.activeSubscriptions],
+          ['累计实付', BF.formatFen(data.grossPaidFen)],
+          ['累计退款', BF.formatFen(data.refundedFen)],
+          ['净收入', BF.formatFen(data.netRevenueFen)],
+          ['今日消耗', BF.formatMicros(data.consumptionMicrosToday)],
+          ['今日请求', data.requestsToday],
+          ['今日失败请求', data.errorRequestsToday],
+          ['待处理差异', 'USAGE ' + data.openReconByKind.USAGE + ' / LEDGER ' + data.openReconByKind.LEDGER
+            + ' / PAYMENT ' + data.openReconByKind.PAYMENT],
+          ['Outbox 待投递', data.outboxPending],
+          ['Outbox 失败', data.outboxFailed]
+        ];
+        items.forEach(function (item) {
+          BF.append(statsBox, el('div', { className: 'stat' },
+            el('div', { className: 'label', text: item[0] }),
+            el('div', { className: 'value', text: String(item[1]) })
+          ));
+        });
+        BF.clear(channelsBox);
+        BF.append(channelsBox, BF.buildTable(['ID', 'Provider', 'Base URL', '状态', '权重', '并发', '熔断'], data.channels, function (channel) {
+          return [channel.id, channel.provider, channel.baseUrl, channel.status, channel.weight,
+            channel.maxConcurrency, channel.circuitState];
+        }));
+        BF.setStatus(status, '');
+      } catch (error) {
+        BF.setStatus(status, error.message, 'error');
+      }
+    }
+    var card = el('section', { className: 'card' },
+      el('div', { className: 'row' },
+        el('h2', { text: '运营总览' }),
+        el('button', { className: 'secondary small', text: '刷新', on: { click: load } })
+      ),
+      statsBox,
+      el('h3', { text: '渠道健康' }),
+      channelsBox,
+      status
+    );
+    load();
+    return card;
+  }
+
+  function channelsSection() {
+    var status = el('p', { className: 'status' });
+    var listBox = el('div', {});
+    var provider = el('input', { type: 'text', placeholder: 'provider 如 deepseek', maxlength: '32' });
+    var baseUrl = el('input', { type: 'text', placeholder: 'https://api.example.com/v1', maxlength: '255' });
+    var apiKey = el('input', { type: 'password', placeholder: '上游 API Key（只写不读）', maxlength: '512' });
+    var modelId = el('input', { type: 'text', placeholder: '模型 id', maxlength: '64' });
+    var contextWindow = el('input', { type: 'number', value: '32768', min: '1' });
+    var maxOutput = el('input', { type: 'number', value: '4096', min: '1' });
+    var weight = el('input', { type: 'number', value: '100', min: '1' });
+    var maxConcurrency = el('input', { type: 'number', value: '100', min: '1' });
+
+    async function load() {
+      try {
+        var channels = await BF.api('GET', '/api/ops/channels');
+        BF.clear(listBox);
+        BF.append(listBox, BF.buildTable(['ID', 'Provider', 'Base URL', 'Key', '模型', '权重', '并发', '状态', '操作'],
+          channels, function (channel) {
+            var models = (channel.models || []).map(function (model) {
+              return model.id + ' (' + model.contextWindow + '/' + model.maxOutputTokens + ')';
+            }).join(', ');
+            var action = el('button', {
+              className: 'secondary small',
+              text: channel.status === 'ACTIVE' ? '停用' : '启用',
+              on: {
+                click: async function () {
+                  try {
+                    await BF.api('PATCH', '/api/ops/channels/' + channel.id, {
+                      status: channel.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE'
+                    });
+                    await load();
+                  } catch (error) {
+                    BF.setStatus(status, error.message, 'error');
+                  }
+                }
+              }
+            });
+            return [channel.id, channel.provider, channel.baseUrl, channel.apiKeyMasked, models,
+              channel.weight, channel.maxConcurrency, channel.status, action];
+          }));
+      } catch (error) {
+        BF.setStatus(status, error.message, 'error');
+      }
+    }
+
+    async function create() {
+      BF.setStatus(status, '创建中…');
+      try {
+        var created = await BF.api('POST', '/api/ops/channels', {
+          provider: provider.value.trim(),
+          baseUrl: baseUrl.value.trim(),
+          apiKey: apiKey.value,
+          models: [{
+            id: modelId.value.trim(),
+            displayName: modelId.value.trim(),
+            contextWindow: numberValue(contextWindow),
+            maxOutputTokens: numberValue(maxOutput)
+          }],
+          weight: numberValue(weight),
+          maxConcurrency: numberValue(maxConcurrency)
+        });
+        apiKey.value = '';
+        BF.setStatus(status, '已创建通道 #' + created.id + '（Key 仅显示脱敏：' + created.apiKeyMasked + '）', 'ok');
+        await load();
+      } catch (error) {
+        BF.setStatus(status, error.message, 'error');
+      }
+    }
+
+    var card = el('section', { className: 'card' },
+      el('h2', { text: '上游通道' }),
+      listBox,
+      el('h3', { text: '新增通道' }),
+      el('div', { className: 'form-grid' },
+        field('Provider', provider),
+        field('Base URL（需命中域名白名单）', baseUrl),
+        field('API Key', apiKey),
+        field('模型 ID', modelId),
+        field('上下文窗口', contextWindow),
+        field('最大输出', maxOutput),
+        field('权重', weight),
+        field('最大并发', maxConcurrency)
+      ),
+      el('div', { className: 'row' },
+        el('button', { text: '创建通道', on: { click: create } }),
+        el('button', { className: 'secondary', text: '刷新', on: { click: load } })
+      ),
+      status
+    );
+    load();
+    return card;
+  }
+
+  function pricingSection() {
+    var status = el('p', { className: 'status' });
+    var listBox = el('div', {});
+    var model = el('input', { type: 'text', placeholder: '模型 id', maxlength: '64' });
+    var inputPrice = el('input', { type: 'number', placeholder: '输入单价 micros/百万 token', min: '0' });
+    var outputPrice = el('input', { type: 'number', placeholder: '输出单价 micros/百万 token', min: '0' });
+    async function load() {
+      try {
+        var rules = await BF.api('GET', '/api/ops/pricing-rules');
+        BF.clear(listBox);
+        BF.append(listBox, BF.buildTable(['ID', '模型', '输入单价', '输出单价', '生效时间', '创建人', '创建时间'], rules, function (rule) {
+          return [rule.id, rule.model, rule.inputPriceMicrosPerMillion, rule.outputPriceMicrosPerMillion,
+            BF.formatTime(rule.effectiveFrom), rule.createdBy || '-', BF.formatTime(rule.createdAt)];
+        }));
+      } catch (error) {
+        BF.setStatus(status, error.message, 'error');
+      }
+    }
+    async function create() {
+      BF.setStatus(status, '创建中…');
+      try {
+        var rule = await BF.api('POST', '/api/ops/pricing-rules', {
+          model: model.value.trim(),
+          inputPriceMicrosPerMillion: numberValue(inputPrice),
+          outputPriceMicrosPerMillion: numberValue(outputPrice)
+        });
+        BF.setStatus(status, '已新增价格版本 #' + rule.id + '（只增不改，历史请求不受影响）', 'ok');
+        await load();
+      } catch (error) {
+        BF.setStatus(status, error.message, 'error');
+      }
+    }
+    var card = el('section', { className: 'card' },
+      el('h2', { text: '价格版本（只增不改）' }),
+      listBox,
+      el('div', { className: 'form-grid' },
+        field('模型', model),
+        field('输入单价（micros/百万 token，2 元 = 2000000）', inputPrice),
+        field('输出单价（micros/百万 token）', outputPrice)
+      ),
+      el('div', { className: 'row' },
+        el('button', { text: '新增价格版本', on: { click: create } }),
+        el('button', { className: 'secondary', text: '刷新', on: { click: load } })
+      ),
+      status
+    );
+    load();
+    return card;
+  }
+
+  function catalogSection() {
+    var status = el('p', { className: 'status' });
+    var plansBox = el('div', {});
+    var packsBox = el('div', {});
+    var planCode = el('input', { type: 'text', placeholder: '编码，如 reader-plus', maxlength: '32' });
+    var planName = el('input', { type: 'text', placeholder: '套餐名称', maxlength: '64' });
+    var planPrice = el('input', { type: 'number', placeholder: '价格（分）', min: '0' });
+    var planDays = el('input', { type: 'number', placeholder: '周期天数', min: '1', value: '30' });
+    var planIncluded = el('input', { type: 'number', placeholder: '额度 micros', min: '0' });
+    var planRpm = el('input', { type: 'number', placeholder: 'RPM', min: '1', value: '60' });
+    var planTpm = el('input', { type: 'number', placeholder: 'TPM', min: '1', value: '100000' });
+    var planConcurrency = el('input', { type: 'number', placeholder: '并发', min: '1', value: '5' });
+    async function load() {
+      try {
+        var plans = await BF.api('GET', '/api/ops/plans');
+        BF.clear(plansBox);
+        BF.append(plansBox, BF.buildTable(['ID', '编码', '名称', '价格', '周期', '额度', '并发/RPM/TPM', '白名单模型', '状态'], plans, function (plan) {
+          return [plan.id, plan.code, plan.name, BF.formatFen(plan.priceCents), plan.periodDays + ' 天',
+            BF.formatMicros(plan.includedMicros),
+            plan.maxConcurrency + ' / ' + plan.rpmLimit + ' / ' + plan.tpmLimit,
+            plan.allowedModels ? plan.allowedModels.join(', ') : '全部', plan.status];
+        }));
+        var packs = await BF.api('GET', '/api/ops/credit-packs');
+        BF.clear(packsBox);
+        BF.append(packsBox, BF.buildTable(['ID', '编码', '名称', '价格', '额度', '状态'], packs, function (pack) {
+          return [pack.id, pack.code, pack.name, BF.formatFen(pack.priceCents), BF.formatMicros(pack.includedMicros), pack.status];
+        }));
+      } catch (error) {
+        BF.setStatus(status, error.message, 'error');
+      }
+    }
+    async function createPlan() {
+      BF.setStatus(status, '创建中…');
+      try {
+        await BF.api('POST', '/api/ops/plans', {
+          code: planCode.value.trim(),
+          name: planName.value.trim(),
+          priceCents: numberValue(planPrice),
+          periodDays: numberValue(planDays),
+          includedMicros: numberValue(planIncluded),
+          maxConcurrency: numberValue(planConcurrency),
+          rpmLimit: numberValue(planRpm),
+          tpmLimit: numberValue(planTpm),
+          allowedModels: null
+        });
+        BF.setStatus(status, '套餐已创建', 'ok');
+        await load();
+      } catch (error) {
+        BF.setStatus(status, error.message, 'error');
+      }
+    }
+    var card = el('section', { className: 'card' },
+      el('div', { className: 'row' },
+        el('h2', { text: '套餐与额度包' }),
+        el('button', { className: 'secondary small', text: '刷新', on: { click: load } })
+      ),
+      plansBox,
+      el('h3', { text: '新增套餐' }),
+      el('div', { className: 'form-grid' },
+        field('编码', planCode),
+        field('名称', planName),
+        field('价格（分）', planPrice),
+        field('周期天数', planDays),
+        field('额度（micros）', planIncluded),
+        field('并发', planConcurrency),
+        field('RPM', planRpm),
+        field('TPM', planTpm)
+      ),
+      el('div', { className: 'row' }, el('button', { text: '创建套餐', on: { click: createPlan } })),
+      el('h3', { text: '额度包' }),
+      packsBox,
+      status
+    );
+    load();
+    return card;
+  }
+
+  function reconciliationSection() {
+    var status = el('p', { className: 'status' });
+    var itemsBox = el('div', {});
+    var bizDate = el('input', { type: 'date' });
+    async function load() {
+      try {
+        var items = await BF.api('GET', '/api/ops/reconciliation/items?status=OPEN&limit=100');
+        BF.clear(itemsBox);
+        if (!items.length) {
+          BF.append(itemsBox, el('p', { className: 'muted', text: '没有待处置差异。' }));
+          return;
+        }
+        BF.append(itemsBox, BF.buildTable(['ID', '类型', 'Kind', '引用', '本地/外部/差额', '说明', '状态', '操作'], items, function (item) {
+          var ref = item.requestId || item.orderNo || '-';
+          var info = item.localMicros + ' / ' + item.externalMicros + ' / ' + item.diffMicros;
+          function resolve(action) {
+            var note = window.prompt('处置说明（必填）', '');
+            if (!note) {
+              return;
+            }
+            BF.api('POST', '/api/ops/reconciliation/items/' + item.id + '/resolve', { action: action, note: note })
+              .then(function () {
+                load();
+              })
+              .catch(function (error) {
+                BF.setStatus(status, error.message, 'error');
+              });
+          }
+          return [
+            item.id, item.type, item.kind, ref, info, item.note || '-', item.status,
+            el('div', { className: 'row' },
+              el('button', { className: 'secondary small', text: '确认', on: { click: function () { resolve('CONFIRM'); } } }),
+              el('button', { className: 'secondary small', text: '忽略', on: { click: function () { resolve('IGNORE'); } } })
+            )
+          ];
+        }));
+      } catch (error) {
+        BF.setStatus(status, error.message, 'error');
+      }
+    }
+    function runKind(kind) {
+      BF.setStatus(status, '对账运行中…');
+      BF.api('POST', '/api/ops/reconciliation/runs', {
+        kind: kind,
+        bizDate: bizDate.value || null
+      }).then(function (result) {
+        BF.setStatus(status, kind + ' 对账完成：检查 ' + result.checked + ' 项，新增差异 ' + result.created + ' 条', 'ok');
+        load();
+      }).catch(function (error) {
+        BF.setStatus(status, error.message, 'error');
+      });
+    }
+    var card = el('section', { className: 'card' },
+      el('h2', { text: '对账与差异处置' }),
+      el('div', { className: 'row' },
+        field('业务日（留空=昨日）', bizDate),
+        el('button', { text: '运行 USAGE', on: { click: function () { runKind('USAGE'); } } }),
+        el('button', { text: '运行 LEDGER', on: { click: function () { runKind('LEDGER'); } } }),
+        el('button', { text: '运行 PAYMENT', on: { click: function () { runKind('PAYMENT'); } } }),
+        el('button', { className: 'secondary', text: '刷新差异', on: { click: load } })
+      ),
+      itemsBox,
+      status
+    );
+    load();
+    return card;
+  }
+
+  function adjustmentSection() {
+    var status = el('p', { className: 'status' });
+    var userId = el('input', { type: 'number', placeholder: '用户 ID', min: '1' });
+    var bucket = el('select', {},
+      el('option', { value: 'PACK', text: 'PACK（额度包）' }),
+      el('option', { value: 'SUBSCRIPTION', text: 'SUBSCRIPTION（订阅）' })
+    );
+    var amount = el('input', { type: 'number', placeholder: '金额 micros，正加负减' });
+    var reason = el('input', { type: 'text', placeholder: '原因（必填）', maxlength: '255' });
+    var itemId = el('input', { type: 'number', placeholder: '关联差异单 ID（可选）' });
+    async function submit() {
+      var body = {
+        userId: numberValue(userId),
+        bucket: bucket.value,
+        amountMicros: numberValue(amount),
+        reason: reason.value.trim()
+      };
+      if (itemId.value) {
+        body.reconciliationItemId = numberValue(itemId);
+      }
+      BF.setStatus(status, '提交中…');
+      try {
+        var result = await BF.api('POST', '/api/ops/wallet-adjustments', body, {
+          'Idempotency-Key': BF.randomKey()
+        });
+        BF.setStatus(status, '调账成功，分录组 ' + result.entryGroup, 'ok');
+      } catch (error) {
+        BF.setStatus(status, error.message, 'error');
+      }
+    }
+    return el('section', { className: 'card' },
+      el('h2', { text: '人工调账（原因必填 + 幂等 + 审计）' }),
+      el('div', { className: 'form-grid' },
+        field('用户 ID', userId),
+        field('桶', bucket),
+        field('金额（micros，正加负减）', amount),
+        field('原因', reason),
+        field('关联差异单 ID', itemId)
+      ),
+      el('div', { className: 'row' }, el('button', { text: '提交调账', on: { click: submit } })),
+      status
+    );
+  }
+
+  function usersSection() {
+    var status = el('p', { className: 'status' });
+    var box = el('div', {});
+    var query = el('input', { type: 'text', placeholder: '邮箱或用户 ID' });
+    async function load() {
+      try {
+        var data = await BF.api('GET', '/api/ops/users?limit=50&query=' + encodeURIComponent(query.value.trim()));
+        BF.clear(box);
+        BF.append(box, BF.buildTable(['ID', '邮箱', '角色', '状态', '订阅/额度包可用', '创建时间', '操作'], data.items, function (user) {
+          function toggle() {
+            var target = user.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE';
+            var reason = window.prompt('操作原因（必填）', '');
+            if (!reason) {
+              return;
+            }
+            BF.api('PATCH', '/api/ops/users/' + user.id + '/status', { status: target, reason: reason })
+              .then(load)
+              .catch(function (error) {
+                BF.setStatus(status, error.message, 'error');
+              });
+          }
+          var subAvailable = user.subBalanceMicros - user.subHeldMicros;
+          var packAvailable = user.packBalanceMicros - user.packHeldMicros;
+          return [
+            user.id, user.email, user.role, user.status,
+            BF.formatMicros(subAvailable) + ' / ' + BF.formatMicros(packAvailable),
+            BF.formatTime(user.createdAt),
+            el('button', {
+              className: user.status === 'ACTIVE' ? 'danger small' : 'secondary small',
+              text: user.status === 'ACTIVE' ? '停用' : '启用',
+              on: { click: toggle }
+            })
+          ];
+        }));
+      } catch (error) {
+        BF.setStatus(status, error.message, 'error');
+      }
+    }
+    var card = el('section', { className: 'card' },
+      el('h2', { text: '用户管理' }),
+      el('div', { className: 'row' },
+        query,
+        el('button', { text: '查询', on: { click: load } })
+      ),
+      box,
+      status
+    );
+    load();
+    return card;
+  }
+
+  function auditSection() {
+    var status = el('p', { className: 'status' });
+    var box = el('div', {});
+    async function load() {
+      try {
+        var data = await BF.api('GET', '/api/ops/audit-logs?limit=30');
+        BF.clear(box);
+        BF.append(box, BF.buildTable(['ID', '时间', '操作者', '动作', '对象', '结果'], data.items, function (log) {
+          var after = log.afterJson ? String(log.afterJson).slice(0, 160) : '-';
+          return [log.id, BF.formatTime(log.createdAt), log.actorType + ':' + log.actorId, log.action,
+            log.targetType + ':' + log.targetId, after];
+        }));
+      } catch (error) {
+        BF.setStatus(status, error.message, 'error');
+      }
+    }
+    var card = el('section', { className: 'card' },
+      el('div', { className: 'row' },
+        el('h2', { text: '审计日志（最近 30 条）' }),
+        el('button', { className: 'secondary small', text: '刷新', on: { click: load } })
+      ),
+      box,
+      status
+    );
+    load();
+    return card;
+  }
+
+  function renderOps() {
+    BF.clear(app);
+    BF.append(app,
+      overviewSection(),
+      reconciliationSection(),
+      adjustmentSection(),
+      channelsSection(),
+      pricingSection(),
+      catalogSection(),
+      usersSection(),
+      auditSection()
+    );
+  }
+
+  function boot() {
+    refreshHeader();
+    var user = BF.currentUser();
+    if (user && user.role === 'OPS') {
+      renderOps();
+    } else {
+      BF.clear(app);
+      var note = el('p', { className: 'status' });
+      if (user) {
+        BF.setStatus(note, '当前账号不是运营角色，请退出后使用运营账号登录。', 'error');
+      }
+      BF.append(app, note, BF.loginPanel(function () {
+        var next = BF.currentUser();
+        if (next && next.role === 'OPS') {
+          boot();
+        } else {
+          BF.clearSession();
+          boot();
+        }
+      }));
+    }
+  }
+
+  document.getElementById('logout').addEventListener('click', async function () {
+    await BF.logout();
+    boot();
+  });
+
+  boot();
+})();

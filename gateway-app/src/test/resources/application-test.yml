@@ -1,0 +1,72 @@
+spring:
+  datasource:
+    url: ${GATEWAY_TEST_DB_URL:jdbc:mysql://127.0.0.1:3306/bookfriend_gateway_test?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8&rewriteBatchedStatements=true}
+    username: ${GATEWAY_TEST_DB_USER:gateway_app}
+    password: ${GATEWAY_TEST_DB_PASSWORD:GatewayDev_2026}
+  data:
+    redis:
+      database: 15
+  flyway:
+    clean-disabled: false
+
+bf:
+  gateway:
+    env: test
+    openapi:
+      public-docs: true
+    cors:
+      allowed-origins: http://localhost:5173
+    # Fixed test-only keys (never used outside tests).
+    crypto:
+      master-key: v1:QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=
+    auth:
+      jwt:
+        secrets: t1:Ym9va2ZyaWVuZC1nYXRld2F5LXRlc3Qtand0LXNlY3JldC0zMmI=
+      device-code:
+        verification-uri: http://127.0.0.1:8080/device
+      rate-limit:
+        register-per-minute: 10000
+        device-start-per-minute: 10000
+        device-token-per-minute: 10000
+    upstream:
+      first-byte-timeout-ms: 5000
+      read-idle-timeout-ms: 3000
+      circuit-breaker-sliding-window-size: 4
+      circuit-breaker-minimum-number-of-calls: 3
+      circuit-breaker-wait-duration-ms: 1500
+      circuit-breaker-permitted-half-open-calls: 1
+    cache:
+      metadata-ttl-seconds: 0
+    jobs:
+      hold-sweep-enabled: false
+      subscription-renewal-enabled: false
+      payment-repair-enabled: false
+      payment-close-enabled: false
+      outbox-relay-enabled: false
+      reconciliation-enabled: false
+    mq:
+      enabled: false
+    # Fixed test-only VirtualPay keys (matching test stub / simulator test profile).
+    payment:
+      public-base-url: http://127.0.0.1:8080
+      virtualpay:
+        merchant-private-key: MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCum79dVbr1jYityRBH8qqvIw7xPSa8aXd3MZqpshjK8PsGMTrDVFC2BimgIVbqwmsrSP+PiDU3anKVdt6WzjXQ6KBdLu/09O0Ou/i96tEAIwioOaRC2W1g9XZMlRMayCSj+J//YieTqwo9Dwo2OZyik2+xGItJHXjwZcyKCkIBPPoa3pcOYJfARGjYPTkDHwuCwfLfx63A+0+ASQmxBpuKUyDIbNa/hYWbhjwLCwKgBGzIDo3A2TYx3UaVRsBQ4JcjBjEdbeMDQyJ21eV4eSlMIeNZo1I/ZyKd0MdFm+MxQWgtXpyv7QWMsUzopksg0JuY3vW1DvPMnk72DvBc3EvPAgMBAAECggEAJ1tLwwnz3i1MxX8wgEceWeOZFp8mAAn1t5QivGU8WWH/8uFd0XFLz/uLnmBlavzvkw4dLIkTFa6UrUPh4DQSxUfp/Zb610fttwh/hK9M9K7w4Jo9gCPqF5S8WX6wk7TRLXR4++Nv8ET5RdICBz7tI2gAIPbbTluqSuVnOSYewpBQpCUq8TduHEcyEhatXvhWGflGwFwVl7M3jcbaORLbmZm264CKOXL1h2WOIBbh2VIzgUpteIR7nSUsYzg+c49uRqrfX9Wtik1hGaPIVhK6eXTSQnQd5RFCRMX5KlSlFukpHJBbxFTRg92SbjyEA+do8kaRWsxu6yvdxudCf6+b4QKBgQDaG9Dv1yjUNYyReiJH0gaqK2SFsJjHcDzVDoEhVka1lCPI58MUNBwrfoI/6mJDFAp9heeLKtehGVyN6Hlf/SZ3Dp0NDk8Ept3sVXHmitqfskwMjLCd+QoltZ+5KGSShb89X2j1lNflwmEOZp2w3EbRMO+TYMG7Ef4VxlAXVa3yHQKBgQDM8UvrLXjMSAJjplL2XLzKHRPLtXoUEhB/R5epIrhUqIX8E425f5tHxZ5VuvLjLIV2TaBF2E/XwPAF9drdYmPtpcFraX79+KmAmPPwnbWK2HGbVheB28NitA78OWXojvqThIYcUISyqxDYeMNQBLRE72U8Le+/fp2SoY0wqs9R2wKBgDR6xu4+rhNJgzYp1f/D+FiPslM8p7YtOmXlZIq58K+WInof0d+VnkWU3hA0/Em5k8CaLJleyJ15tbxreHDxP4UcHgvbKoYrBHDuKkbXmD0esI/Admq8VoW2SuVJY9Ghnt9Miru0gbJF8AaACGdayStig/LJMDQr4yAoJHNI6V69AoGAJ7bq21woeI3LyLvGf+9gtloEKAm26oTFpaSeAyyzQ9SUglDXuga8dKAbGsnrn5JVGqPYVzCf6FN/L+iAzT3v13GzlbkP3u99CWqaexpUv99JxKxeSc/ogQwbi00kLnjmngekZYBE9sqnrQtZ7fu7Y1Bw8cSFHTrQFkYwMionmtkCgYEAz0ODh8v8wrO0elXeHbB/4Nd1Rj7kEnvjctRy8VXRyn88TmWm4d3hIGaqE7765Na+eTh7Zy/HpCtaDxFtIDKgIGvaQoCb2bCNgX4Tiz2140dGKPrSq5Lb1vr/ggaQYYWYi5rBnA/b6t54iyuVDpU4LvsEoRa/mqkaWoCI6We4yBg=
+        platform-public-key: MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA6wyZNzBb6gCXyAgGtZK/RJ1EpGtYH70ynL41SXPSZGTczxZtlluooXBXfbGXGGN6JCe7X5e9r7BAwlCc1jNHBj6wAV2vChjIl4Q61P1wixNNAMpLen7LfoTR4VKPSRcHj1FhBhaH/NDMGrfWi8DSXNz9TXXVfu4VbdeVUMJuPq1iI5QfdP0xBaQIQdlGluvh3Twhq7dL2mObbBGroD2IApXcb7oTzOGX4bYHeWVDJ6c7RrUSbGXIOROaugCDoEYhwlaUcLT/4/EO2qGkNLGlmY0OuYBoiJX7V1InBki3ml+IpbGhj2escb6EAAnv5xHguTquwUNC5LmVZnuzZe+FhQIDAQAB
+      # Test-only: the loopback VirtualPay stub needs both sides of the key pairs.
+      test-only:
+        merchant-public-key: MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArpu/XVW69Y2IrckQR/KqryMO8T0mvGl3dzGaqbIYyvD7BjE6w1RQtgYpoCFW6sJrK0j/j4g1N2pylXbels410OigXS7v9PTtDrv4verRACMIqDmkQtltYPV2TJUTGsgko/if/2Ink6sKPQ8KNjmcopNvsRiLSR148GXMigpCATz6Gt6XDmCXwERo2D05Ax8LgsHy38etwPtPgEkJsQabilMgyGzWv4WFm4Y8CwsCoARsyA6NwNk2Md1GlUbAUOCXIwYxHW3jA0MidtXleHkpTCHjWaNSP2cindDHRZvjMUFoLV6cr+0FjLFM6KZLINCbmN71tQ7zzJ5O9g7wXNxLzwIDAQAB
+        platform-private-key: MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQDrDJk3MFvqAJfICAa1kr9EnUSka1gfvTKcvjVJc9JkZNzPFm2WW6ihcFd9sZcYY3okJ7tfl72vsEDCUJzWM0cGPrABXa8KGMiXhDrU/XCLE00Aykt6fst+hNHhUo9JFwePUWEGFof80Mwat9aLwNJc3P1NddV+7hVt15VQwm4+rWIjlB90/TEFpAhB2UaW6+HdPCGrt0vaY5tsEaugPYgCldxvuhPM4Zfhtgd5ZUMnpztGtRJsZcg5E5q6AIOgRiHCVpRwtP/j8Q7aoaQ0saWZjQ65gGiIlftXUicGSLeaX4ilsaGPZ6xxvoQACe/nEeC5Oq7BQ0LkuZVme7Nl74WFAgMBAAECggEAJ3iqpBtxW/b0hile4w/9IasdU1UZa98MSEkizq5uBuDvObGE/qpuw4mHj7qKapSN9tNbQl7LglzhSyBZbhkXVMOjL9+JHPNzgAo7DPhwdVJs7HSMP0papujsC+Ae4sHEybr7RZf0By8TD2uO0lIzoVeVC/R9QT7/Bz6cOv8jn0+RCr4DlWslJQAfp8IteXThXXoajZyeQzSQVss+Qs8hk5uHfUo0g0m44s0Qp9l9uiGhWL5zDRAVOTVO/tEYgGrWzuicmHGf4NK3skHPeQvwXixvkVUkS7aABpgB46cTMJW06pPla+ZJPiDzVey749s6xzMQZrExuCJoNraOekll8QKBgQD+GqhkxLhTmcaIjCgxROBqhyDLS9QZd5twtIs8o+X3GZ0kD8xDspaDfAbZauHdUc5ZsQvWesDxzRlQg++vmx0CY3u92Oq5awGdAtlfoMguhnn8HsVTTQRGbhzDRa4XF+k2A6xLcJxvwNfIInDyrrOal7cGhMWgZpLLEzTr9xkjrQKBgQDszYuqO570JOC0jNByCT2t6/2KC0hrn7foBN3KEDWkdJgFhjxG9JfcSnhO2F6hwMmfVwYP9PeVEB5u0j0WL6Ch/8PtDNutwL13wHZ/8YRFDIT6Bdfgj7KanLO4l+7NCg20ut45D2/OV6Tb+AVGG1LxUpZVX9J4Uwu3y4eyQeNkOQKBgQCRTOcLsB2C2ITZIeP9wFffMmPDPBoNcgJ1YRfZVhMyx/e+XjY8Y8uDZhF4k5CSAKxRR1bwjwLzgYc/LiKJtNXSvtZMSdR2sESc5rsr3oF5cTYhv+qv5nNSXradxqN02xxk4ZbNEJizon8BFwilDNbwyF5FIPjs7ppz+wihAYvjhQKBgQC1C+muO2sqCk/qeoabyUjpAjaUJlA2SKTYtW/En2QD2kioYJsRPMwmVqFo1rBzRuxf8K7n4EiyJOK/o+mkXsGXWe63/E6wp120gueWplaUXCAG8BS+0d6hqxEVHsQq63bTKNPiGFVJE2Ut8JBHq3hcnOHnYB2QdR3OZcPXm9x4sQKBgG56kKt1AXoksLE8LvED536SMfn6+j2r15Fz/v0OXhSydO7Kt+y/MzIOpS05OOFpkvPLxU1o5WRjxKs++Y5jQNZZOkte9gFn42QztNNGZOQbZ9kUqFPP7uMn/JMv454mDRXh89QmKcBOPBSiZNkO4fM69TXm3oTj8l3KvVEdmxqy
+
+logging:
+  level:
+    com.bookfriend.gateway: INFO
+
+management:
+  defaults:
+    metrics:
+      export:
+        enabled: true
+  prometheus:
+    metrics:
+      export:
+        enabled: true

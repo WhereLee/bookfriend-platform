@@ -1,0 +1,50 @@
+{
+  "layer": "D",
+  "model": "bf-mock-1",
+  "scenarios": {
+    "redis-outage": {
+      "summary": {
+        "requests": 8,
+        "successful": 0,
+        "success_rate": 0.0,
+        "status_counts": {
+          "503": 8
+        },
+        "error_codes": {
+          "DEPENDENCY_UNAVAILABLE": 8
+        },
+        "ttft_ms": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "total_ms": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "ttft_ms_all": {
+          "p50": 3045.77,
+          "p95": 3052.67,
+          "p99": 3052.67
+        },
+        "total_ms_all": {
+          "p50": 3046.39,
+          "p95": 3054.91,
+          "p99": 3054.91
+        },
+        "duration_s": 6.097,
+        "success_per_s": 0.0
+      },
+      "usage_count_before": 0,
+      "usage_count_after": 0,
+      "wallet": {
+        "subBalanceMicros": 0,
+        "packBalanceMicros": 1000000,
+        "heldMicros": 0,
+        "availableMicros": 1000000,
+        "expectedBalanceMicros": 1000000
+      }
+    }
+  }
+}

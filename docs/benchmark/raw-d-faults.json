@@ -1,0 +1,187 @@
+{
+  "layer": "D",
+  "model": "bf-mock-1",
+  "scenarios": {
+    "stream-truncate": {
+      "client_results": [
+        {
+          "status": 200,
+          "done": false,
+          "bytes": 314,
+          "total_ms": 101.76
+        },
+        {
+          "status": 200,
+          "done": false,
+          "bytes": 314,
+          "total_ms": 60.89
+        },
+        {
+          "status": 200,
+          "done": false,
+          "bytes": 314,
+          "total_ms": 61.34
+        }
+      ],
+      "usage": [
+        {
+          "status": "UPSTREAM_FAILED",
+          "settleStatus": "SETTLED",
+          "usageSource": "ESTIMATED",
+          "costMicros": 16,
+          "errorCode": "UPSTREAM_ERROR"
+        },
+        {
+          "status": "UPSTREAM_FAILED",
+          "settleStatus": "SETTLED",
+          "usageSource": "ESTIMATED",
+          "costMicros": 16,
+          "errorCode": "UPSTREAM_ERROR"
+        },
+        {
+          "status": "UPSTREAM_FAILED",
+          "settleStatus": "SETTLED",
+          "usageSource": "ESTIMATED",
+          "costMicros": 16,
+          "errorCode": "UPSTREAM_ERROR"
+        }
+      ],
+      "chargedMicros": 48,
+      "wallet": {
+        "subBalanceMicros": 0,
+        "packBalanceMicros": 999952,
+        "heldMicros": 0,
+        "availableMicros": 999952,
+        "expectedBalanceMicros": 999952,
+        "ledgerSumMicros": 999952,
+        "ledgerEntries": 4
+      }
+    },
+    "circuit-breaker": {
+      "trip": {
+        "requests": 12,
+        "successful": 0,
+        "success_rate": 0.0,
+        "status_counts": {
+          "502": 12
+        },
+        "error_codes": {
+          "UPSTREAM_ERROR": 12
+        },
+        "ttft_ms": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "total_ms": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "ttft_ms_all": {
+          "p50": 70.35,
+          "p95": 107.64,
+          "p99": 107.64
+        },
+        "total_ms_all": {
+          "p50": 70.64,
+          "p95": 107.86,
+          "p99": 107.86
+        },
+        "duration_s": 0.453,
+        "success_per_s": 0.0
+      },
+      "probes_while_open": [
+        {
+          "status": 502,
+          "error_code": "UPSTREAM_ERROR",
+          "error_message": "上游通道暂不可用，请稍后重试",
+          "total_ms": 46.7
+        },
+        {
+          "status": 502,
+          "error_code": "UPSTREAM_ERROR",
+          "error_message": "上游通道暂不可用，请稍后重试",
+          "total_ms": 46.72
+        },
+        {
+          "status": 502,
+          "error_code": "UPSTREAM_ERROR",
+          "error_message": "上游通道暂不可用，请稍后重试",
+          "total_ms": 48.96
+        },
+        {
+          "status": 502,
+          "error_code": "UPSTREAM_ERROR",
+          "error_message": "上游通道暂不可用，请稍后重试",
+          "total_ms": 41.7
+        },
+        {
+          "status": 502,
+          "error_code": "UPSTREAM_ERROR",
+          "error_message": "上游通道暂不可用，请稍后重试",
+          "total_ms": 35.52
+        },
+        {
+          "status": 502,
+          "error_code": "UPSTREAM_ERROR",
+          "error_message": "上游通道暂不可用，请稍后重试",
+          "total_ms": 44.2
+        }
+      ],
+      "fast_fail_count": 6,
+      "wait_seconds": 11.0,
+      "recovered": true,
+      "recovery_probes": [
+        {
+          "status": 200,
+          "done": true,
+          "error_code": null,
+          "total_ms": 80.28,
+          "ttft_ms": 56.95
+        },
+        {
+          "status": 200,
+          "done": true,
+          "error_code": null,
+          "total_ms": 72.91,
+          "ttft_ms": 42.67
+        }
+      ],
+      "wallet": {
+        "subBalanceMicros": 0,
+        "packBalanceMicros": 999788,
+        "heldMicros": 0,
+        "availableMicros": 999788,
+        "expectedBalanceMicros": 999788,
+        "ledgerSumMicros": 999788,
+        "ledgerEntries": 3
+      }
+    },
+    "upstream-429": {
+      "mapped": {
+        "status": 429,
+        "error_code": "RATE_LIMITED",
+        "error_message": "上游模型服务限流，请稍后重试",
+        "total_ms": 67.43
+      },
+      "wallet_after_error": {
+        "subBalanceMicros": 0,
+        "packBalanceMicros": 1000000,
+        "heldMicros": 0,
+        "availableMicros": 1000000,
+        "expectedBalanceMicros": 1000000
+      },
+      "recovery_successes": 3,
+      "wallet": {
+        "subBalanceMicros": 0,
+        "packBalanceMicros": 999682,
+        "heldMicros": 0,
+        "availableMicros": 999682,
+        "expectedBalanceMicros": 999682,
+        "ledgerSumMicros": 999682,
+        "ledgerEntries": 4
+      }
+    }
+  }
+}

@@ -1,0 +1,208 @@
+[
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "com.bookfriend.gateway.benchmark.MeteringBenchmark.completionEstimatorStreamingChunks",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 1,
+        "jvm" : "D:\\java\\bin\\java.exe",
+        "jvmArgs" : [
+        ],
+        "jdkVersion" : "21.0.13.1",
+        "vmName" : "OpenJDK 64-Bit Server VM",
+        "vmVersion" : "21.0.13.1+2-LTS",
+        "warmupIterations" : 3,
+        "warmupTime" : "500 ms",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 5,
+        "measurementTime" : "500 ms",
+        "measurementBatchSize" : 1,
+        "primaryMetric" : {
+            "score" : 20.596011608252564,
+            "scoreError" : 6.324898397779347,
+            "scoreConfidence" : [
+                14.271113210473217,
+                26.92091000603191
+            ],
+            "scorePercentiles" : {
+                "0.0" : 18.07237164128414,
+                "50.0" : 21.187936988038615,
+                "90.0" : 21.980702042038995,
+                "95.0" : 21.980702042038995,
+                "99.0" : 21.980702042038995,
+                "99.9" : 21.980702042038995,
+                "99.99" : 21.980702042038995,
+                "99.999" : 21.980702042038995,
+                "99.9999" : 21.980702042038995,
+                "100.0" : 21.980702042038995
+            },
+            "scoreUnit" : "ns/op",
+            "rawData" : [
+                [
+                    21.980702042038995,
+                    21.870983014391424,
+                    19.868064355509656,
+                    18.07237164128414,
+                    21.187936988038615
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "com.bookfriend.gateway.benchmark.MeteringBenchmark.costCalculator",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 1,
+        "jvm" : "D:\\java\\bin\\java.exe",
+        "jvmArgs" : [
+        ],
+        "jdkVersion" : "21.0.13.1",
+        "vmName" : "OpenJDK 64-Bit Server VM",
+        "vmVersion" : "21.0.13.1+2-LTS",
+        "warmupIterations" : 3,
+        "warmupTime" : "500 ms",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 5,
+        "measurementTime" : "500 ms",
+        "measurementBatchSize" : 1,
+        "primaryMetric" : {
+            "score" : 64.45027015003313,
+            "scoreError" : 9.655971098114989,
+            "scoreConfidence" : [
+                54.794299051918145,
+                74.10624124814812
+            ],
+            "scorePercentiles" : {
+                "0.0" : 60.489055284603516,
+                "50.0" : 65.25039193671725,
+                "90.0" : 66.7205160185477,
+                "95.0" : 66.7205160185477,
+                "99.0" : 66.7205160185477,
+                "99.9" : 66.7205160185477,
+                "99.99" : 66.7205160185477,
+                "99.999" : 66.7205160185477,
+                "99.9999" : 66.7205160185477,
+                "100.0" : 66.7205160185477
+            },
+            "scoreUnit" : "ns/op",
+            "rawData" : [
+                [
+                    65.25039193671725,
+                    66.7205160185477,
+                    60.489055284603516,
+                    63.61692590916736,
+                    66.17446160112983
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "com.bookfriend.gateway.benchmark.MeteringBenchmark.errorMapping",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 1,
+        "jvm" : "D:\\java\\bin\\java.exe",
+        "jvmArgs" : [
+        ],
+        "jdkVersion" : "21.0.13.1",
+        "vmName" : "OpenJDK 64-Bit Server VM",
+        "vmVersion" : "21.0.13.1+2-LTS",
+        "warmupIterations" : 3,
+        "warmupTime" : "500 ms",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 5,
+        "measurementTime" : "500 ms",
+        "measurementBatchSize" : 1,
+        "primaryMetric" : {
+            "score" : 8.244228594963479,
+            "scoreError" : 0.37023108167717417,
+            "scoreConfidence" : [
+                7.873997513286305,
+                8.614459676640653
+            ],
+            "scorePercentiles" : {
+                "0.0" : 8.126430386899491,
+                "50.0" : 8.236923138536604,
+                "90.0" : 8.37686006596078,
+                "95.0" : 8.37686006596078,
+                "99.0" : 8.37686006596078,
+                "99.9" : 8.37686006596078,
+                "99.99" : 8.37686006596078,
+                "99.999" : 8.37686006596078,
+                "99.9999" : 8.37686006596078,
+                "100.0" : 8.37686006596078
+            },
+            "scoreUnit" : "ns/op",
+            "rawData" : [
+                [
+                    8.37686006596078,
+                    8.292562662241304,
+                    8.126430386899491,
+                    8.236923138536604,
+                    8.188366721179218
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "com.bookfriend.gateway.benchmark.MeteringBenchmark.tokenEstimatorPrompt",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 1,
+        "jvm" : "D:\\java\\bin\\java.exe",
+        "jvmArgs" : [
+        ],
+        "jdkVersion" : "21.0.13.1",
+        "vmName" : "OpenJDK 64-Bit Server VM",
+        "vmVersion" : "21.0.13.1+2-LTS",
+        "warmupIterations" : 3,
+        "warmupTime" : "500 ms",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 5,
+        "measurementTime" : "500 ms",
+        "measurementBatchSize" : 1,
+        "primaryMetric" : {
+            "score" : 516.0800077965525,
+            "scoreError" : 95.57560839519023,
+            "scoreConfidence" : [
+                420.5043994013623,
+                611.6556161917428
+            ],
+            "scorePercentiles" : {
+                "0.0" : 481.30323547871706,
+                "50.0" : 511.11574307241983,
+                "90.0" : 540.5582235888593,
+                "95.0" : 540.5582235888593,
+                "99.0" : 540.5582235888593,
+                "99.9" : 540.5582235888593,
+                "99.99" : 540.5582235888593,
+                "99.999" : 540.5582235888593,
+                "99.9999" : 540.5582235888593,
+                "100.0" : 540.5582235888593
+            },
+            "scoreUnit" : "ns/op",
+            "rawData" : [
+                [
+                    540.5582235888593,
+                    481.30323547871706,
+                    507.6718221756367,
+                    539.7510146671299,
+                    511.11574307241983
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    }
+]
+
+

@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.gateway.upstream.mapper.UpstreamChannelMapper">
+
+  <resultMap id="UpstreamChannelRowMap" type="com.bookfriend.gateway.gateway.upstream.model.UpstreamChannelRow">
+    <id property="id" column="id"/>
+    <result property="provider" column="provider"/>
+    <result property="baseUrl" column="base_url"/>
+    <result property="apiKeyCiphertext" column="api_key_ciphertext"/>
+    <result property="apiKeyKid" column="api_key_kid"/>
+    <result property="apiKeyLast4" column="api_key_last4"/>
+    <result property="modelsJson" column="models_json"/>
+    <result property="weight" column="weight"/>
+    <result property="maxConcurrency" column="max_concurrency"/>
+    <result property="status" column="status"/>
+    <result property="createdAt" column="created_at"/>
+  </resultMap>
+
+  <sql id="channelColumns">
+    id, provider, base_url, api_key_ciphertext, api_key_kid, api_key_last4, models_json, weight,
+    max_concurrency, status, created_at
+  </sql>
+
+  <select id="selectActive" resultMap="UpstreamChannelRowMap">
+    SELECT <include refid="channelColumns"/>
+    FROM upstream_channels
+    WHERE status = 'ACTIVE'
+    ORDER BY id
+  </select>
+
+  <select id="selectAll" resultMap="UpstreamChannelRowMap">
+    SELECT <include refid="channelColumns"/>
+    FROM upstream_channels
+    ORDER BY id
+  </select>
+
+  <select id="selectById" resultMap="UpstreamChannelRowMap">
+    SELECT <include refid="channelColumns"/>
+    FROM upstream_channels
+    WHERE id = #{id}
+  </select>
+
+  <insert id="insert" parameterType="com.bookfriend.gateway.gateway.upstream.model.UpstreamChannelRow"
+          useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO upstream_channels (provider, base_url, api_key_ciphertext, api_key_kid, api_key_last4,
+                                   models_json, weight, max_concurrency, status, created_at)
+    VALUES (#{provider}, #{baseUrl}, #{apiKeyCiphertext}, #{apiKeyKid}, #{apiKeyLast4},
+            #{modelsJson}, #{weight}, #{maxConcurrency}, #{status}, #{createdAt})
+  </insert>
+
+  <update id="update" parameterType="com.bookfriend.gateway.gateway.upstream.model.UpstreamChannelRow">
+    UPDATE upstream_channels
+    SET provider = #{provider},
+        base_url = #{baseUrl},
+        api_key_ciphertext = #{apiKeyCiphertext},
+        api_key_kid = #{apiKeyKid},
+        api_key_last4 = #{apiKeyLast4},
+        models_json = #{modelsJson},
+        weight = #{weight},
+        max_concurrency = #{maxConcurrency},
+        status = #{status}
+    WHERE id = #{id}
+  </update>
+
+</mapper>

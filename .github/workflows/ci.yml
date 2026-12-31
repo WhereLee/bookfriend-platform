@@ -1,0 +1,71 @@
+name: ci
+
+on:
+  push:
+    branches: [main, master, "feat/**"]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Create test databases
+        run: |
+          mysql -h 127.0.0.1 -P 3306 -uroot -proot -e "
+            CREATE DATABASE bookfriend_gateway_test CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+            CREATE DATABASE bookfriend_virtualpay_test CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+          "
+
+      - name: Start RocketMQ 5.3.1 (namesrv + broker)
+        run: |
+          curl -fsSL -o /tmp/rocketmq.zip https://archive.apache.org/dist/rocketmq/5.3.1/rocketmq-all-5.3.1-bin-release.zip
+          unzip -q /tmp/rocketmq.zip -d /tmp
+          export ROCKETMQ_HOME=/tmp/rocketmq-all-5.3.1-bin-release
+          sed -i 's/-Xms8g -Xmx8g -Xmn4g/-Xms256m -Xmx256m -Xmn128m/' "$ROCKETMQ_HOME/bin/runserver.sh"
+          sed -i 's/-Xms8g -Xmx8g -Xmn4g/-Xms512m -Xmx512m -Xmn256m/' "$ROCKETMQ_HOME/bin/runbroker.sh"
+          nohup "$ROCKETMQ_HOME/bin/mqnamesrv" > /tmp/rocketmq-namesrv.log 2>&1 &
+          for i in $(seq 1 30); do nc -z 127.0.0.1 9876 && break; sleep 1; done
+          echo "brokerIP1=127.0.0.1" > /tmp/rocketmq-broker.conf
+          nohup "$ROCKETMQ_HOME/bin/mqbroker" -n 127.0.0.1:9876 -c /tmp/rocketmq-broker.conf > /tmp/rocketmq-broker.log 2>&1 &
+          for i in $(seq 1 60); do nc -z 127.0.0.1 10911 && break; sleep 2; done
+          nc -z 127.0.0.1 9876 && nc -z 127.0.0.1 10911
+          tail -5 /tmp/rocketmq-namesrv.log /tmp/rocketmq-broker.log || true
+
+      - name: Verify (unit + integration + static gates)
+        env:
+          GATEWAY_TEST_DB_USER: root
+          GATEWAY_TEST_DB_PASSWORD: root
+          VP_TEST_DB_USER: root
+          VP_TEST_DB_PASSWORD: root
+        run: mvn -B verify

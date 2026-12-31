@@ -1,0 +1,85 @@
+package com.bookfriend.gateway.gateway.web;
+
+import com.bookfriend.gateway.auth.model.AuthPrincipal;
+import com.bookfriend.gateway.billing.service.EntitlementService;
+import com.bookfriend.gateway.common.api.ApiException;
+import com.bookfriend.gateway.common.api.ErrorCode;
+import com.bookfriend.gateway.gateway.service.ChannelCatalog;
+import com.bookfriend.gateway.gateway.service.ModelSpec;
+import com.bookfriend.gateway.metering.service.PricingService;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import java.util.List;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/** OpenAI-compatible model listing extended with context window / max output metadata. */
+@RestController
+@RequestMapping("/v1/models")
+@Tag(name = "Gateway", description = "OpenAI 兼容模型列表")
+public class ModelsController {
+
+    private final ChannelCatalog catalog;
+    private final EntitlementService entitlementService;
+    private final PricingService pricingService;
+
+    public ModelsController(
+            ChannelCatalog catalog, EntitlementService entitlementService, PricingService pricingService) {
+        this.catalog = catalog;
+        this.entitlementService = entitlementService;
+        this.pricingService = pricingService;
+    }
+
+    @GetMapping
+    public ModelList list(@AuthenticationPrincipal AuthPrincipal principal) {
+        List<ModelObject> data = catalog.listModels().stream()
+                .map(spec -> toModel(spec, allowed(principal, spec)))
+                .toList();
+        return new ModelList("list", data);
+    }
+
+    @GetMapping("/{id}")
+    public ModelObject get(@PathVariable String id, @AuthenticationPrincipal AuthPrincipal principal) {
+        ModelSpec spec = catalog.findModel(id);
+        if (spec == null) {
+            throw new ApiException(ErrorCode.MODEL_NOT_FOUND, "模型不存在");
+        }
+        return toModel(spec, allowed(principal, spec));
+    }
+
+    private boolean allowed(AuthPrincipal principal, ModelSpec spec) {
+        return principal == null || entitlementService.isModelAllowed(principal.userId(), spec.id());
+    }
+
+    private ModelObject toModel(ModelSpec spec, boolean allowed) {
+        return new ModelObject(
+                spec.id(),
+                "model",
+                spec.created(),
+                spec.provider(),
+                spec.contextWindow(),
+                spec.maxOutputTokens(),
+                spec.displayName(),
+                allowed,
+                pricingService.multiplierFor(spec.id()));
+    }
+
+    public record ModelList(String object, List<ModelObject> data) {}
+
+    public record ModelObject(
+            String id,
+            String object,
+            long created,
+            @JsonProperty("owned_by") String ownedBy,
+            @JsonProperty("context_window") int contextWindow,
+            @JsonProperty("max_output_tokens") int maxOutputTokens,
+            @JsonProperty("display_name") String displayName,
+            boolean allowed,
+
+            @JsonInclude(JsonInclude.Include.NON_NULL) @JsonProperty("x_bf_multiplier")
+            Double bfMultiplier) {}
+}

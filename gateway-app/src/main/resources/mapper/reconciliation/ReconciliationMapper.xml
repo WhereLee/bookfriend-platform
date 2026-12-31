@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.reconciliation.mapper.ReconciliationMapper">
+
+  <insert id="ensureRun">
+    INSERT IGNORE INTO reconciliation_runs (kind, biz_date, status, started_at, finished_at)
+    VALUES (#{kind}, #{bizDate}, #{status}, #{now},
+            CASE WHEN #{status} = 'COMPLETED' THEN #{now} ELSE NULL END)
+  </insert>
+
+  <select id="selectRunId" resultType="long">
+    SELECT id
+    FROM reconciliation_runs
+    WHERE kind = #{kind} AND biz_date = #{bizDate}
+  </select>
+
+  <update id="updateRunStatus">
+    UPDATE reconciliation_runs
+    SET status = #{status}, finished_at = #{finishedAt}
+    WHERE id = #{runId}
+  </update>
+
+  <select id="selectRuns" resultType="com.bookfriend.gateway.reconciliation.model.ReconciliationRunRow">
+    SELECT id, kind, biz_date, status, started_at, finished_at
+    FROM reconciliation_runs
+    <where>
+      <if test="kind != null">AND kind = #{kind}</if>
+      <if test="bizDate != null">AND biz_date = #{bizDate}</if>
+    </where>
+    ORDER BY biz_date DESC, id DESC
+    LIMIT 100
+  </select>
+
+  <insert id="insertItem">
+    INSERT INTO reconciliation_items (run_id, kind, request_id, order_no, local_micros, external_micros,
+                                      diff_micros, type, status, note, dedupe_key, created_at)
+    VALUES (#{runId}, #{kind}, #{requestId}, #{orderNo}, #{localMicros}, #{externalMicros},
+            #{diffMicros}, #{type}, #{status}, #{note}, #{dedupeKey}, #{now})
+  </insert>
+
+  <select id="countOpenItem" resultType="int">
+    SELECT COUNT(*)
+    FROM reconciliation_items
+    WHERE run_id = #{runId} AND order_no = #{orderNo} AND type = #{type} AND status = 'OPEN'
+  </select>
+
+  <select id="countItemByDedupe" resultType="int">
+    SELECT COUNT(*)
+    FROM reconciliation_items
+    WHERE run_id = #{runId} AND dedupe_key = #{dedupeKey}
+  </select>
+
+  <select id="selectItems" resultType="com.bookfriend.gateway.reconciliation.model.ReconciliationItemRow">
+    SELECT id, run_id, kind, request_id, order_no, channel_id, local_micros, external_micros,
+           diff_micros, type, status, resolved_by, note, created_at, resolved_at
+    FROM reconciliation_items
+    <where>
+      <if test="kind != null">AND kind = #{kind}</if>
+      <if test="status != null">AND status = #{status}</if>
+      <if test="type != null">AND type = #{type}</if>
+      <if test="requestId != null">AND request_id = #{requestId}</if>
+      <if test="orderNo != null">AND order_no = #{orderNo}</if>
+      <if test="runId != null">AND run_id = #{runId}</if>
+      <if test="beforeId != null">AND id &lt; #{beforeId}</if>
+    </where>
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+  <select id="selectItemById" resultType="com.bookfriend.gateway.reconciliation.model.ReconciliationItemRow">
+    SELECT id, run_id, kind, request_id, order_no, channel_id, local_micros, external_micros,
+           diff_micros, type, status, resolved_by, note, created_at, resolved_at
+    FROM reconciliation_items
+    WHERE id = #{id}
+  </select>
+
+  <update id="resolveItem">
+    UPDATE reconciliation_items
+    SET status = #{status}, resolved_by = #{resolvedBy}, note = #{note}, resolved_at = #{now}
+    WHERE id = #{id} AND status = 'OPEN'
+  </update>
+
+  <select id="selectSettledRequestChecks"
+          resultType="com.bookfriend.gateway.reconciliation.model.SettledRequestCheckRow">
+    SELECT r.request_id,
+           r.user_id,
+           r.cost_micros,
+           h.status AS hold_status,
+           COALESCE(l.ledger_micros, 0) AS ledger_micros
+    FROM chat_requests r
+    LEFT JOIN holds h ON h.request_id = r.request_id
+    LEFT JOIN (
+        SELECT e.request_id, SUM(e.amount_micros) AS ledger_micros
+        FROM ledger_entries e
+        JOIN ledger_accounts a ON a.id = e.account_id
+        WHERE e.entry_type = 'CONSUMPTION' AND e.request_id IS NOT NULL AND a.user_id IS NOT NULL
+        GROUP BY e.request_id
+    ) l ON l.request_id = r.request_id
+    WHERE r.settle_status = 'SETTLED'
+      AND r.created_at &gt;= #{from} AND r.created_at &lt; #{to}
+    ORDER BY r.id
+    LIMIT 5000
+  </select>
+
+  <select id="selectStuckHolds" resultType="com.bookfriend.gateway.reconciliation.model.StuckHoldRow">
+    SELECT h.request_id,
+           h.user_id,
+           (h.sub_hold_micros + h.pack_hold_micros) AS held_micros
+    FROM holds h
+    JOIN chat_requests r ON r.request_id = h.request_id
+    WHERE h.status = 'HELD' AND h.expires_at &lt; #{asOf}
+      AND r.created_at &gt;= #{from} AND r.created_at &lt; #{to}
+    ORDER BY h.id
+    LIMIT 1000
+  </select>
+
+  <select id="selectWalletChecks" resultType="com.bookfriend.gateway.reconciliation.model.WalletCheckRow">
+    SELECT w.user_id,
+           w.sub_balance_micros, w.sub_held_micros, w.pack_balance_micros, w.pack_held_micros,
+           COALESCE(l.sub_ledger, 0) AS sub_ledger,
+           COALESCE(l.pack_ledger, 0) AS pack_ledger,
+           COALESCE(h.sub_open_held, 0) AS sub_open_held,
+           COALESCE(h.pack_open_held, 0) AS pack_open_held
+    FROM wallets w
+    LEFT JOIN (
+        SELECT a.user_id,
+               SUM(CASE WHEN a.account_type = 'USER_SUBSCRIPTION' THEN e.amount_micros ELSE 0 END) AS sub_ledger,
+               SUM(CASE WHEN a.account_type = 'USER_PACK' THEN e.amount_micros ELSE 0 END) AS pack_ledger
+        FROM ledger_entries e
+        JOIN ledger_accounts a ON a.id = e.account_id
+        WHERE a.user_id IS NOT NULL
+        GROUP BY a.user_id
+    ) l ON l.user_id = w.user_id
+    LEFT JOIN (
+        SELECT user_id,
+               SUM(sub_hold_micros) AS sub_open_held,
+               SUM(pack_hold_micros) AS pack_open_held
+        FROM holds
+        WHERE status = 'HELD'
+        GROUP BY user_id
+    ) h ON h.user_id = w.user_id
+    ORDER BY w.user_id
+    LIMIT 5000
+  </select>
+
+  <select id="selectUnbalancedGroups" resultType="com.bookfriend.gateway.reconciliation.model.LedgerGroupSumRow">
+    SELECT entry_group, SUM(amount_micros) AS total_micros
+    FROM ledger_entries
+    GROUP BY entry_group
+    HAVING SUM(amount_micros) &lt;&gt; 0
+    ORDER BY entry_group
+  </select>
+
+</mapper>

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.auth.mapper.DeviceCodeMapper">
+
+  <sql id="deviceCodeColumns">
+    id, device_code_hash, user_code, client_name, status, user_id, interval_s, expires_at, consumed_at, created_at
+  </sql>
+
+  <insert id="insert" parameterType="com.bookfriend.gateway.auth.model.DeviceCodeRow"
+          useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO device_codes (device_code_hash, user_code, client_name, status, user_id, interval_s,
+                              expires_at, consumed_at, created_at)
+    VALUES (#{deviceCodeHash}, #{userCode}, #{clientName}, #{status}, #{userId}, #{intervalS},
+            #{expiresAt}, #{consumedAt}, #{createdAt})
+  </insert>
+
+  <select id="selectByUserCode" resultType="com.bookfriend.gateway.auth.model.DeviceCodeRow">
+    SELECT <include refid="deviceCodeColumns"/>
+    FROM device_codes
+    WHERE user_code = #{userCode}
+  </select>
+
+  <select id="selectByDeviceCodeHash" resultType="com.bookfriend.gateway.auth.model.DeviceCodeRow">
+    SELECT <include refid="deviceCodeColumns"/>
+    FROM device_codes
+    WHERE device_code_hash = #{deviceCodeHash}
+  </select>
+
+  <update id="approve">
+    UPDATE device_codes
+    SET status = 'APPROVED', user_id = #{userId}
+    WHERE user_code = #{userCode} AND status = 'PENDING' AND expires_at &gt; #{now}
+  </update>
+
+  <update id="consume">
+    UPDATE device_codes
+    SET status = 'CONSUMED', consumed_at = #{now}
+    WHERE device_code_hash = #{deviceCodeHash} AND status = 'APPROVED' AND expires_at &gt; #{now}
+  </update>
+
+</mapper>

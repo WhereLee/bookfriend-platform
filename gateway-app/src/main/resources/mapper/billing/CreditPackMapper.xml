@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.billing.mapper.CreditPackMapper">
+
+  <sql id="packColumns">
+    id, code, name, price_cents, included_micros, status, created_at
+  </sql>
+
+  <insert id="insert" parameterType="com.bookfriend.gateway.billing.model.CreditPackRow"
+          useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO credit_packs (code, name, price_cents, included_micros, status, created_at)
+    VALUES (#{code}, #{name}, #{priceCents}, #{includedMicros}, #{status}, #{createdAt})
+  </insert>
+
+  <select id="selectByCode" resultType="com.bookfriend.gateway.billing.model.CreditPackRow">
+    SELECT <include refid="packColumns"/>
+    FROM credit_packs
+    WHERE code = #{code}
+  </select>
+
+  <select id="selectById" resultType="com.bookfriend.gateway.billing.model.CreditPackRow">
+    SELECT <include refid="packColumns"/>
+    FROM credit_packs
+    WHERE id = #{id}
+  </select>
+
+  <select id="selectActiveAll" resultType="com.bookfriend.gateway.billing.model.CreditPackRow">
+    SELECT <include refid="packColumns"/>
+    FROM credit_packs
+    WHERE status = 'ACTIVE'
+    ORDER BY id
+  </select>
+
+  <select id="selectAll" resultType="com.bookfriend.gateway.billing.model.CreditPackRow">
+    SELECT <include refid="packColumns"/>
+    FROM credit_packs
+    ORDER BY id
+  </select>
+
+  <update id="update" parameterType="com.bookfriend.gateway.billing.model.CreditPackRow">
+    UPDATE credit_packs
+    SET name = #{name},
+        price_cents = #{priceCents},
+        included_micros = #{includedMicros},
+        status = #{status}
+    WHERE id = #{id}
+  </update>
+
+</mapper>

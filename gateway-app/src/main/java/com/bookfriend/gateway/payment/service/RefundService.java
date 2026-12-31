@@ -1,0 +1,223 @@
+package com.bookfriend.gateway.payment.service;
+
+import com.bookfriend.gateway.aop.Idempotent;
+import com.bookfriend.gateway.billing.mapper.CreditGrantMapper;
+import com.bookfriend.gateway.billing.model.CreditGrantRow;
+import com.bookfriend.gateway.common.api.ApiException;
+import com.bookfriend.gateway.common.api.ErrorCode;
+import com.bookfriend.gateway.common.id.Tokens;
+import com.bookfriend.gateway.common.metrics.GatewayMetrics;
+import com.bookfriend.gateway.payment.channel.PaymentChannel;
+import com.bookfriend.gateway.payment.channel.PaymentChannelException;
+import com.bookfriend.gateway.payment.channel.PaymentChannelRegistry;
+import com.bookfriend.gateway.payment.mapper.PaymentOrderMapper;
+import com.bookfriend.gateway.payment.mapper.RefundOrderMapper;
+import com.bookfriend.gateway.payment.model.PaymentOrderRow;
+import com.bookfriend.gateway.payment.model.RefundOrderRow;
+import com.bookfriend.gateway.wallet.mapper.WalletMapper;
+import com.bookfriend.gateway.wallet.model.WalletRow;
+import java.time.Clock;
+import java.time.Instant;
+import net.logstash.logback.argument.StructuredArguments;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * Refund application for unused credit packs: validates eligibility under row locks, creates an
+ * APPLYING refund order, then calls the channel outside the DB transaction (idempotent by refund
+ * number); completion arrives via callback or the repair job querying the channel.
+ */
+@Service
+public class RefundService {
+
+    private static final Logger log = LoggerFactory.getLogger(RefundService.class);
+    private static final String TYPE_PACK = "PACK";
+    private static final String DEFAULT_REASON = "未使用额度包退款";
+
+    private final RefundOrderMapper refundOrderMapper;
+    private final PaymentOrderMapper orderMapper;
+    private final CreditGrantMapper creditGrantMapper;
+    private final WalletMapper walletMapper;
+    private final PaymentChannelRegistry channelRegistry;
+    private final PaymentFulfillmentService fulfillmentService;
+    private final GatewayMetrics metrics;
+    private final Clock clock;
+    private final TransactionTemplate transactionTemplate;
+
+    public RefundService(
+            RefundOrderMapper refundOrderMapper,
+            PaymentOrderMapper orderMapper,
+            CreditGrantMapper creditGrantMapper,
+            WalletMapper walletMapper,
+            PaymentChannelRegistry channelRegistry,
+            PaymentFulfillmentService fulfillmentService,
+            GatewayMetrics metrics,
+            Clock clock,
+            PlatformTransactionManager transactionManager) {
+        this.refundOrderMapper = refundOrderMapper;
+        this.orderMapper = orderMapper;
+        this.creditGrantMapper = creditGrantMapper;
+        this.walletMapper = walletMapper;
+        this.channelRegistry = channelRegistry;
+        this.fulfillmentService = fulfillmentService;
+        this.metrics = metrics;
+        this.clock = clock;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.transactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+    }
+
+    /** Applies a full refund of an unused credit-pack order; safe to retry with the same idempotency key. */
+    @Idempotent(scope = "refund", key = "#idempotencyKey")
+    public RefundView apply(long userId, String orderNo, String reason, String idempotencyKey) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "缺少 Idempotency-Key 请求头");
+        }
+        String cleanReason = reason == null || reason.isBlank() ? DEFAULT_REASON : truncate(reason.trim());
+        return doApply(userId, orderNo, cleanReason, false);
+    }
+
+    /** Ops-initiated refund for any reader's PAID credit-pack order (reason already validated). */
+    @Idempotent(scope = "ops_refund", key = "#idempotencyKey", userId = "#operatorId")
+    public RefundView applyByOps(long operatorId, String orderNo, String reason, String idempotencyKey) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "缺少 Idempotency-Key 请求头");
+        }
+        return doApply(operatorId, orderNo, truncate(reason), true);
+    }
+
+    private RefundView doApply(long callerUserId, String orderNo, String cleanReason, boolean byOps) {
+        RefundOrderRow refund =
+                transactionTemplate.execute(status -> createOrLoadApplying(callerUserId, orderNo, cleanReason, byOps));
+        if (refund == null) {
+            throw new IllegalStateException("refund creation returned no row");
+        }
+        PaymentChannel channel = channelRegistry.current();
+        try {
+            PaymentChannel.RefundResult result = channel.refund(new PaymentChannel.RefundCommand(
+                    refund.getRefundNo(), refund.getOrderNo(), refund.getAmountFen(), refund.getReason()));
+            refundOrderMapper.updateChannelRefundNo(refund.getRefundNo(), result.channelRefundNo());
+            if ("SUCCESS".equals(result.status())) {
+                fulfillmentService.confirmRefundSuccess(refund.getRefundNo(), result.channelRefundNo(), "CHANNEL_SYNC");
+            } else if ("FAILED".equals(result.status())) {
+                fulfillmentService.markRefundFailed(
+                        refund.getRefundNo(), result.channelRefundNo(), "CHANNEL_REFUND_FAILED");
+            }
+        } catch (PaymentChannelException e) {
+            if (e.unavailable()) {
+                metrics.refund("CHANNEL_UNAVAILABLE");
+                log.warn(
+                        "refund channel unavailable; refund stays APPLYING for repair",
+                        StructuredArguments.kv("event", "payment_refund_channel_unavailable"),
+                        StructuredArguments.kv("outcome", "degraded"),
+                        StructuredArguments.kv("refundNo", refund.getRefundNo()),
+                        StructuredArguments.kv("reason", e.code()));
+                throw new ApiException(ErrorCode.PAYMENT_CHANNEL_UNAVAILABLE);
+            }
+            if ("REFUND_EXCEEDS_PAID_AMOUNT".equals(e.code())) {
+                fulfillmentService.markRefundFailed(refund.getRefundNo(), null, "REFUND_EXCEEDS_PAID_AMOUNT");
+                throw new ApiException(ErrorCode.REFUND_EXCEEDS_PAID_AMOUNT);
+            }
+            fulfillmentService.markRefundFailed(refund.getRefundNo(), null, e.code());
+            throw new ApiException(ErrorCode.PAYMENT_CHANNEL_ERROR, e.getMessage());
+        }
+        return view(refundOrderMapper.selectByRefundNo(refund.getRefundNo()));
+    }
+
+    public RefundView getRefund(long userId, String refundNo) {
+        RefundOrderRow refund = refundOrderMapper.selectByRefundNo(refundNo);
+        if (refund == null || refund.getUserId() != userId) {
+            throw new ApiException(ErrorCode.REFUND_NOT_FOUND);
+        }
+        return view(refund);
+    }
+
+    private RefundOrderRow createOrLoadApplying(long callerUserId, String orderNo, String reason, boolean byOps) {
+        PaymentOrderRow order = orderMapper.selectByOrderNoForUpdate(orderNo);
+        if (order == null || (!byOps && order.getUserId() != callerUserId)) {
+            throw new ApiException(ErrorCode.PAYMENT_ORDER_NOT_FOUND);
+        }
+        if ("REFUNDED".equals(order.getStatus()) || "PARTIAL_REFUNDED".equals(order.getStatus())) {
+            throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED, "订单已退款");
+        }
+        if (!"PAID".equals(order.getStatus())) {
+            throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED, "订单当前状态不可退款");
+        }
+        if (!TYPE_PACK.equals(order.getProductType())) {
+            throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED, "订阅套餐不支持自助退款，请联系运营处理");
+        }
+        RefundOrderRow active = refundOrderMapper.selectActiveByOrderNo(orderNo);
+        if (active != null) {
+            if ("APPLYING".equals(active.getStatus())) {
+                return active;
+            }
+            throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED, "该订单已存在退款单");
+        }
+        CreditGrantRow grant = creditGrantMapper.selectByIdempotencyKeyForUpdate("pay:" + orderNo);
+        if (grant == null || grant.getRefundedAt() != null) {
+            throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED);
+        }
+        if (grant.getRemainingMicros() != grant.getAmountMicros()) {
+            throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED_CREDITS_USED);
+        }
+        WalletRow wallet = walletMapper.selectForUpdate(order.getUserId());
+        if (wallet == null
+                || wallet.getPackHeldMicros().isPositive()
+                || wallet.getPackBalanceMicros().amount() < order.getIncludedMicros()) {
+            throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED_CREDITS_USED);
+        }
+        long activeSum = refundOrderMapper.sumActiveByOrder(orderNo);
+        if (activeSum + order.getAmountFen() > order.getAmountFen()) {
+            throw new ApiException(ErrorCode.REFUND_EXCEEDS_PAID_AMOUNT);
+        }
+        Instant now = clock.instant();
+        RefundOrderRow refund = new RefundOrderRow();
+        refund.setRefundNo("brf_" + Tokens.randomHex(13));
+        refund.setOrderNo(orderNo);
+        refund.setUserId(order.getUserId());
+        refund.setAmountFen(order.getAmountFen());
+        refund.setReason(reason);
+        refund.setStatus("APPLYING");
+        refund.setCreatedAt(now);
+        refundOrderMapper.insert(refund);
+        metrics.refund("APPLIED");
+        log.info(
+                "refund application accepted",
+                StructuredArguments.kv("event", "payment_refund_applied"),
+                StructuredArguments.kv("outcome", "ok"),
+                StructuredArguments.kv("refundNo", refund.getRefundNo()),
+                StructuredArguments.kv("orderNo", orderNo),
+                StructuredArguments.kv("userId", order.getUserId()),
+                StructuredArguments.kv("byOps", byOps),
+                StructuredArguments.kv("amountFen", refund.getAmountFen()));
+        return refund;
+    }
+
+    private static String truncate(String value) {
+        return value.length() <= 255 ? value : value.substring(0, 255);
+    }
+
+    private static RefundView view(RefundOrderRow refund) {
+        return new RefundView(
+                refund.getRefundNo(),
+                refund.getOrderNo(),
+                refund.getAmountFen(),
+                refund.getStatus(),
+                refund.getFailReason(),
+                refund.getCreatedAt(),
+                refund.getFinishedAt());
+    }
+
+    /** Refund snapshot exposed to the owning reader. */
+    public record RefundView(
+            String refundNo,
+            String orderNo,
+            long amountFen,
+            String status,
+            String failReason,
+            Instant createdAt,
+            Instant finishedAt) {}
+}

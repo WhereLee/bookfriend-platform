@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.gateway.mapper.ChatRequestMapper">
+
+  <insert id="insert">
+    INSERT INTO chat_requests (request_id, user_id, token_id, client_feature, model, stream, status,
+                               settle_status, hold_micros, price_rule_id, input_unit_price, output_unit_price,
+                               estimator_version, created_at)
+    VALUES (#{requestId}, #{userId}, #{tokenId}, #{clientFeature}, #{model}, #{stream}, 'ADMITTED',
+            'HELD', #{holdMicros}, #{priceRuleId}, #{inputUnitPrice}, #{outputUnitPrice},
+            #{estimatorVersion}, #{createdAt})
+  </insert>
+
+  <update id="markStreaming">
+    UPDATE chat_requests
+    SET status = 'STREAMING', upstream_channel_id = #{upstreamChannelId},
+        upstream_http_status = #{upstreamHttpStatus}
+    WHERE request_id = #{requestId} AND status = 'ADMITTED'
+  </update>
+
+  <update id="markSettled">
+    UPDATE chat_requests
+    SET status = #{status}, settle_status = 'SETTLED', error_code = #{errorCode},
+        usage_source = #{usageSource}, prompt_tokens = #{promptTokens},
+        completion_tokens = #{completionTokens}, cost_micros = #{costMicros},
+        estimator_version = #{estimatorVersion}, ttft_ms = #{ttftMs}, total_ms = #{totalMs},
+        upstream_http_status = #{upstreamHttpStatus}, finished_at = #{finishedAt}
+    WHERE request_id = #{requestId} AND settle_status = 'HELD'
+      AND status IN ('ADMITTED', 'STREAMING')
+  </update>
+
+  <update id="markReleased">
+    UPDATE chat_requests
+    SET status = #{status}, settle_status = 'RELEASED', cost_micros = 0, error_code = #{errorCode},
+        ttft_ms = #{ttftMs}, total_ms = #{totalMs}, upstream_http_status = #{upstreamHttpStatus},
+        finished_at = #{finishedAt}
+    WHERE request_id = #{requestId} AND settle_status = 'HELD'
+  </update>
+
+  <update id="markClosedWithUsage">
+    UPDATE chat_requests
+    SET status = #{status}, error_code = #{errorCode}, usage_source = #{usageSource},
+        prompt_tokens = #{promptTokens}, completion_tokens = #{completionTokens},
+        cost_micros = 0, estimator_version = #{estimatorVersion}, ttft_ms = #{ttftMs},
+        total_ms = #{totalMs}, upstream_http_status = #{upstreamHttpStatus}, finished_at = #{finishedAt}
+    WHERE request_id = #{requestId}
+  </update>
+
+  <update id="markSettleFailed">
+    UPDATE chat_requests
+    SET error_code = #{errorCode}
+    WHERE request_id = #{requestId}
+  </update>
+
+  <update id="markHoldExpired">
+    UPDATE chat_requests
+    SET status = CASE WHEN status IN ('ADMITTED', 'STREAMING') THEN 'UPSTREAM_FAILED' ELSE status END,
+        settle_status = 'RELEASED',
+        error_code = COALESCE(error_code, 'HOLD_EXPIRED'),
+        finished_at = COALESCE(finished_at, #{now})
+    WHERE request_id = #{requestId} AND settle_status = 'HELD'
+  </update>
+
+  <select id="selectByUser" resultType="com.bookfriend.gateway.gateway.model.ChatRequestViewRow">
+    SELECT id, request_id, model, stream, status, settle_status, prompt_tokens, completion_tokens,
+           cost_micros, usage_source, error_code, ttft_ms, total_ms, created_at, finished_at
+    FROM chat_requests
+    WHERE user_id = #{userId}
+    <if test="beforeId != null">
+      AND id &lt; #{beforeId}
+    </if>
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+  <select id="selectDetailByRequestId" resultType="com.bookfriend.gateway.gateway.model.ChatRequestViewRow">
+    SELECT id, request_id, model, stream, status, settle_status, prompt_tokens, completion_tokens,
+           cost_micros, usage_source, error_code, ttft_ms, total_ms, created_at, finished_at,
+           hold_micros, price_rule_id, input_unit_price, output_unit_price
+    FROM chat_requests
+    WHERE user_id = #{userId} AND request_id = #{requestId}
+  </select>
+
+</mapper>

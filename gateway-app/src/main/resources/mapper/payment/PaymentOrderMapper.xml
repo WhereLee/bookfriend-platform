@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.payment.mapper.PaymentOrderMapper">
+
+  <sql id="orderColumns">
+    id, order_no, user_id, product_type, purpose, product_code, amount_fen, included_micros, status, channel,
+    channel_trade_no, pay_url, expire_at, paid_at, closed_at, idempotency_key, created_at, updated_at
+  </sql>
+
+  <insert id="insert" parameterType="com.bookfriend.gateway.payment.model.PaymentOrderRow"
+          useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO payment_orders (order_no, user_id, product_type, purpose, product_code, amount_fen,
+                                included_micros, status, channel, channel_trade_no, pay_url, expire_at,
+                                paid_at, closed_at, idempotency_key, created_at, updated_at)
+    VALUES (#{orderNo}, #{userId}, #{productType}, #{purpose}, #{productCode}, #{amountFen},
+            #{includedMicros}, #{status}, #{channel}, #{channelTradeNo}, #{payUrl}, #{expireAt},
+            #{paidAt}, #{closedAt}, #{idempotencyKey}, #{createdAt}, #{updatedAt})
+  </insert>
+
+  <select id="selectByOrderNo" resultType="com.bookfriend.gateway.payment.model.PaymentOrderRow">
+    SELECT <include refid="orderColumns"/>
+    FROM payment_orders
+    WHERE order_no = #{orderNo}
+  </select>
+
+  <select id="selectByOrderNoForUpdate" resultType="com.bookfriend.gateway.payment.model.PaymentOrderRow">
+    SELECT <include refid="orderColumns"/>
+    FROM payment_orders
+    WHERE order_no = #{orderNo}
+    FOR UPDATE
+  </select>
+
+  <select id="selectLatestByIdempotencyKey" resultType="com.bookfriend.gateway.payment.model.PaymentOrderRow">
+    SELECT <include refid="orderColumns"/>
+    FROM payment_orders
+    WHERE user_id = #{userId} AND idempotency_key = #{idempotencyKey}
+    ORDER BY id DESC
+    LIMIT 1
+  </select>
+
+  <update id="markPaying">
+    UPDATE payment_orders
+    SET status = 'PAYING', channel_trade_no = #{channelTradeNo}, pay_url = #{payUrl}, updated_at = #{now}
+    WHERE order_no = #{orderNo} AND status = 'CREATED'
+  </update>
+
+  <!-- CREATED/PAYING cover normal callbacks; CLOSED covers the close-vs-pay race (caller logs it). -->
+  <update id="markPaid">
+    UPDATE payment_orders
+    SET status = 'PAID', channel_trade_no = #{channelTradeNo}, paid_at = #{paidAt}, updated_at = #{now}
+    WHERE order_no = #{orderNo} AND status IN ('CREATED', 'PAYING', 'CLOSED')
+  </update>
+
+  <update id="markClosed">
+    UPDATE payment_orders
+    SET status = 'CLOSED', closed_at = #{now}, updated_at = #{now}
+    WHERE order_no = #{orderNo} AND status IN ('CREATED', 'PAYING')
+  </update>
+
+  <update id="markRefunded">
+    UPDATE payment_orders
+    SET status = #{status}, updated_at = #{now}
+    WHERE order_no = #{orderNo} AND status = 'PAID'
+  </update>
+
+  <!-- CREATED means no channel debit ever succeeded (debit success moves the order to PAYING), so only
+       those can be closed on expiry; a PAYING renewal order is settled by query/close-race, never dropped. -->
+  <update id="closeOpenRenewals">
+    UPDATE payment_orders
+    SET status = 'CLOSED', closed_at = #{now}, updated_at = #{now}
+    WHERE user_id = #{userId} AND purpose = 'RENEWAL' AND status = 'CREATED'
+  </update>
+
+  <select id="selectCreatedBefore" resultType="com.bookfriend.gateway.payment.model.PaymentOrderRow">
+    SELECT <include refid="orderColumns"/>
+    FROM payment_orders
+    WHERE status = 'CREATED' AND purpose = 'PURCHASE' AND created_at &lt;= #{createdBefore}
+    ORDER BY id
+    LIMIT #{limit}
+  </select>
+
+  <select id="selectPayingForQuery" resultType="com.bookfriend.gateway.payment.model.PaymentOrderRow">
+    SELECT <include refid="orderColumns"/>
+    FROM payment_orders
+    WHERE status = 'PAYING' AND (expire_at &lt;= #{now} OR created_at &lt;= #{createdBefore})
+    ORDER BY id
+    LIMIT #{limit}
+  </select>
+
+  <select id="selectPayingExpired" resultType="com.bookfriend.gateway.payment.model.PaymentOrderRow">
+    SELECT <include refid="orderColumns"/>
+    FROM payment_orders
+    WHERE status = 'PAYING' AND expire_at &lt;= #{now}
+    ORDER BY id
+    LIMIT #{limit}
+  </select>
+
+  <select id="selectByUser" resultType="com.bookfriend.gateway.payment.model.PaymentOrderRow">
+    SELECT <include refid="orderColumns"/>
+    FROM payment_orders
+    WHERE user_id = #{userId}
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+  <select id="selectPaidBetween" resultType="com.bookfriend.gateway.payment.model.PaymentOrderRow">
+    SELECT <include refid="orderColumns"/>
+    FROM payment_orders
+    WHERE status IN ('PAID', 'PARTIAL_REFUNDED', 'REFUNDED')
+      AND paid_at &gt;= #{from} AND paid_at &lt; #{to}
+    ORDER BY id
+  </select>
+
+  <select id="selectForOps" resultType="com.bookfriend.gateway.payment.model.PaymentOrderRow">
+    SELECT <include refid="orderColumns"/>
+    FROM payment_orders
+    <where>
+      <if test="status != null and status != ''">AND status = #{status}</if>
+      <if test="userId != null">AND user_id = #{userId}</if>
+      <if test="beforeId != null">AND id &lt; #{beforeId}</if>
+    </where>
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+</mapper>

@@ -1,0 +1,33 @@
+package com.bookfriend.gateway.admin.web;
+
+import com.bookfriend.gateway.admin.service.OpsAccountService;
+import com.bookfriend.gateway.auth.model.AuthPrincipal;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/** OPS account recovery endpoints. */
+@RestController
+@RequestMapping("/api/ops")
+@PreAuthorize("hasRole('OPS')")
+@Tag(name = "Ops - Accounts", description = "运营账号协助：重置读者密码（一次性临时密码）")
+public class OpsAccountController {
+
+    private final OpsAccountService accountService;
+
+    public OpsAccountController(OpsAccountService accountService) {
+        this.accountService = accountService;
+    }
+
+    @PostMapping("/users/{userId}/reset-password")
+    @Operation(summary = "为读者生成一次性临时密码并吊销其全部登录会话")
+    public OpsAccountService.ResetResult resetPassword(
+            @AuthenticationPrincipal AuthPrincipal principal, @PathVariable long userId) {
+        return accountService.resetPassword(principal.userId(), userId);
+    }
+}

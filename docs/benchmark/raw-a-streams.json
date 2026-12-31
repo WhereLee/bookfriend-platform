@@ -1,0 +1,249 @@
+{
+  "layer": "A",
+  "model": "bf-mock-1",
+  "maxTokens": 16,
+  "users": 16,
+  "channelCapacityAdjustments": [],
+  "levels": [
+    {
+      "requests": 500,
+      "successful": 500,
+      "success_rate": 1.0,
+      "status_counts": {
+        "200": 500
+      },
+      "error_codes": {},
+      "ttft_ms": {
+        "p50": 1115.38,
+        "p95": 1757.39,
+        "p99": 1818.85
+      },
+      "total_ms": {
+        "p50": 1279.1,
+        "p95": 1875.0,
+        "p99": 1899.19
+      },
+      "ttft_ms_all": {
+        "p50": 1115.38,
+        "p95": 1757.39,
+        "p99": 1818.85
+      },
+      "total_ms_all": {
+        "p50": 1279.1,
+        "p95": 1875.0,
+        "p99": 1899.19
+      },
+      "duration_s": 2.138,
+      "success_per_s": 233.9,
+      "concurrency": 500,
+      "wallet": {
+        "users": 16,
+        "allVerified": true,
+        "levelSuccessesPerUserMin": 31,
+        "levelSuccessesPerUserMax": 32,
+        "totalFinalBalanceMicros": 799947000,
+        "totalLedgerSumMicros": 799947000,
+        "minFinalBalanceMicros": 49996608
+      },
+      "hold_latency": {
+        "metric": "wallet_hold (bf_gateway_wallet_hold_seconds, result=ok)",
+        "count": 500,
+        "mean_ms": 3.429,
+        "p95_ms_bucket_upper": 8.39,
+        "p99_ms_bucket_upper": 15.38
+      }
+    },
+    {
+      "requests": 1000,
+      "successful": 1000,
+      "success_rate": 1.0,
+      "status_counts": {
+        "200": 1000
+      },
+      "error_codes": {},
+      "ttft_ms": {
+        "p50": 2198.98,
+        "p95": 3157.98,
+        "p99": 3255.88
+      },
+      "total_ms": {
+        "p50": 2914.97,
+        "p95": 3646.88,
+        "p99": 3684.5
+      },
+      "ttft_ms_all": {
+        "p50": 2198.98,
+        "p95": 3157.98,
+        "p99": 3255.88
+      },
+      "total_ms_all": {
+        "p50": 2914.97,
+        "p95": 3646.88,
+        "p99": 3684.5
+      },
+      "duration_s": 4.291,
+      "success_per_s": 233.0,
+      "concurrency": 1000,
+      "wallet": {
+        "users": 16,
+        "allVerified": true,
+        "levelSuccessesPerUserMin": 62,
+        "levelSuccessesPerUserMax": 63,
+        "totalFinalBalanceMicros": 799841000,
+        "totalLedgerSumMicros": 799841000,
+        "minFinalBalanceMicros": 49989930
+      },
+      "hold_latency": {
+        "metric": "wallet_hold (bf_gateway_wallet_hold_seconds, result=ok)",
+        "count": 1000,
+        "mean_ms": 4.228,
+        "p95_ms_bucket_upper": 13.98,
+        "p99_ms_bucket_upper": 27.96
+      }
+    },
+    {
+      "requests": 2000,
+      "successful": 2000,
+      "success_rate": 1.0,
+      "status_counts": {
+        "200": 2000
+      },
+      "error_codes": {},
+      "ttft_ms": {
+        "p50": 4504.61,
+        "p95": 7158.62,
+        "p99": 7339.51
+      },
+      "total_ms": {
+        "p50": 5413.17,
+        "p95": 7609.42,
+        "p99": 7680.77
+      },
+      "ttft_ms_all": {
+        "p50": 4504.61,
+        "p95": 7158.62,
+        "p99": 7339.51
+      },
+      "total_ms_all": {
+        "p50": 5413.17,
+        "p95": 7609.42,
+        "p99": 7680.77
+      },
+      "duration_s": 8.79,
+      "success_per_s": 227.5,
+      "concurrency": 2000,
+      "wallet": {
+        "users": 16,
+        "allVerified": true,
+        "levelSuccessesPerUserMin": 125,
+        "levelSuccessesPerUserMax": 125,
+        "totalFinalBalanceMicros": 799629000,
+        "totalLedgerSumMicros": 799629000,
+        "minFinalBalanceMicros": 49976680
+      },
+      "hold_latency": {
+        "metric": "wallet_hold (bf_gateway_wallet_hold_seconds, result=ok)",
+        "count": 2000,
+        "mean_ms": 3.988,
+        "p95_ms_bucket_upper": 9.79,
+        "p99_ms_bucket_upper": 27.96
+      }
+    },
+    {
+      "requests": 3000,
+      "successful": 3000,
+      "success_rate": 1.0,
+      "status_counts": {
+        "200": 3000
+      },
+      "error_codes": {},
+      "ttft_ms": {
+        "p50": 7002.92,
+        "p95": 11068.94,
+        "p99": 11418.11
+      },
+      "total_ms": {
+        "p50": 8652.69,
+        "p95": 11914.95,
+        "p99": 12116.11
+      },
+      "ttft_ms_all": {
+        "p50": 7002.92,
+        "p95": 11068.94,
+        "p99": 11418.11
+      },
+      "total_ms_all": {
+        "p50": 8652.69,
+        "p95": 11914.95,
+        "p99": 12116.11
+      },
+      "duration_s": 13.866,
+      "success_per_s": 216.4,
+      "concurrency": 3000,
+      "wallet": {
+        "users": 16,
+        "allVerified": true,
+        "levelSuccessesPerUserMin": 187,
+        "levelSuccessesPerUserMax": 188,
+        "totalFinalBalanceMicros": 799311000,
+        "totalLedgerSumMicros": 799311000,
+        "minFinalBalanceMicros": 49956752
+      },
+      "hold_latency": {
+        "metric": "wallet_hold (bf_gateway_wallet_hold_seconds, result=ok)",
+        "count": 3000,
+        "mean_ms": 4.663,
+        "p95_ms_bucket_upper": 12.58,
+        "p99_ms_bucket_upper": 44.74
+      }
+    },
+    {
+      "requests": 5000,
+      "successful": 5000,
+      "success_rate": 1.0,
+      "status_counts": {
+        "200": 5000
+      },
+      "error_codes": {},
+      "ttft_ms": {
+        "p50": 13195.19,
+        "p95": 20323.66,
+        "p99": 21370.5
+      },
+      "total_ms": {
+        "p50": 15681.8,
+        "p95": 21799.48,
+        "p99": 22699.71
+      },
+      "ttft_ms_all": {
+        "p50": 13195.19,
+        "p95": 20323.66,
+        "p99": 21370.5
+      },
+      "total_ms_all": {
+        "p50": 15681.8,
+        "p95": 21799.48,
+        "p99": 22699.71
+      },
+      "duration_s": 24.823,
+      "success_per_s": 201.4,
+      "concurrency": 5000,
+      "wallet": {
+        "users": 16,
+        "allVerified": true,
+        "levelSuccessesPerUserMin": 312,
+        "levelSuccessesPerUserMax": 313,
+        "totalFinalBalanceMicros": 798781000,
+        "totalLedgerSumMicros": 798781000,
+        "minFinalBalanceMicros": 49923574
+      },
+      "hold_latency": {
+        "metric": "wallet_hold (bf_gateway_wallet_hold_seconds, result=ok)",
+        "count": 5000,
+        "mean_ms": 4.724,
+        "p95_ms_bucket_upper": 11.18,
+        "p99_ms_bucket_upper": 33.55
+      }
+    }
+  ]
+}

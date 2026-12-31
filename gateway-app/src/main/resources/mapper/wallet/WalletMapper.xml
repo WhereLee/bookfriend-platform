@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.wallet.mapper.WalletMapper">
+
+  <resultMap id="WalletRowMap" type="com.bookfriend.gateway.wallet.model.WalletRow">
+    <id property="userId" column="user_id"/>
+    <result property="subBalanceMicros" column="sub_balance_micros"
+            typeHandler="com.bookfriend.gateway.persistence.typehandler.MicrosTypeHandler"/>
+    <result property="subHeldMicros" column="sub_held_micros"
+            typeHandler="com.bookfriend.gateway.persistence.typehandler.MicrosTypeHandler"/>
+    <result property="packBalanceMicros" column="pack_balance_micros"
+            typeHandler="com.bookfriend.gateway.persistence.typehandler.MicrosTypeHandler"/>
+    <result property="packHeldMicros" column="pack_held_micros"
+            typeHandler="com.bookfriend.gateway.persistence.typehandler.MicrosTypeHandler"/>
+    <result property="version" column="version"/>
+    <result property="updatedAt" column="updated_at"/>
+  </resultMap>
+
+  <sql id="walletColumns">
+    user_id, sub_balance_micros, sub_held_micros, pack_balance_micros, pack_held_micros, version, updated_at
+  </sql>
+
+  <insert id="insert" parameterType="com.bookfriend.gateway.wallet.model.WalletRow">
+    INSERT INTO wallets (user_id, sub_balance_micros, sub_held_micros,
+                         pack_balance_micros, pack_held_micros, version, updated_at)
+    VALUES (#{userId},
+            #{subBalanceMicros, typeHandler=com.bookfriend.gateway.persistence.typehandler.MicrosTypeHandler},
+            #{subHeldMicros, typeHandler=com.bookfriend.gateway.persistence.typehandler.MicrosTypeHandler},
+            #{packBalanceMicros, typeHandler=com.bookfriend.gateway.persistence.typehandler.MicrosTypeHandler},
+            #{packHeldMicros, typeHandler=com.bookfriend.gateway.persistence.typehandler.MicrosTypeHandler},
+            #{version}, #{updatedAt})
+  </insert>
+
+  <select id="selectByUserId" resultMap="WalletRowMap">
+    SELECT <include refid="walletColumns"/>
+    FROM wallets
+    WHERE user_id = #{userId}
+  </select>
+
+  <select id="selectForUpdate" resultMap="WalletRowMap">
+    SELECT <include refid="walletColumns"/>
+    FROM wallets
+    WHERE user_id = #{userId}
+    FOR UPDATE
+  </select>
+
+  <!-- MySQL evaluates SET assignments left to right: compute pack_held first while sub_held still holds its old value. -->
+  <update id="holdConditionalUpdate">
+    UPDATE wallets
+    SET pack_held_micros = pack_held_micros
+            + (#{holdMicros} - LEAST(#{holdMicros}, sub_balance_micros - sub_held_micros)),
+        sub_held_micros = sub_held_micros + LEAST(#{holdMicros}, sub_balance_micros - sub_held_micros),
+        version = version + 1,
+        updated_at = #{now}
+    WHERE user_id = #{userId}
+      AND (sub_balance_micros - sub_held_micros) + (pack_balance_micros - pack_held_micros) &gt;= #{holdMicros}
+  </update>
+
+  <update id="settleConditionalUpdate">
+    UPDATE wallets
+    SET sub_balance_micros = sub_balance_micros - #{subCost},
+        sub_held_micros = sub_held_micros - #{subHold},
+        pack_balance_micros = pack_balance_micros - #{packCost},
+        pack_held_micros = pack_held_micros - #{packHold},
+        version = version + 1,
+        updated_at = #{now}
+    WHERE user_id = #{userId}
+      AND sub_held_micros &gt;= #{subHold}
+      AND pack_held_micros &gt;= #{packHold}
+      AND sub_balance_micros &gt;= #{subCost}
+      AND pack_balance_micros &gt;= #{packCost}
+  </update>
+
+  <update id="releaseConditionalUpdate">
+    UPDATE wallets
+    SET sub_held_micros = sub_held_micros - #{subHold},
+        pack_held_micros = pack_held_micros - #{packHold},
+        version = version + 1,
+        updated_at = #{now}
+    WHERE user_id = #{userId}
+      AND sub_held_micros &gt;= #{subHold}
+      AND pack_held_micros &gt;= #{packHold}
+  </update>
+
+  <update id="grantConditionalUpdate">
+    UPDATE wallets
+    SET sub_balance_micros = sub_balance_micros + #{subAmount},
+        pack_balance_micros = pack_balance_micros + #{packAmount},
+        version = version + 1,
+        updated_at = #{now}
+    WHERE user_id = #{userId}
+      AND sub_balance_micros + #{subAmount} &gt;= 0
+      AND pack_balance_micros + #{packAmount} &gt;= 0
+  </update>
+
+  <update id="expireConditionalUpdate">
+    UPDATE wallets
+    <choose>
+      <when test="bucket == 'SUBSCRIPTION'">
+        SET sub_balance_micros = sub_balance_micros - #{amount},
+      </when>
+      <otherwise>
+        SET pack_balance_micros = pack_balance_micros - #{amount},
+      </otherwise>
+    </choose>
+        version = version + 1,
+        updated_at = #{now}
+    WHERE user_id = #{userId}
+    <choose>
+      <when test="bucket == 'SUBSCRIPTION'">
+        AND sub_balance_micros - sub_held_micros &gt;= #{amount}
+      </when>
+      <otherwise>
+        AND pack_balance_micros - pack_held_micros &gt;= #{amount}
+      </otherwise>
+    </choose>
+  </update>
+
+
+  <update id="refundConditionalUpdate">
+    UPDATE wallets
+    SET pack_balance_micros = pack_balance_micros - #{amount},
+        version = version + 1,
+        updated_at = #{now}
+    WHERE user_id = #{userId}
+      AND pack_balance_micros - pack_held_micros &gt;= #{amount}
+  </update>
+
+  <update id="adjustDeductConditionalUpdate">
+    UPDATE wallets
+    <choose>
+      <when test="bucket == 'SUBSCRIPTION'">
+        SET sub_balance_micros = sub_balance_micros - #{amount},
+      </when>
+      <otherwise>
+        SET pack_balance_micros = pack_balance_micros - #{amount},
+      </otherwise>
+    </choose>
+        version = version + 1,
+        updated_at = #{now}
+    WHERE user_id = #{userId}
+    <choose>
+      <when test="bucket == 'SUBSCRIPTION'">
+        AND sub_balance_micros - sub_held_micros &gt;= #{amount}
+      </when>
+      <otherwise>
+        AND pack_balance_micros - pack_held_micros &gt;= #{amount}
+      </otherwise>
+    </choose>
+  </update>
+
+</mapper>

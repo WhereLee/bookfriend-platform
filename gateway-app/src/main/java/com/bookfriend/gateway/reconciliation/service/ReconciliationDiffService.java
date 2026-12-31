@@ -1,0 +1,84 @@
+package com.bookfriend.gateway.reconciliation.service;
+
+import com.bookfriend.gateway.common.time.BusinessCalendar;
+import com.bookfriend.gateway.reconciliation.mapper.ReconciliationMapper;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import net.logstash.logback.argument.StructuredArguments;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Records billing anomalies as explicit reconciliation diff items (OPEN). Runs in a REQUIRES_NEW
+ * transaction so the diff survives rollback of the failed money mutation.
+ */
+@Service
+public class ReconciliationDiffService {
+
+    private static final Logger log = LoggerFactory.getLogger(ReconciliationDiffService.class);
+    private static final String KIND_USAGE = "USAGE";
+
+    private final ReconciliationMapper reconciliationMapper;
+    private final BusinessCalendar calendar;
+    private final Clock clock;
+
+    public ReconciliationDiffService(
+            ReconciliationMapper reconciliationMapper, BusinessCalendar calendar, Clock clock) {
+        this.reconciliationMapper = reconciliationMapper;
+        this.calendar = calendar;
+        this.clock = clock;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    public void recordLateUsage(String requestId, long userId, long costMicros, String note) {
+        record("LATE_USAGE_UNSETTLED", requestId, costMicros, 0L, "userId=" + userId + "; " + note);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    public void recordSettleInvariantViolation(String requestId, long userId, long costMicros, String note) {
+        record("SETTLE_INVARIANT_VIOLATION", requestId, costMicros, 0L, "userId=" + userId + "; " + note);
+    }
+
+    private void record(String type, String requestId, long localMicros, long externalMicros, String note) {
+        Instant now = clock.instant();
+        LocalDate bizDate = calendar.bizDate(now);
+        reconciliationMapper.ensureRun(KIND_USAGE, bizDate, "COMPLETED", now);
+        Long runId = reconciliationMapper.selectRunId(KIND_USAGE, bizDate);
+        if (runId == null) {
+            throw new IllegalStateException("reconciliation run missing after ensureRun");
+        }
+        long diffMicros = localMicros - externalMicros;
+        reconciliationMapper.insertItem(
+                runId,
+                KIND_USAGE,
+                requestId,
+                null,
+                localMicros,
+                externalMicros,
+                diffMicros,
+                type,
+                "OPEN",
+                truncate(note),
+                now,
+                null);
+        log.warn(
+                "reconciliation diff created",
+                StructuredArguments.kv("event", "recon_diff_created"),
+                StructuredArguments.kv("outcome", "failed"),
+                StructuredArguments.kv("kind", KIND_USAGE),
+                StructuredArguments.kv("itemType", type),
+                StructuredArguments.kv("ref", requestId),
+                StructuredArguments.kv("diffMicros", diffMicros));
+    }
+
+    private static String truncate(String value) {
+        if (value == null) {
+            return null;
+        }
+        return value.length() <= 255 ? value : value.substring(0, 255);
+    }
+}

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.payment.mapper.IdempotencyMapper">
+
+  <insert id="insertReserve">
+    INSERT INTO idempotency_keys (user_id, scope, key_hash, status, expires_at, created_at, updated_at)
+    VALUES (#{userId}, #{scope}, #{keyHash}, #{status}, #{expiresAt}, #{now}, #{now})
+  </insert>
+
+  <select id="select" resultType="com.bookfriend.gateway.payment.model.IdempotencyRow">
+    SELECT user_id, scope, key_hash, status, response_status, CAST(response_json AS CHAR) AS response_json,
+           expires_at, created_at, updated_at
+    FROM idempotency_keys
+    WHERE user_id = #{userId} AND scope = #{scope} AND key_hash = #{keyHash}
+  </select>
+
+  <update id="markCompleted">
+    UPDATE idempotency_keys
+    SET status = 'COMPLETED', response_status = #{responseStatus}, response_json = CAST(#{responseJson} AS JSON),
+        updated_at = #{now}
+    WHERE user_id = #{userId} AND scope = #{scope} AND key_hash = #{keyHash} AND status = 'IN_PROGRESS'
+  </update>
+
+  <update id="markFailed">
+    UPDATE idempotency_keys
+    SET status = 'FAILED', updated_at = #{now}
+    WHERE user_id = #{userId} AND scope = #{scope} AND key_hash = #{keyHash} AND status = 'IN_PROGRESS'
+  </update>
+
+  <update id="reacquireFailed">
+    UPDATE idempotency_keys
+    SET status = 'IN_PROGRESS', expires_at = #{expiresAt}, response_status = NULL, response_json = NULL,
+        updated_at = #{now}
+    WHERE user_id = #{userId} AND scope = #{scope} AND key_hash = #{keyHash} AND status = 'FAILED'
+  </update>
+
+  <delete id="deleteExpired">
+    DELETE FROM idempotency_keys WHERE expires_at &lt; #{now}
+  </delete>
+
+</mapper>

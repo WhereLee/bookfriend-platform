@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.admin.mapper.OpsQueryMapper">
+
+  <select id="countUsers" resultType="long">
+    SELECT COUNT(*) FROM users
+  </select>
+
+  <select id="countActiveSubscriptions" resultType="long">
+    SELECT COUNT(*) FROM subscriptions WHERE status = 'ACTIVE'
+  </select>
+
+  <select id="sumPaidFen" resultType="long">
+    SELECT COALESCE(SUM(amount_fen), 0)
+    FROM payment_orders
+    WHERE status IN ('PAID', 'PARTIAL_REFUNDED', 'REFUNDED')
+  </select>
+
+  <select id="sumRefundedFen" resultType="long">
+    SELECT COALESCE(SUM(amount_fen), 0)
+    FROM refund_orders
+    WHERE status = 'SUCCESS'
+  </select>
+
+  <select id="sumConsumptionMicros" resultType="long">
+    SELECT COALESCE(SUM(e.amount_micros), 0)
+    FROM ledger_entries e
+    JOIN ledger_accounts a ON a.id = e.account_id
+    WHERE a.account_type = 'SYS_CONSUMPTION'
+      AND e.entry_type = 'CONSUMPTION'
+      AND e.created_at &gt;= #{from} AND e.created_at &lt; #{to}
+  </select>
+
+  <select id="countRequestsBetween" resultType="long">
+    SELECT COUNT(*)
+    FROM chat_requests
+    WHERE created_at &gt;= #{from} AND created_at &lt; #{to}
+  </select>
+
+  <select id="countErrorRequestsBetween" resultType="long">
+    SELECT COUNT(*)
+    FROM chat_requests
+    WHERE created_at &gt;= #{from} AND created_at &lt; #{to}
+      AND status IN ('UPSTREAM_FAILED', 'TIMEOUT')
+  </select>
+
+  <select id="countOpenReconByKind" resultType="com.bookfriend.gateway.admin.model.KindCountRow">
+    SELECT kind, COUNT(*) AS count
+    FROM reconciliation_items
+    WHERE status = 'OPEN'
+    GROUP BY kind
+    ORDER BY kind
+  </select>
+
+  <select id="countOutboxByStatus" resultType="long">
+    SELECT COUNT(*) FROM outbox_events WHERE status = #{status}
+  </select>
+
+  <select id="selectUsers" resultType="com.bookfriend.gateway.admin.model.AdminUserRow">
+    SELECT u.id,
+           u.email,
+           u.role,
+           u.status,
+           u.created_at,
+           COALESCE(w.sub_balance_micros, 0) AS sub_balance_micros,
+           COALESCE(w.sub_held_micros, 0) AS sub_held_micros,
+           COALESCE(w.pack_balance_micros, 0) AS pack_balance_micros,
+           COALESCE(w.pack_held_micros, 0) AS pack_held_micros
+    FROM users u
+    LEFT JOIN wallets w ON w.user_id = u.id
+    <where>
+      <if test="query != null and query != ''">
+        AND (u.email LIKE CONCAT('%', #{query}, '%') OR CAST(u.id AS CHAR) = #{query})
+      </if>
+      <if test="beforeId != null">AND u.id &lt; #{beforeId}</if>
+    </where>
+    ORDER BY u.id DESC
+    LIMIT #{limit}
+  </select>
+
+  <select id="selectRequests" resultType="com.bookfriend.gateway.admin.model.AdminRequestRow">
+    SELECT id, request_id, user_id, model, stream, status, settle_status, prompt_tokens,
+           completion_tokens, cost_micros, usage_source, error_code, created_at, finished_at
+    FROM chat_requests
+    <where>
+      <if test="userId != null">AND user_id = #{userId}</if>
+      <if test="status != null and status != ''">AND status = #{status}</if>
+      <if test="model != null and model != ''">AND model = #{model}</if>
+      <if test="beforeId != null">AND id &lt; #{beforeId}</if>
+    </where>
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+</mapper>

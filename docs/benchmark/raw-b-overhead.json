@@ -1,0 +1,91 @@
+{
+  "layer": "B",
+  "model": "bf-mock-1",
+  "users": 8,
+  "concurrency": 8,
+  "requests": 800,
+  "mockTtftMs": 100,
+  "direct": {
+    "requests": 800,
+    "successful": 800,
+    "success_rate": 1.0,
+    "status_counts": {
+      "200": 800
+    },
+    "error_codes": {},
+    "ttft_ms": {
+      "p50": 108.04,
+      "p95": 121.46,
+      "p99": 123.65
+    },
+    "total_ms": {
+      "p50": 110.12,
+      "p95": 125.13,
+      "p99": 128.58
+    },
+    "ttft_ms_all": {
+      "p50": 108.04,
+      "p95": 121.46,
+      "p99": 123.65
+    },
+    "total_ms_all": {
+      "p50": 110.12,
+      "p95": 125.13,
+      "p99": 128.58
+    },
+    "duration_s": 11.459,
+    "success_per_s": 69.8
+  },
+  "gateway": {
+    "requests": 800,
+    "successful": 800,
+    "success_rate": 1.0,
+    "status_counts": {
+      "200": 800
+    },
+    "error_codes": {},
+    "ttft_ms": {
+      "p50": 135.69,
+      "p95": 152.48,
+      "p99": 185.81
+    },
+    "total_ms": {
+      "p50": 162.77,
+      "p95": 186.79,
+      "p99": 212.59
+    },
+    "ttft_ms_all": {
+      "p50": 135.69,
+      "p95": 152.48,
+      "p99": 185.81
+    },
+    "total_ms_all": {
+      "p50": 162.77,
+      "p95": 186.79,
+      "p99": 212.59
+    },
+    "duration_s": 16.598,
+    "success_per_s": 48.2,
+    "wallet": {
+      "users": 8,
+      "allVerified": true,
+      "successesPerUserMin": 100,
+      "successesPerUserMax": 100,
+      "totalFinalBalanceMicros": 399915200,
+      "totalLedgerSumMicros": 399915200,
+      "minFinalBalanceMicros": 49989400
+    }
+  },
+  "overhead_ms": {
+    "ttft_ms": {
+      "p50": 27.65,
+      "p95": 31.02,
+      "p99": 62.16
+    },
+    "total_ms": {
+      "p50": 52.65,
+      "p95": 61.66,
+      "p99": 84.01
+    }
+  }
+}

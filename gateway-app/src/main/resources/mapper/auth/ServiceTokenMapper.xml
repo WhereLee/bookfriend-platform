@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.auth.mapper.ServiceTokenMapper">
+
+  <sql id="serviceTokenColumns">
+    id, user_id, name, token_prefix, token_hash, status, last_used_at, created_at, revoked_at
+  </sql>
+
+  <insert id="insert" parameterType="com.bookfriend.gateway.auth.model.ServiceTokenRow"
+          useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO service_tokens (user_id, name, token_prefix, token_hash, status, last_used_at, created_at, revoked_at)
+    VALUES (#{userId}, #{name}, #{tokenPrefix}, #{tokenHash}, #{status}, #{lastUsedAt}, #{createdAt}, #{revokedAt})
+  </insert>
+
+  <select id="selectById" resultType="com.bookfriend.gateway.auth.model.ServiceTokenRow">
+    SELECT <include refid="serviceTokenColumns"/>
+    FROM service_tokens
+    WHERE id = #{id}
+  </select>
+
+  <select id="selectByTokenHash" resultType="com.bookfriend.gateway.auth.model.ServiceTokenRow">
+    SELECT <include refid="serviceTokenColumns"/>
+    FROM service_tokens
+    WHERE token_hash = #{tokenHash}
+  </select>
+
+  <select id="selectByUserId" resultType="com.bookfriend.gateway.auth.model.ServiceTokenRow">
+    SELECT <include refid="serviceTokenColumns"/>
+    FROM service_tokens
+    WHERE user_id = #{userId}
+    ORDER BY id DESC
+  </select>
+
+  <update id="revoke">
+    UPDATE service_tokens
+    SET status = 'REVOKED', revoked_at = #{now}
+    WHERE id = #{id} AND user_id = #{userId} AND status = 'ACTIVE'
+  </update>
+
+  <update id="touchLastUsed">
+    UPDATE service_tokens
+    SET last_used_at = #{now}
+    WHERE id = #{id} AND status = 'ACTIVE'
+      AND (last_used_at IS NULL OR last_used_at &lt; #{olderThan})
+  </update>
+
+</mapper>

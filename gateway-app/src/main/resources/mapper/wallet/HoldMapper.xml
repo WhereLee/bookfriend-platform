@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.wallet.mapper.HoldMapper">
+
+  <resultMap id="HoldRowMap" type="com.bookfriend.gateway.wallet.model.HoldRow">
+    <id property="id" column="id"/>
+    <result property="requestId" column="request_id"/>
+    <result property="userId" column="user_id"/>
+    <result property="subHoldMicros" column="sub_hold_micros"
+            typeHandler="com.bookfriend.gateway.persistence.typehandler.MicrosTypeHandler"/>
+    <result property="packHoldMicros" column="pack_hold_micros"
+            typeHandler="com.bookfriend.gateway.persistence.typehandler.MicrosTypeHandler"/>
+    <result property="status" column="status"/>
+    <result property="expiresAt" column="expires_at"/>
+    <result property="createdAt" column="created_at"/>
+    <result property="closedAt" column="closed_at"/>
+  </resultMap>
+
+  <sql id="holdColumns">
+    id, request_id, user_id, sub_hold_micros, pack_hold_micros, status, expires_at, created_at, closed_at
+  </sql>
+
+  <insert id="insert" parameterType="com.bookfriend.gateway.wallet.model.HoldRow"
+          useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO holds (request_id, user_id, sub_hold_micros, pack_hold_micros, status,
+                       expires_at, created_at, closed_at)
+    VALUES (#{requestId}, #{userId},
+            #{subHoldMicros, typeHandler=com.bookfriend.gateway.persistence.typehandler.MicrosTypeHandler},
+            #{packHoldMicros, typeHandler=com.bookfriend.gateway.persistence.typehandler.MicrosTypeHandler},
+            #{status}, #{expiresAt}, #{createdAt}, #{closedAt})
+  </insert>
+
+  <select id="selectByRequestId" resultMap="HoldRowMap">
+    SELECT <include refid="holdColumns"/>
+    FROM holds
+    WHERE request_id = #{requestId}
+  </select>
+
+  <update id="markSettled">
+    UPDATE holds
+    SET status = 'SETTLED', closed_at = #{now}
+    WHERE request_id = #{requestId} AND status = 'HELD'
+  </update>
+
+  <update id="markReleased">
+    UPDATE holds
+    SET status = 'RELEASED', closed_at = #{now}
+    WHERE request_id = #{requestId} AND status = 'HELD'
+  </update>
+
+  <update id="markExpired">
+    UPDATE holds
+    SET status = 'EXPIRED', closed_at = #{now}
+    WHERE request_id = #{requestId} AND status = 'HELD' AND expires_at &lt;= #{now}
+  </update>
+
+  <select id="selectExpiredForUpdate" resultMap="HoldRowMap">
+    SELECT <include refid="holdColumns"/>
+    FROM holds
+    WHERE status = 'HELD' AND expires_at &lt;= #{now}
+    ORDER BY expires_at, id
+    LIMIT #{limit}
+    FOR UPDATE SKIP LOCKED
+  </select>
+
+</mapper>

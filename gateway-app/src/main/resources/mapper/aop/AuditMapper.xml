@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.aop.AuditMapper">
+
+  <insert id="insert">
+    INSERT INTO audit_logs (actor_type, actor_id, action, target_type, target_id, before_json, after_json,
+                            trace_id, created_at)
+    VALUES (#{actorType}, #{actorId}, #{action}, #{targetType}, #{targetId},
+            CAST(#{beforeJson} AS JSON), CAST(#{afterJson} AS JSON), #{traceId}, #{now})
+  </insert>
+
+  <select id="selectPage" resultType="com.bookfriend.gateway.aop.model.AuditLogRow">
+    SELECT id, actor_type, actor_id, action, target_type, target_id, before_json, after_json, trace_id, created_at
+    FROM audit_logs
+    <where>
+      <if test="actorId != null and actorId != ''">AND actor_id = #{actorId}</if>
+      <if test="action != null and action != ''">AND action = #{action}</if>
+      <if test="targetType != null and targetType != ''">AND target_type = #{targetType}</if>
+      <if test="targetId != null and targetId != ''">AND target_id = #{targetId}</if>
+      <if test="beforeId != null">AND id &lt; #{beforeId}</if>
+    </where>
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+</mapper>

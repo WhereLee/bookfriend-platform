@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.metering.mapper.PricingRuleMapper">
+
+  <sql id="pricingColumns">
+    id, model, input_price_micros_per_million, output_price_micros_per_million, effective_from, created_by, created_at
+  </sql>
+
+  <insert id="insert" parameterType="com.bookfriend.gateway.metering.model.PricingRuleRow"
+          useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO pricing_rules (model, input_price_micros_per_million, output_price_micros_per_million,
+                               effective_from, created_by, created_at)
+    VALUES (#{model}, #{inputPriceMicrosPerMillion}, #{outputPriceMicrosPerMillion},
+            #{effectiveFrom}, #{createdBy}, #{createdAt})
+  </insert>
+
+  <select id="selectEffective" resultType="com.bookfriend.gateway.metering.model.PricingRuleRow">
+    SELECT <include refid="pricingColumns"/>
+    FROM pricing_rules
+    WHERE model = #{model} AND effective_from &lt;= #{now}
+    ORDER BY effective_from DESC, id DESC
+    LIMIT 1
+  </select>
+
+  <select id="selectByModel" resultType="com.bookfriend.gateway.metering.model.PricingRuleRow">
+    SELECT <include refid="pricingColumns"/>
+    FROM pricing_rules
+    WHERE model = #{model}
+    ORDER BY effective_from DESC, id DESC
+  </select>
+
+  <select id="selectAll" resultType="com.bookfriend.gateway.metering.model.PricingRuleRow">
+    SELECT <include refid="pricingColumns"/>
+    FROM pricing_rules
+    <where>
+      <if test="model != null and model != ''">AND model = #{model}</if>
+    </where>
+    ORDER BY model, effective_from DESC, id DESC
+    LIMIT 500
+  </select>
+
+</mapper>

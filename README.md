@@ -1,0 +1,205 @@
+# bookfriend-gateway
+
+BookFriend 订阅接入网关（Java 21 / Spring Boot 3）。设计见 [../架构设计.md](../架构设计.md)，方向见 [../方向文档.md](../方向文档.md)；订阅体验的行业调研与补齐规划见补充文档 [../订阅体验调研与补齐方案.md](../订阅体验调研与补齐方案.md)（P0：续费扣款闭环/取消续费/我的套餐、额度用尽路径；P1：用量汇总/模型倍率）。
+
+当前进度：**M6（订阅体验补齐）已完成**（P0：续费扣款闭环——收银台勾选签约自动续费、VirtualPay 签约/代扣/解约、`SubscriptionRenewalJob` 到期代扣 + 6h/24h 间隔重试 + 72h 宽限 + 过期清零并关闭未成功代扣的续费单、`GET /api/me/subscription`/取消自动续费/手动续订订单、OPS `POST /api/ops/subscriptions/{userId}/renew-now` 审计演示、`QUOTA_WARN` 80% 预警、402 `error.actions` 与 429 `retryAfterSeconds`；P1：`GET /api/usage/summary` 用量汇总、模型相对倍率 `x_bf_multiplier` 与 `/v1/models` 扩展、读者页「我的套餐」「用量汇总」区块），并完成 **R1 边界修复**（查单/对账补单保留签约信息、代扣成功先落 `PAYING`、重试间隔按上次失败时间、手动续订与已签约自动续费互斥）。gateway 151 例 + virtualpay 19 例 = 170 例全绿。M0–M6 全部完成。
+
+（历史：M4 对账/运营/内置页/CORS/OpenAPI/`Asia/Shanghai` 日切；M3 VirtualPay 渠道+支付闭环+outbox/RocketMQ/通知/读者查询/切面链；M2 计量/价格快照/两桶钱包/复式账本/准入限流；M1 鉴权/OpenAI 兼容网关/SSE 透传/Resilience4j。）
+
+计费原则：**用多少付多少，没产出不扣费；中断按已产出估算并标注 `usage_source=ESTIMATED`**；上游 402/429/5xx 错误与额度不足均不静默降级。
+
+## 模块
+
+- `gateway-app`（端口 8080）：商户侧网关——`/api/*`（读者/运营）、`/v1/*`（OpenAI 兼容）、`/api/webhooks/payment/*`（支付回调）。
+- `virtualpay-simulator`（端口 8090）：虚拟支付渠道（独立库 `bookfriend_virtualpay`）。
+
+## 本地前置
+
+```bash
+# 1) JDK 21 + Maven 3.9（本机默认 D:/java = Corretto 21）
+java -version && mvn -version
+
+# 2) 建库与专用账号（幂等；不触碰其他已有库）
+mysql -h 127.0.0.1 -P 3306 -uroot -proot < scripts/init-local-db.sql
+
+# 3) Redis（本机 F:/Redis，仅回环、不落盘，避免改动已有 dump.rdb）
+"F:/Redis/redis-server.exe" --port 6379 --bind 127.0.0.1 --save "" --appendonly no
+
+# 4) RocketMQ 5.3.1 namesrv + broker（outbox 投递与 MQ 集成测试必需；JDK 21 可运行）
+#    Git Bash / Linux：
+"$ROCKETMQ_HOME/bin/mqnamesrv" &
+"$ROCKETMQ_HOME/bin/mqbroker" -n 127.0.0.1:9876 -c conf/broker.conf &
+#    Windows 建议直接使用发行包 cmd 脚本（内置 256m/512m 小堆配置，JAVA_HOME 指向 JDK 21）：
+#    set JAVA_HOME=D://java
+#    D://rocketmq-5.3.1//rocketmq-all-5.3.1-bin-release//bin//mqnamesrv.cmd
+#    D://rocketmq-5.3.1//rocketmq-all-5.3.1-bin-release//bin//mqbroker.cmd -n 127.0.0.1:9876 -c D://rocketmq-5.3.1//rocketmq-all-5.3.1-bin-release//conf//broker.conf
+
+# 5) 可选：本地重新生成 VirtualPay RSA2 密钥（默认 local profile 已内置仅本地可用的测试密钥对）
+bash scripts/generate-local-keys.sh    # 输出 keys/local.env（已 gitignore），按提示 export 后同时启动网关与模拟器
+```
+
+## 构建与测试
+
+```bash
+# 全量：单元 + 集成（需本机 MySQL、Redis 与 RocketMQ namesrv/broker 已启动）+ ArchUnit + Spotless + SpotBugs + JaCoCo 门禁
+mvn -B verify
+
+# 仅快速单测（不依赖中间件）
+mvn -B test -Dtest='!*IntegrationTest,!*ApplicationTests'
+```
+
+集成测试使用独立测试库 `bookfriend_gateway_test` / `bookfriend_virtualpay_test` 与 Redis DB 15；测试不 mock Mapper、不用 H2，上游错误/流式场景使用测试内真实回环 HTTP stub。CI（GitHub Actions）用 MySQL 8 + Redis 7 service containers 跑同一套 `mvn verify`。
+
+支付测试说明：网关测试通过回环 `StubVirtualPay`（完整实现签名协议：校验商户签名、签发/校验平台回调签名、维护交易/退款状态与日账单）替代外部渠道边界；`virtualpay-simulator` 模块使用独立真实 HTTP + MySQL 测试自证协议行为；两模块跨进程联调使用各自 `local` profile（内置仅本地可用的测试密钥对）手工冒烟验证。
+
+## 运行（M1：网关 + 内置 mock 上游）
+
+```bash
+# 网关同时开启 local（开发种子/OpenAPI）与 mock（内置可控上游 127.0.0.1:18090）
+mvn -pl gateway-app spring-boot:run -Dspring-boot.run.profiles=local,mock
+
+# 虚拟渠道（M3 起使用）
+mvn -pl virtualpay-simulator spring-boot:run -Dspring-boot.run.profiles=local
+```
+
+- `local` profile 内置仅供本地开发的默认密钥（`BF_GW_MASTER_KEY`、`GATEWAY_JWT_SECRETS`，格式分别为 `kid:base64(32B)` / `kid:base64(≥32B)`）；其他 profile 必须通过环境变量提供，缺失时启动 fail-fast。
+- `local`/`mock` 会幂等写入开发种子（`bf.gateway.dev-seed.enabled`，默认开）：套餐 `reader-monthly`（¥19.90/30 天/`30_000_000 micros`/并发 5/RPM 60/TPM 100000）与额度包 `pack-10`（¥10/`10_000_000 micros`）；演示读者 `reader@bookfriend.local` / `BookFriend#2026`（自动订阅月卡并发放首期额度，走复式账本）；本地运营账号 `ops@bookfriend.local` / `BookFriend#2026`（role=OPS，用于 `/ops` 与 `/api/ops/**`）；一条指向 mock 上游的 ACTIVE 通道（`bf-mock-1`、`bf-mock-tools`，`context_window=32768`、`max_output_tokens=4096`，Key 仅存 AES-GCM 密文与末 4 位）及价格规则（输入 2 元/百万 token、输出 8 元/百万 token）。
+- 内置极简页面（无前端构建步骤、原生 fetch + CSP 同源脚本，浏览器打开即用）：读者页 `http://127.0.0.1:8080/reader`（或 `/`）、运营页 `http://127.0.0.1:8080/ops`、设备配对页 `http://127.0.0.1:8080/device`；OpenAPI JSON `/v3/api-docs` 与 Swagger UI `/swagger-ui.html`（`local`/`test` 下公开，其他环境需 `bf.gateway.openapi.public-docs=true` 或携带访问令牌）。
+- 业务日切（对账、账单、低余额去重）统一使用 `Asia/Shanghai`（`bf.gateway.business-zone` / `GATEWAY_BUSINESS_ZONE`；模拟器 `bf.virtualpay.business-zone` / `VP_BUSINESS_ZONE`）；存储与 JSON 时间戳仍为 UTC Instant。
+- 准入限流为 Redis Lua 单脚本（`resources/redis/lua/*.lua`）：默认 `bf.gateway.admission.{rpm-limit=60,tpm-limit=100000,max-concurrency=5}`（M3 起切换为订阅套餐值）；Redis 不可用时准入 fail-closed 返回 503。
+
+冒烟（读者注册/登录 → 服务令牌 → 模型 → 流式问答）：
+
+```bash
+curl -s http://127.0.0.1:8080/actuator/health
+TOKEN=$(curl -s -X POST http://127.0.0.1:8080/api/auth/login -H 'Content-Type: application/json' \
+  -d '{"email":"reader@bookfriend.local","password":"BookFriend#2026"}' | python -c "import json,sys;print(json.load(sys.stdin)['accessToken'])")
+SK=$(curl -s -X POST http://127.0.0.1:8080/api/service-tokens -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"name":"bookfriend-cli"}' | python -c "import json,sys;print(json.load(sys.stdin)['token'])")
+curl -s http://127.0.0.1:8080/v1/models -H "Authorization: Bearer $SK"
+curl -sN http://127.0.0.1:8080/v1/chat/completions -H "Authorization: Bearer $SK" -H 'Content-Type: application/json' \
+  -d '{"model":"bf-mock-1","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"你好"}]}'
+```
+
+## BookFriend Phase 0 接入（零改动，只改 `.env`）
+
+```dotenv
+HARNESS_PROVIDER=bookfriend
+HARNESS_MODEL=bf-mock-1
+HARNESS_BASE_URL=http://127.0.0.1:8080/v1
+HARNESS_API_KEY=sk-bf-xxxxxxxx        # 上面创建的服务令牌
+HARNESS_PROTOCOL=chat_completions
+HARNESS_CONTEXT_WINDOW=32768          # 取自 GET /v1/models 的 context_window
+HARNESS_MAX_OUTPUT_TOKENS=4096        # 取自 GET /v1/models 的 max_output_tokens
+# HARNESS_FALLBACK_* / HARNESS_THIRD_* 留空（单路由）
+```
+
+已验证链路：BookFriend 本地服务（真实 `openai_chat` 适配器 + 29 工具定义）→ 网关 `/v1/chat/completions` → mock 上游，SSE 逐帧透传、`tool_calls` 分片透传、BookFriend 执行 `list_books` 后回传工具结果继续下一轮，`chat_requests` 记录 `COMPLETED / UPSTREAM / prompt_tokens=17 / completion_tokens=9`。
+
+## 已实现接口（M1）
+
+| 接口 | 说明 |
+|---|---|
+| `POST /api/auth/register` · `/login` · `/refresh` · `/logout` | 读者账号（BCrypt cost 12）、Access JWT（HS256，30 分钟，`kid` 可轮换）、Refresh 不透明令牌（14 天、每次使用即轮换、重用检测吊销整族） |
+| `POST /api/auth/device/start` · `/approve` · `/token` | 设备码配对（`userCode` 人类可读、10 分钟过期、`428 AUTHORIZATION_PENDING`、一次性兑换） |
+| `GET /api/me` | 当前调用者 |
+| `POST/GET /api/service-tokens` · `DELETE /api/service-tokens/{id}` | `sk-bf-` 服务令牌（只存 SHA-256；创建时仅显示一次；吊销立即生效） |
+| `GET /v1/models` · `/v1/models/{id}` | OpenAI 列表 + `context_window/max_output_tokens/display_name/allowed` |
+| `POST /v1/chat/completions` | 流式（SSE 字节级透传）/ 非流式转发；`tools`/未知字段完整透传；`include_usage` 注入与 usage-only 帧按客户端要求吞/转；错误按 §7.4 映射为 OpenAI 信封 |
+
+## 已实现读者 API（M3 尾项）
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/wallet` | 两桶余额/冻结/可用与总可用额度（micros） |
+| `GET /api/wallet/ledger` · `/api/wallet/ledger.csv` | 本人分录（`beforeId` keyset + `limit` ≤200；CSV 上限 1000 行） |
+| `GET /api/usage/requests` · `/api/usage/requests.csv` | 本人请求记录（keyset 分页；不含任何正文） |
+| `GET /api/usage/requests/{requestId}` | 单条请求明细（本人作用域，他人/不存在统一 404 `NOT_FOUND`）：同列表字段 + 价格快照（`priceRuleId`、`inputUnitPriceMicrosPerMillion`、`outputUnitPriceMicrosPerMillion`、`holdMicros`）；`usageSource=ESTIMATED` 即估算计费 |
+
+`POST /api/ops/users/{userId}/reset-password`（OPS）：生成一次性临时密码（`Tmp-…`，仅本次响应返回）、吊销该用户全部会话、写 `PASSWORD_RESET_BY_OPS` 审计；用于读者忘记密码的人工兜底，无自助邮件找回。
+| `GET /api/notifications` | 站内通知（`unreadOnly`、keyset、`unreadCount`）；`POST /api/notifications/{id}/read`（归属校验）、`POST /api/notifications/read-all` |
+| `GET /api/me/subscription` · `POST /api/me/subscription/renew` · `POST /api/me/subscription/cancel-renewal` | 订阅视图 / 续费 / 取消自动续费：`renew` 对**生效中且未签约自动续费**的订阅开放（提前续费——支付成功后 `period_end` 从当前到期时间顺延、本期余额保留、下一期额度按支付即入账，与 OPS `renew-now` 同一履约路径）；已签约自动续费 → 409 互斥（R1）。**取消自动续费（V10 解耦）**：本地先停扣（`auto_renew=0` + `cancel_requested_at`，续费任务此后永不再代扣），立即尝试渠道解约；渠道不可用时仍返回 200，视图 `agreementReleasePending=true`（保留 `auto_debit_agreement_no`），由续费任务每轮重试解约（`agreement_cancel_attempts/last_attempt_at`），确认后清空协议号并记 `agreement_cancelled_at`；完全释放后再取消 → 409。若取消申请前已进入 `PAYING` 的代扣随后仍成功，服务照常续期但写入 `RENEWAL_AFTER_CANCEL` 通知（V11，含订单号，指引联系运营按未使用周期退款），**不静默**、不自动退款 |
+| `POST /api/me/password` · `GET /api/me/sessions` · `DELETE /api/me/sessions/{familyId}` | 账号自救（仅 JWT 登录会话，服务令牌 403）：改密校验旧密码（错误 `401 INVALID_CREDENTIALS`）、新密码 8–72 位、吊销该用户全部旧 refresh token 并返回新令牌族；会话列表按 refresh token 家族聚合（`familyId/clientName/userAgent/createdAt/lastSeenAt`，只含仍有效的家族）；吊销他人或已失效家族返回 404，写 `PASSWORD_CHANGED` 审计 |
+
+异步链路：`outbox_events` → `OutboxRelay`（`FOR UPDATE SKIP LOCKED` 抢占，每 2s，失败指数退避至 `relay-max-attempts` 后 FAILED）→ RocketMQ（`bf_payment_events` / `bf_settlement_retry`）→ `GatewayMessageListener`（幂等消费；失败 `RECONSUME_LATER` → `%DLQ%`）。`PAYMENT_SUCCEEDED` 写 `PAYMENT_OK` 通知并按阈值（默认 ¥1）触发每日一次的 `LOW_BALANCE`；`SETTLEMENT_RETRY` 幂等重放已冻结请求的结算。`@AuditLog`（order 100，`REQUIRES_NEW` 审计，失败重试 1 次后记录指标）与 `@WalletMutation`（order 400，事务内断言与不变量校验）切面已落地。
+
+## M6：订阅体验补齐（P0 + P1）
+
+- **续费扣款闭环（P0-1）**
+  - 首次购买套餐时网关向渠道传 `outUserId`，模拟器收银台显示「开通自动续费」勾选框（默认勾选）；确认支付时在同一事务创建 `SIGNED` 协议（`vp_agreements`）并把 `agreementNo` 写入 `TRADE_PAID` 回调；网关回调成功后在订阅上记录 `auto_renew=1` 与 `auto_debit_agreement_no`。未勾选则 `auto_renew=0`。
+  - `SubscriptionRenewalJob`（默认每 5 分钟，`bf.gateway.jobs.subscription-renewal-*`）：
+    - 到期前 `bf.gateway.billing.renewal.reminder-days`（默认 3）天发 `RENEWAL_UPCOMING`（每期一次）；
+    - 到期且已签约：生成幂等续费订单（`payment_orders.purpose='RENEWAL'`，幂等键 `sha256("renew:{subId}:{periodEndEpochSec}")`）→ 调渠道代扣（同 `outTradeNo` 重试幂等，不会重复扣款）→ 渠道返回 `PAID` 后**先把订单置为 `PAYING` 并落 `channel_trade_no`**，再走与回调相同的履约内核：清零上一周期未冻结余额、发新一期额度、`period_start/period_end` 前移，`advancePeriod` 同时清空宽限/失败计数/上次尝试时间；履约若异常，`PAYING` 订单由支付补单任务查单恢复，不依赖二次代扣；
+    - 失败按 `retry-offsets-hours`（默认 `6,24`：首次失败后 6h、再 24h 各重试一次，共 3 次尝试；间隔以"上次失败时间" `renewal_last_attempt_at` 起算，停机恢复后不会瞬间打满）重试，每次失败写 `RENEWAL_FAILED`（带 `dedupe_key`）；`grace-hours`（默认 72h）结束仍未成功 → 状态 `EXPIRED`、清零未冻结订阅余额、关闭从未成功代扣（`CREATED`）的续费单、写 `SUBSCRIPTION_EXPIRED`，请求回退无订阅默认限流；
+    - 未签约/关闭自动续费：到期进入宽限期（`grace_until`，写一次到期通知），宽限期内可手动续订；宽限结束同样过期清零；
+    - 过期时若钱包仍有在途冻结（`hasActiveHold`），过期顺延到冻结结算/释放后的下一轮，避免持有中的额度变成"过期后仍可用"；
+    - 续费订单不参与 `repairCreated` 预支付补偿；过期仅关闭 `CREATED` 的续费单，`PAYING` 单（渠道已知交易号，可能已扣款）保持打开并由查单/关单竞态补单结算。
+  - 读者自助接口（`ReaderSubscriptionController`）：
+    - `GET /api/me/subscription`：`active/status/planCode/planName/periodStart/periodEnd/autoRenew/agreementSigned/nextChargeAt/graceUntil/priceCents/includedMicros/periodUsedMicros/periodRemainingMicros/resetsAt/allowedModels/renewalFailures`（无订阅返回 `active=false,status=NONE`；已用额度来自本期订阅桶 `CONSUMPTION` 分录合计）；
+    - `POST /api/me/subscription/cancel-renewal`：先同步调渠道解约成功才本地 `auto_renew=0` 并清空协议号；渠道失败返回 503/502 且本地不变；重复取消 409；
+    - `POST /api/me/subscription/renew`：仅对已到期/过期订阅创建 `RENEWAL` 订单并返回 `payUrl`（未到期 409）；已签约自动续费的订阅返回 409「先取消自动续费」，避免与自动扣款并行生成两笔续费单；支付成功回调后按续费履约恢复周期。
+  - OPS 演示/支持：`POST /api/ops/subscriptions/{userId}/renew-now`（仅 OPS、`@AuditLog(action="SUBSCRIPTION_RENEW_NOW")`）对已签约订阅立即代扣续费；提前续费从当前 `period_end` 顺延且不清当前余额；未签约返回 409。
+  - 本地种子：演示读者订阅绑定 `vpa_seed_reader`；模拟器 `local` profile 启动时幂等写入对应 `SIGNED` 协议（`bf.virtualpay.dev-seed.enabled=true`），可按需用 `renew-now` 演示扣款续费。
+- **额度用尽路径（P0-2）**
+  - `NotificationService.maybeQuotaWarn` 在结算后检查：本期订阅额度已用 ≥ 80% 时写一次 `QUOTA_WARN`（dedupe `quota_warn:{subId}:{periodStartEpochSec}`）；`LOW_BALANCE` 维持原逻辑。
+  - `402 INSUFFICIENT_BALANCE` 的 `error` 增加可选 `actions`（OpenAI 兼容的增量字段）：`TOP_UP{productCodes}`（在售额度包）、`UPGRADE{planCodes}`（在售套餐，排除当前套餐）、`WAIT_RESET{at}`（当前订阅 `periodEnd`）；`/api/*` 与 `/v1/*` 两套信封一致，`Accept: text/event-stream` 下仍是 JSON 信封。
+  - `429 RATE_LIMITED` 的 `error` 增加可选 `retryAfterSeconds`（与 `Retry-After` 头一致）。
+- **用量汇总与模型倍率（P1）**
+  - `GET /api/usage/summary[?from=&to=]`（默认当前订阅周期，无订阅默认近 30 天；仅一个参数/区间倒置/超过 400 天返回 400）：`wallet`、`subscription`、`byModel[]`（requests/failedRequests/promptTokens/completionTokens/costMicros/multiplier）、`byClient[]`（按 `client_feature`）、`daily[]`、`failedRequests{failed,charged,released,chargedMicros}`、`recentDailyBurnMicros`（近 7 日合计/7）、`estimatedDaysRemaining`（总可用额度 / 日均，近 7 日无消耗为 `null`）、`actions`（同 402）。失败口径：成功状态为 `COMPLETED`，`SETTLED` 且 `cost_micros>0` 计 `charged`（估算结算），`RELEASED` 计 `released` 不计费。
+  - 模型相对倍率：`PricingService.multiplierFor(model)` = 当前生效输入单价 / 当前生效全模型最低输入单价（基准模型 1.00，四舍五入 2 位）；缓存与价格缓存同生命周期（运营新增价格版本 evict 同时清 `pricing:baseline`）；`/v1/models` 返回扩展字段 `x_bf_multiplier`（无有效价格时省略），`usage/summary.byModel` 同步返回 `multiplier`。
+  - 读者页（`/reader`）新增「我的套餐」（周期/已用/剩余/自动续费/下次扣款/宽限期/失败次数，取消自动续费、手动续订并给出收银台链接）与「用量汇总」（区间、近 7 日日均、预计可用天数、失败计费口径、按模型倍率表、下一步建议），全部 DOM API + `textContent`，满足 CSP。
+- **数据库迁移**：网关 `V7__subscription_renewal_and_notifications.sql`（`payment_orders.purpose`、`subscriptions.auto_debit_agreement_no/grace_until/renewal_failures`、`notifications.kind` 新增 5 类）与 `V8__renewal_last_attempt.sql`（`subscriptions.renewal_last_attempt_at`，R1）；模拟器 `V3__agreements.sql`（`vp_agreements` 表、`vp_trades.agreement_out_user_id/agreement_no`）。
+- **模拟器新增接口**（RSA2 签名与既有商户接口一致）：`POST /vp/v1/agreements/debit`（幂等 `outTradeNo`、协议状态校验、生成 PAID 交易并走标准 `TRADE_PAID` 回调）、`POST /vp/v1/agreements/cancel`、`POST /vp/v1/agreements/query`；收银台 `signAgreement` 勾选项与 `agreementNo` 回调字段；交易查询 `/vp/v1/trades/query` 与日账单交易行同步返回 `agreementNo`（R1）。
+- **配置**：`bf.gateway.billing.renewal.{grace-hours,reminder-days,retry-offsets-hours}`；`bf.gateway.jobs.subscription-renewal-enabled/interval-ms`（替换原 `billing-period-*`）；`bf.virtualpay.dev-seed.enabled`（仅 local）。
+- **测试**：gateway **145 例**（新增 `SubscriptionRenewalIntegrationTest` 11 例、`ChatGatewayIntegrationTest` +3 例：402 actions、80% 预警、用量汇总/倍率/空用户/参数校验；`SchemaAndMapperIntegrationTest` 升至 V8；`BillingIntegrationTest` 续费 2 例改写为新契约并新增签约状态 1 例；`ArchitectureTest` 11 条通过）+ virtualpay **19 例**（新增 `AgreementIntegrationTest` 5 例，其中签约用例同时断言 merchant query 返回 `agreementNo`、未勾选用例断言为 null）= **164 例 0 失败**；Spotless / SpotBugs / JaCoCo ≥70% 通过。
+- **R1 边界修复（2026-12-31）**：
+  - 查单/对账补单保留签约信息：`TradeQueryResult`/`BillTrade` 增加 `agreementNo`；`VirtualPayChannel.query/fetchBill` 解析；`onTradePaidFromQuery` 透传给 `applyTradePaid`；首购回调丢失经查单补单后 `auto_renew=1` 且协议号落库。
+  - 代扣成功先落 `PAYING`：`attemptAutoDebit` 与 `renewNowByOps` 在履约前条件更新订单为 `PAYING` 并写 `channel_trade_no`；履约异常时由 `PaymentMaintenanceService.queryPaying` 查单恢复；`closeOpenRenewals` 只关闭 `CREATED` 续费单；手动续订与已签约自动续费互斥（409）。
+  - 重试间隔按上次失败时间：V8 `renewal_last_attempt_at`；`prepare` 以 `failures` 与 `last_attempt_at + offsets[failures-1]` 判定是否到期，三次尝试用尽后不再发起。
+- **已知边界**：宽限期状态仍沿用 `ACTIVE` 不新增枚举值（`grace_until` 明示）；手动续订仅针对已到期/过期订阅（提前续费可用 OPS `renew-now` 或等 P2 的主动续订）；P2（套餐权益包装、升降级）与明确移除项未实施。
+
+## 已实现运营 API（M4，全部要求 OPS 角色 JWT）
+
+| 接口 | 说明 |
+|---|---|
+| `GET/POST /api/ops/channels` · `GET/PATCH /api/ops/channels/{id}` | 通道管理：API Key 以 AES-GCM 加密只写不读（响应仅 `sk-...abcd` 末 4 位，审计入参自动脱敏）、baseUrl 命中 `bf.gateway.ops.upstream-allowed-hosts` 白名单（默认 `127.0.0.1,localhost`，支持 `*.domain`）、支持权重/并发/模型列表/启停/Key 轮换 |
+| `GET/POST /api/ops/pricing-rules` | 价格版本只增不改（`effective_from` 唯一），新增后立即失效价格缓存；历史请求快照不变 |
+| `GET/POST/PATCH /api/ops/plans` · `/api/ops/credit-packs` | 套餐与额度包配置（编码不可变；`allowedModels` 为空或 `[]` 表示不限模型） |
+| `POST /api/ops/wallet-adjustments` | 人工调账（`Idempotency-Key` 必填幂等）：金额有符号、单次上限 `bf.gateway.ops.max-adjustment-micros` 默认 ¥100、原因必填；负数受「余额 − 冻结」守卫；写 `USER_* ±A / SYS_ADJUSTMENT ∓A` 平衡分录；可传 `reconciliationItemId` 同事务处置差异；外层 `@AuditLog`（成功/失败）+ 事务内 `WALLET_ADJUST_BOOKED` 强一致审计 |
+| `POST /api/ops/orders/{orderNo}/refunds` | 运营发起退款（原因必填、`Idempotency-Key` 幂等、审计 `REFUND_APPLY_OPS`，复用读者退款资格与幂等入账流程） |
+| `GET /api/ops/orders` · `/api/ops/refunds` | 订单/退款单 keyset 查询（可过滤状态/用户/订单号） |
+| `POST /api/ops/reconciliation/runs` · `GET /runs` · `GET /items` · `GET /items/{id}` · `POST /items/{id}/resolve` | 手动触发 `USAGE`/`LEDGER`/`PAYMENT` 对账（bizDate 默认昨日，幂等）；差异可按 `kind/status/type/requestId/orderNo/beforeId` 过滤；处置 `CONFIRM`/`IGNORE` 必须填写说明并写审计；已处置差异不会被同一运行重开 |
+| `GET /api/ops/overview` | 运营总览：净收入（实付−退款）、今日消耗/请求/失败、各 kind 未闭环差异数、outbox 待投递/失败、渠道状态与熔断状态 |
+| `GET /api/ops/users` · `PATCH /api/ops/users/{id}/status` | 用户与钱包余额查询；停用/启用（原因必填、不可停用自己或最后一个运营账号；停用立即吊销 refresh 令牌与服务令牌并驱逐 Redis 缓存） |
+| `GET /api/ops/audit-logs` · `GET /api/ops/requests` | 审计日志与全站请求 keyset 查询（不含对话正文） |
+
+对账口径（默认每 5 分钟由 `ReconciliationJob` 对昨日业务日执行 `USAGE`+`LEDGER`，可配 `bf.gateway.jobs.reconciliation-*`）：
+- `USAGE`：当日 `SETTLED` 请求 `cost_micros` = 用户消耗分录合计（`REQUEST_LEDGER_MISMATCH`）、`holds.status=SETTLED` 一致（`HOLD_SETTLE_MISMATCH`）、过期仍 `HELD`（`STUCK_HELD`）；沿用既有 `LATE_USAGE_UNSETTLED`/`SETTLE_INVARIANT_VIOLATION` 即时差异单。
+- `LEDGER`：钱包两桶余额 = 账本账户合计（`WALLET_LEDGER_MISMATCH`）、钱包冻结 = 全量 `HELD` hold 之和（`WALLET_HOLD_MISMATCH`）、分录组借贷平衡（`LEDGER_GROUP_IMBALANCED`）。
+- 差异单一律只追加 `OPEN`，绝不改请求/订单/钱包/账本金额；同一运行内按稳定 `dedupe_key` 幂等（处置后不重开）。
+
+CORS：`bf.gateway.cors.allowed-origins`（`GATEWAY_CORS_ALLOWED_ORIGINS`，逗号分隔精确 `http(s)://host[:port]` 来源；禁止 `*` 与路径，启动 fail-fast；默认空=仅页面同源；不允许 credentials，Bearer 令牌经 `Authorization` 头传递），仅对 `/api/**` 与 `/v1/**` 生效，暴露 `X-Trace-Id`/`Content-Disposition`/`Retry-After`。安全响应头：`Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; ...; frame-ancestors 'none'`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`、`X-Frame-Options: DENY`。
+
+## M5：压测、展示包与公网 demo
+
+- **压测工具**（`tools/loadtest/loadtest.py`，纯 Python 标准库 asyncio，说明见 [`tools/loadtest/README.md`](tools/loadtest/README.md)）：
+  - A 层在途 SSE 流阶梯（500→5000，多钱包池）、B 层直连 mock vs 经网关 TTFT 开销、C 层同钱包 500/1000 并发 hold+settle（generous + tight 两档）、D 层故障注入（上游 429、流截断按估算结算、熔断打开/半开恢复、Redis 停机 fail-closed 503）；
+  - 每层通过真实 `/api` 注册读者 → OPS 调账 → 服务令牌，结束后用读者 API 校验 `钱包 = 账本`、无残留冻结、余额 = 初始额度 − 成功数×106。
+- **实测结果**（详见 [`docs/benchmark.md`](docs/benchmark.md) 与 `docs/benchmark/raw-*.json`，本机 Windows 11 / 16C / 16GB / Corretto 21 / MySQL 8.0.44 / Redis 5.0.14）：
+  - A 层：500→5000 并发 SSE 流 **全部 100% 成功**（5000/5000），吞吐 201–234 req/s，服务端冻结 p95 8–14ms，钱包=账本全通过；吞吐受本机 MySQL 写事务（fsync=1）限制，非 SSE 转发瓶颈；
+  - B 层：并发 8 / 800 请求，TTFT p95 额外开销 **31.02ms**（p50 +27.65ms，满足 <30–50ms）；并发 64 饱和观察（205 req/s、+466ms）记录为数据库写入天花板；
+  - C 层：同钱包 500/1000 并发 500/500 与 1000/1000 全部成功、紧额度精确 402 无 5xx、零透支、无冻结残留、钱包=账本，服务端冻结 p95 5.6–11.2ms；同钱包按用户串行化端到端延迟作为已知上限记录；
+  - D 层：429 映射不扣费、截断流落 `UPSTREAM_FAILED/ESTIMATED` 按产出扣 16 micros/条、熔断 12 次失败后 6 次快速失败（35–49ms）并在 11s 后恢复、Redis 停机 8/8 `503 DEPENDENCY_UNAVAILABLE` 且 0 请求落库；每次校验钱包=账本。
+- **JMH 微基准**（`gateway-app/src/test/java/com/bookfriend/gateway/benchmark/MeteringBenchmark.java`，`scripts/run-jmh.sh`）：`CostCalculator` 64.5ns、`TokenEstimator.estimatePrompt` 516ns、`CompletionEstimator` 20.6ns、错误映射 8.2ns（均 ns 级，不构成热路径瓶颈）。
+- **压测发现并修复的真实缺陷（均先红后绿补回归测试）**：
+  1. `/v1/*` 错误响应在 `Accept: text/event-stream` 下未显式设置 JSON Content-Type，错误派发被安全链处理成 `401 TOKEN_INVALID`（本应 402/404）；修复错误信封固定 `application/json`；
+  2. 跨钱包并发结算在 `ledger_accounts` 热点系统账户上因 `INSERT IGNORE` 重复键锁死锁；修复 `WalletService.ensureAccount` 先无锁查询、缺失才插入；
+  3. 同钱包 500 并发时请求各自占用 Hikari 连接等待钱包行锁，耗尽 60 连接池并大量 500；新增 `WalletGate`（512 段公平 `ReentrantLock`）在事务开始前按用户串行化（`ChatAdmissionService`/`ChatBillingService` 改用 `TransactionTemplate`），数据库行锁/条件 UPDATE 仍是资金权威。
+- **Mock 上游故障注入**：`/__mock/control`（`X-Mock-Control-Key` 校验）支持动态设置 `ttftMs`/`chunkIntervalMs`/`includeUsage`/`forceStatus`（429/500）/`abortAfterChunks`；`MockUpstreamServerTest` 3 例覆盖。
+- **工程配置**：Hikari `connection-init-sql: SET SESSION innodb_lock_wait_timeout = 3`；关键 Timer（wallet hold/settle、ttft、upstream duration）开启 Prometheus 直方图桶；JMH 仅 test scope 依赖（`jmh-core`/`jmh-generator-annprocess` 1.37）。
+- **展示包**：[`docs/portfolio.md`](docs/portfolio.md)（角色-痛点-架构 Mermaid 图、9 个取舍故事、简历条目、面试追问提纲）。
+- **公网 demo（当前运行拓扑）**：本机跑完整栈（gateway `local,mock` + virtualpay-simulator `local` + MySQL/Redis/RocketMQ），服务器 `121.40.101.21` 只跑 Nginx，通过 `ssh -R` 反向隧道连接本机 8080/8090；无域名，入口 `http://121.40.101.21:8443`（`/vp/` 转发模拟器收银台，其余转发网关；`/actuator/*` 除 health 外 404；限流 40r/s）。演示账号为本地种子 `reader@bookfriend.local` / `ops@bookfriend.local`（密码同本地开发种子），仅演示数据、虚拟支付不产生真实资金。服务器旧 Nginx 配置已备份到 `/root/backup-bf-demo/`。
+
+## 里程碑
+
+见 [../架构设计.md](../架构设计.md) §13（M1 记录 §18，M2 记录 §19）。M4 已完成：日终对账（USAGE/LEDGER）与差异处置、运营接口与内置运营/读者/设备页、人工调账与运营退款、通道/价格/商品运营配置、CORS 白名单、OpenAPI 契约、`Asia/Shanghai` 日切。M2 已完成：版本化估算规则（`v1`，ASCII 4:1 上取整 + 其他 1:1）、`CostCalculator`（BigInteger 向上取整）、价格版本快照、两桶钱包（订阅桶优先）/复式账本（只追加、组内合计 0）/hold→settle/release、SKIP LOCKED 清扫器、402 额度不足、Lua 准入限流（RPM/并发/TPM/通道 + 凭据端点固定窗口）、`late_usage_unsettled`/`settle_invariant_violation` 差异单；验证 gateway 81 例 + virtualpay 7 例 = 88 例。M3：套餐/订阅/周期发放、VirtualPay、outbox+RocketMQ、`/api/wallet`、`/api/usage/requests`。

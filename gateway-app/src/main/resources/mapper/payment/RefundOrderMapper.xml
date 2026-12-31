@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.payment.mapper.RefundOrderMapper">
+
+  <sql id="refundColumns">
+    id, refund_no, order_no, user_id, amount_fen, reason, status, channel_refund_no, fail_reason,
+    created_at, finished_at
+  </sql>
+
+  <insert id="insert" parameterType="com.bookfriend.gateway.payment.model.RefundOrderRow"
+          useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO refund_orders (refund_no, order_no, user_id, amount_fen, reason, status, channel_refund_no,
+                               fail_reason, created_at, finished_at)
+    VALUES (#{refundNo}, #{orderNo}, #{userId}, #{amountFen}, #{reason}, #{status}, #{channelRefundNo},
+            #{failReason}, #{createdAt}, #{finishedAt})
+  </insert>
+
+  <select id="selectByRefundNo" resultType="com.bookfriend.gateway.payment.model.RefundOrderRow">
+    SELECT <include refid="refundColumns"/>
+    FROM refund_orders
+    WHERE refund_no = #{refundNo}
+  </select>
+
+  <select id="selectByRefundNoForUpdate" resultType="com.bookfriend.gateway.payment.model.RefundOrderRow">
+    SELECT <include refid="refundColumns"/>
+    FROM refund_orders
+    WHERE refund_no = #{refundNo}
+    FOR UPDATE
+  </select>
+
+  <select id="selectActiveByOrderNo" resultType="com.bookfriend.gateway.payment.model.RefundOrderRow">
+    SELECT <include refid="refundColumns"/>
+    FROM refund_orders
+    WHERE order_no = #{orderNo} AND status IN ('APPLYING', 'SUCCESS')
+    ORDER BY id DESC
+    LIMIT 1
+  </select>
+
+  <select id="sumActiveByOrder" resultType="long">
+    SELECT COALESCE(SUM(amount_fen), 0)
+    FROM refund_orders
+    WHERE order_no = #{orderNo} AND status IN ('APPLYING', 'SUCCESS')
+  </select>
+
+  <update id="updateChannelRefundNo">
+    UPDATE refund_orders
+    SET channel_refund_no = #{channelRefundNo}
+    WHERE refund_no = #{refundNo}
+  </update>
+
+  <update id="markSuccess">
+    UPDATE refund_orders
+    SET status = 'SUCCESS', channel_refund_no = COALESCE(#{channelRefundNo}, channel_refund_no), finished_at = #{now}
+    WHERE refund_no = #{refundNo} AND status = 'APPLYING'
+  </update>
+
+  <update id="markFailed">
+    UPDATE refund_orders
+    SET status = 'FAILED', channel_refund_no = COALESCE(#{channelRefundNo}, channel_refund_no),
+        fail_reason = #{failReason}, finished_at = #{now}
+    WHERE refund_no = #{refundNo} AND status = 'APPLYING'
+  </update>
+
+  <select id="selectApplyingBefore" resultType="com.bookfriend.gateway.payment.model.RefundOrderRow">
+    SELECT <include refid="refundColumns"/>
+    FROM refund_orders
+    WHERE status = 'APPLYING' AND created_at &lt;= #{createdBefore}
+    ORDER BY id
+    LIMIT #{limit}
+  </select>
+
+  <select id="selectSuccessBetween" resultType="com.bookfriend.gateway.payment.model.RefundOrderRow">
+    SELECT <include refid="refundColumns"/>
+    FROM refund_orders
+    WHERE status = 'SUCCESS' AND finished_at &gt;= #{from} AND finished_at &lt; #{to}
+    ORDER BY id
+  </select>
+
+  <select id="selectForOps" resultType="com.bookfriend.gateway.payment.model.RefundOrderRow">
+    SELECT <include refid="refundColumns"/>
+    FROM refund_orders
+    <where>
+      <if test="orderNo != null and orderNo != ''">AND order_no = #{orderNo}</if>
+      <if test="status != null and status != ''">AND status = #{status}</if>
+      <if test="beforeId != null">AND id &lt; #{beforeId}</if>
+    </where>
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+</mapper>

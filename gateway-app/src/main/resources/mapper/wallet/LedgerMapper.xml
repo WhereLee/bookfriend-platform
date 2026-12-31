@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.wallet.mapper.LedgerMapper">
+
+  <insert id="ensureAccount">
+    INSERT IGNORE INTO ledger_accounts (account_type, user_id, created_at)
+    VALUES (#{accountType}, #{userId}, #{now})
+  </insert>
+
+  <select id="selectAccountId" resultType="long">
+    SELECT id
+    FROM ledger_accounts
+    WHERE account_type = #{accountType} AND user_key = #{userKey}
+  </select>
+
+  <insert id="batchInsert">
+    INSERT INTO ledger_entries (entry_group, account_id, amount_micros, entry_type, request_id,
+                                grant_id, payment_order_id, refund_no, note, created_at)
+    VALUES
+    <foreach collection="entries" item="e" separator=",">
+      (#{e.entryGroup}, #{e.accountId}, #{e.amountMicros}, #{e.entryType}, #{e.requestId},
+       #{e.grantId}, #{e.paymentOrderId}, #{e.refundNo}, #{e.note}, #{e.createdAt})
+    </foreach>
+  </insert>
+
+  <select id="selectByGroup" resultType="com.bookfriend.gateway.wallet.model.LedgerEntryRow">
+    SELECT id, entry_group, account_id, amount_micros, entry_type, request_id,
+           grant_id, payment_order_id, refund_no, note, created_at
+    FROM ledger_entries
+    WHERE entry_group = #{entryGroup}
+    ORDER BY id
+  </select>
+
+  <select id="sumByAccountId" resultType="long">
+    SELECT COALESCE(SUM(amount_micros), 0)
+    FROM ledger_entries
+    WHERE account_id = #{accountId}
+  </select>
+
+  <select id="countUserEntries" resultType="long">
+    SELECT COUNT(*)
+    FROM ledger_entries e
+    JOIN ledger_accounts a ON e.account_id = a.id
+    WHERE a.user_id = #{userId}
+  </select>
+
+  <select id="selectByUser"
+          resultType="com.bookfriend.gateway.wallet.model.LedgerEntryViewRow">
+    SELECT e.id, e.entry_group, a.account_type, e.entry_type, e.amount_micros, e.request_id,
+           e.refund_no, e.note, e.created_at
+    FROM ledger_entries e
+    JOIN ledger_accounts a ON a.id = e.account_id
+    WHERE a.user_id = #{userId}
+    <if test="beforeId != null">
+      AND e.id &lt; #{beforeId}
+    </if>
+    ORDER BY e.id DESC
+    LIMIT #{limit}
+  </select>
+
+</mapper>

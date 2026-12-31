@@ -1,0 +1,224 @@
+servlet:
+  # 8KB buffer keeps SSE event forwarding cheap; see architecture §15.2.
+  encoding:
+    charset: UTF-8
+  error:
+    include-message: never
+    include-stacktrace: never
+
+server:
+  port: ${GATEWAY_PORT:8080}
+  shutdown: graceful
+  tomcat:
+    max-connections: 10000
+    accept-count: 1000
+
+spring:
+  application:
+    name: gateway-app
+  threads:
+    virtual:
+      enabled: true
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  datasource:
+    url: ${GATEWAY_DB_URL:jdbc:mysql://127.0.0.1:3306/bookfriend_gateway?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8&rewriteBatchedStatements=true}
+    username: ${GATEWAY_DB_USER:root}
+    password: ${GATEWAY_DB_PASSWORD:root}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      pool-name: gateway-hikari
+      maximum-pool-size: ${GATEWAY_DB_POOL_MAX:60}
+      minimum-idle: 10
+      connection-timeout: 3000
+      validation-timeout: 1000
+      leak-detection-threshold: 5000
+      connection-init-sql: SET SESSION innodb_lock_wait_timeout = 3
+  data:
+    redis:
+      host: ${GATEWAY_REDIS_HOST:127.0.0.1}
+      port: ${GATEWAY_REDIS_PORT:6379}
+      database: ${GATEWAY_REDIS_DB:0}
+      timeout: 1s
+      connect-timeout: 1s
+      repositories:
+        enabled: false
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    validate-on-migrate: true
+    baseline-on-migrate: false
+  jackson:
+    time-zone: UTC
+    serialization:
+      write-dates-as-timestamps: false
+  web:
+    resources:
+      add-mappings: true
+      static-locations: classpath:/webui/
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        bf.gateway.wallet.hold: true
+        bf.gateway.wallet.settle: true
+        bf.gateway.ttft: true
+        bf.gateway.upstream.duration: true
+  tracing:
+    sampling:
+      probability: 0.1
+  observations:
+    key-values:
+      service: ${spring.application.name}
+
+mybatis:
+  mapper-locations: classpath*:mapper/**/*.xml
+  type-handlers-package: com.bookfriend.gateway.persistence.typehandler
+  configuration:
+    map-underscore-to-camel-case: true
+    default-statement-timeout: 5
+    cache-enabled: false
+    default-executor-type: simple
+
+springdoc:
+  api-docs:
+    enabled: true
+    path: /v3/api-docs
+  swagger-ui:
+    enabled: true
+    path: /swagger-ui.html
+
+info:
+  app:
+    name: ${spring.application.name}
+    version: @project.version@
+
+bf:
+  gateway:
+    version: @project.version@
+    env: ${GATEWAY_ENV:local}
+    business-zone: ${GATEWAY_BUSINESS_ZONE:Asia/Shanghai}
+    openapi:
+      public-docs: false
+    cors:
+      allowed-origins: ${GATEWAY_CORS_ALLOWED_ORIGINS:}
+    ops:
+      max-adjustment-micros: ${GATEWAY_OPS_MAX_ADJUSTMENT_MICROS:100000000}
+      max-price-micros-per-million: ${GATEWAY_OPS_MAX_PRICE_MICROS_PER_MILLION:1000000000000}
+      upstream-allowed-hosts: ${GATEWAY_UPSTREAM_ALLOWED_HOSTS:127.0.0.1,localhost}
+    log:
+      slow-sql-ms: 200
+    stream:
+      max-duration-seconds: 900
+      heartbeat-interval-seconds: 15
+    limits:
+      request-body-bytes: 2097152
+    crypto:
+      master-key: ${BF_GW_MASTER_KEY:}
+    auth:
+      jwt:
+        secrets: ${GATEWAY_JWT_SECRETS:}
+        access-ttl: 30m
+        refresh-ttl: 14d
+      device-code:
+        ttl-seconds: 600
+        poll-interval-seconds: 5
+        verification-uri: ${GATEWAY_VERIFICATION_URI:http://127.0.0.1:${server.port}/device}
+      service-token:
+        prefix: sk-bf-
+        random-bytes: 32
+        last-used-throttle-seconds: 60
+        cache-ttl-seconds: 60
+    upstream:
+      connect-timeout-ms: 3000
+      first-byte-timeout-ms: 60000
+      read-idle-timeout-ms: 120000
+      retry-max-attempts: 1
+      circuit-breaker-sliding-window-size: 10
+      circuit-breaker-minimum-number-of-calls: 5
+      circuit-breaker-failure-rate-threshold: 50
+      circuit-breaker-wait-duration-ms: 10000
+      circuit-breaker-permitted-half-open-calls: 2
+    mock-upstream:
+      port: 18090
+      api-key: mock-upstream-key
+      ttft-ms: 0
+      chunk-interval-ms: 0
+      include-usage: true
+    billing:
+      hold-ttl-seconds: 960
+      max-hold-micros: 100000000
+      renewal:
+        grace-hours: 72
+        reminder-days: 3
+        retry-offsets-hours: 6,24
+    admission:
+      rpm-limit: 60
+      tpm-limit: 100000
+      max-concurrency: 5
+    cache:
+      metadata-ttl-seconds: 30
+    jobs:
+      hold-sweep-enabled: true
+      hold-sweep-interval-ms: 30000
+      hold-sweep-batch-size: 100
+      subscription-renewal-enabled: true
+      subscription-renewal-interval-ms: 300000
+      payment-repair-enabled: true
+      payment-repair-interval-ms: 30000
+      payment-close-enabled: true
+      payment-close-interval-ms: 60000
+      outbox-relay-enabled: true
+      outbox-relay-interval-ms: 2000
+      reconciliation-enabled: true
+      reconciliation-interval-ms: 300000
+    notify:
+      low-balance-micros: 1000000
+    mq:
+      enabled: ${GATEWAY_MQ_ENABLED:true}
+      name-server: ${GATEWAY_MQ_NAMESERVER:127.0.0.1:9876}
+      producer-group: bf_gateway_producer
+      consumer-group: bf_gateway_consumer
+      payment-topic: bf_payment_events
+      settlement-retry-topic: bf_settlement_retry
+      send-timeout-ms: 3000
+      relay-batch-size: 50
+      relay-max-attempts: 10
+      consumer-max-reconsume-times: 16
+    payment:
+      enabled: true
+      channel: virtualpay
+      public-base-url: ${GATEWAY_PUBLIC_BASE_URL:http://127.0.0.1:${server.port}}
+      order-expire-seconds: 1800
+      prepay-repair-after-seconds: 60
+      paying-query-after-seconds: 60
+      refund-query-after-seconds: 30
+      virtualpay:
+        base-url: ${VIRTUALPAY_BASE_URL:http://127.0.0.1:8090}
+        app-id: ${VIRTUALPAY_APP_ID:bf_gateway}
+        merchant-kid: ${VIRTUALPAY_MERCHANT_KID:m1}
+        merchant-private-key: ${VIRTUALPAY_MERCHANT_PRIVATE_KEY:}
+        platform-kid: ${VIRTUALPAY_PLATFORM_KID:p1}
+        platform-public-key: ${VIRTUALPAY_PLATFORM_PUBLIC_KEY:}
+        connect-timeout-ms: 2000
+        read-timeout-ms: 5000
+        timestamp-skew-seconds: 300
+    dev-seed:
+      enabled: false
+
+logging:
+  level:
+    root: INFO
+    com.bookfriend.gateway: INFO

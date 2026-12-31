@@ -1,0 +1,278 @@
+package com.bookfriend.gateway.gateway.service;
+
+import com.bookfriend.gateway.common.money.Micros;
+import com.bookfriend.gateway.metering.service.TokenEstimator;
+import com.bookfriend.gateway.notify.service.NotificationService;
+import com.bookfriend.gateway.payment.mapper.OutboxEventMapper;
+import com.bookfriend.gateway.reconciliation.service.ReconciliationDiffService;
+import com.bookfriend.gateway.wallet.model.SettlementResult;
+import com.bookfriend.gateway.wallet.service.WalletGate;
+import com.bookfriend.gateway.wallet.service.WalletService;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Clock;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import net.logstash.logback.argument.StructuredArguments;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * Combines wallet settlement/release with the terminal {@code chat_requests} update in one local
+ * transaction, so request state and money state can never diverge.
+ */
+@Service
+public class ChatBillingService {
+
+    private static final Logger log = LoggerFactory.getLogger(ChatBillingService.class);
+    private static final String SETTLE_STATUS_SETTLED = "SETTLED";
+    private static final String HOLD_EXPIRED = "EXPIRED";
+
+    private static final String HOLD_SETTLED = "SETTLED";
+
+    private final WalletService walletService;
+    private final ChatRequestRecorder recorder;
+    private final ReconciliationDiffService diffService;
+    private final NotificationService notificationService;
+    private final OutboxEventMapper outboxEventMapper;
+    private final ObjectMapper objectMapper;
+    private final WalletGate walletGate;
+    private final Clock clock;
+    private final TransactionTemplate transactionTemplate;
+
+    public ChatBillingService(
+            WalletService walletService,
+            ChatRequestRecorder recorder,
+            ReconciliationDiffService diffService,
+            NotificationService notificationService,
+            OutboxEventMapper outboxEventMapper,
+            ObjectMapper objectMapper,
+            WalletGate walletGate,
+            Clock clock,
+            PlatformTransactionManager transactionManager) {
+        this.walletService = walletService;
+        this.recorder = recorder;
+        this.diffService = diffService;
+        this.notificationService = notificationService;
+        this.outboxEventMapper = outboxEventMapper;
+        this.objectMapper = objectMapper;
+        this.walletGate = walletGate;
+        this.clock = clock;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.transactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+    }
+
+    /** Releases the hold without charge and records the RELEASED terminal state. */
+    public void releaseAndRecord(
+            String requestId,
+            long userId,
+            String status,
+            String errorCode,
+            Integer upstreamStatus,
+            Integer ttftMs,
+            int totalMs) {
+        walletGate.run(
+                userId,
+                () -> transactionTemplate.executeWithoutResult(statusCode -> {
+                    walletService.release(userId, requestId);
+                    recorder.markReleased(requestId, status, errorCode, ttftMs, totalMs, upstreamStatus);
+                }));
+    }
+
+    /**
+     * Charges the settled cost and updates the request row. A late settlement (hold already
+     * expired and released) is never auto-charged: it records a reconciliation diff item instead
+     * and closes the request with usage recorded and zero cost.
+     */
+    public SettlementOutcome settleAndRecord(
+            String requestId,
+            long userId,
+            long promptTokens,
+            long completionTokens,
+            String usageSource,
+            String status,
+            String errorCode,
+            Integer upstreamStatus,
+            Integer ttftMs,
+            int totalMs,
+            Micros cost) {
+        return walletGate.call(
+                userId,
+                () -> transactionTemplate.execute(statusCode -> doSettleAndRecord(
+                        requestId,
+                        userId,
+                        promptTokens,
+                        completionTokens,
+                        usageSource,
+                        status,
+                        errorCode,
+                        upstreamStatus,
+                        ttftMs,
+                        totalMs,
+                        cost)));
+    }
+
+    private SettlementOutcome doSettleAndRecord(
+            String requestId,
+            long userId,
+            long promptTokens,
+            long completionTokens,
+            String usageSource,
+            String status,
+            String errorCode,
+            Integer upstreamStatus,
+            Integer ttftMs,
+            int totalMs,
+            Micros cost) {
+        SettlementResult result = walletService.settle(userId, requestId, cost);
+        if (result.settled()) {
+            recorder.markSettled(
+                    requestId,
+                    status,
+                    errorCode,
+                    usageSource,
+                    (int) promptTokens,
+                    (int) completionTokens,
+                    cost.amount(),
+                    TokenEstimator.VERSION,
+                    ttftMs,
+                    totalMs,
+                    upstreamStatus == null ? 200 : upstreamStatus);
+            log.info(
+                    "chat request settled",
+                    StructuredArguments.kv("event", "chat_request_settled"),
+                    StructuredArguments.kv("outcome", "ok"),
+                    StructuredArguments.kv("requestId", requestId),
+                    StructuredArguments.kv("promptTokens", promptTokens),
+                    StructuredArguments.kv("completionTokens", completionTokens),
+                    StructuredArguments.kv("usageSource", usageSource),
+                    StructuredArguments.kv("costMicros", cost.amount()),
+                    StructuredArguments.kv("estimated", ChatRequestRecorder.USAGE_SOURCE_ESTIMATED.equals(usageSource)),
+                    StructuredArguments.kv("settleStatus", SETTLE_STATUS_SETTLED),
+                    StructuredArguments.kv("status", status));
+            notificationService.maybeLowBalance(userId);
+            notificationService.maybeQuotaWarn(userId);
+            return new SettlementOutcome(true, false, SETTLE_STATUS_SETTLED);
+        }
+        if (HOLD_SETTLED.equals(result.holdStatus())) {
+            // Replay of an already-settled request (e.g. SETTLEMENT_RETRY redelivery): no-op.
+            return new SettlementOutcome(false, false, result.holdStatus());
+        }
+        boolean late = HOLD_EXPIRED.equals(result.holdStatus());
+        if (late) {
+            diffService.recordLateUsage(requestId, userId, cost.amount(), "settlement arrived after hold expiry");
+            log.warn(
+                    "late usage arrived after hold expiry; not charged automatically",
+                    StructuredArguments.kv("event", "late_usage_unsettled"),
+                    StructuredArguments.kv("outcome", "rejected"),
+                    StructuredArguments.kv("requestId", requestId),
+                    StructuredArguments.kv("userId", userId),
+                    StructuredArguments.kv("costMicros", cost.amount()),
+                    StructuredArguments.kv("holdStatus", result.holdStatus()));
+        }
+        recorder.markClosedWithUsage(
+                requestId,
+                status,
+                errorCode,
+                usageSource,
+                (int) promptTokens,
+                (int) completionTokens,
+                TokenEstimator.VERSION,
+                ttftMs,
+                totalMs,
+                upstreamStatus == null ? 200 : upstreamStatus);
+        return new SettlementOutcome(false, late, result.holdStatus());
+    }
+
+    /**
+     * Replay entrypoint for {@code SETTLEMENT_RETRY} messages: runs the same idempotent settlement
+     * (hold conditional transition is the anchor, so repeated replays charge nothing twice).
+     */
+    public SettlementOutcome replaySettlement(
+            String requestId,
+            long userId,
+            long promptTokens,
+            long completionTokens,
+            String usageSource,
+            String status,
+            String errorCode,
+            Integer upstreamStatus,
+            Integer ttftMs,
+            int totalMs,
+            long costMicros) {
+        log.info(
+                "settlement retry replay started",
+                StructuredArguments.kv("event", "settlement_retry_replay"),
+                StructuredArguments.kv("outcome", "ok"),
+                StructuredArguments.kv("requestId", requestId),
+                StructuredArguments.kv("userId", userId),
+                StructuredArguments.kv("costMicros", costMicros));
+        return settleAndRecord(
+                requestId,
+                userId,
+                promptTokens,
+                completionTokens,
+                usageSource,
+                status,
+                errorCode,
+                upstreamStatus,
+                ttftMs,
+                totalMs,
+                Micros.of(costMicros));
+    }
+
+    /**
+     * Writes a {@code SETTLEMENT_RETRY} outbox row after a transient settlement persistence
+     * failure; must be called outside the failed transaction.
+     */
+    public void enqueueSettlementRetry(
+            String requestId,
+            long userId,
+            long promptTokens,
+            long completionTokens,
+            String usageSource,
+            String status,
+            String errorCode,
+            Integer upstreamStatus,
+            Integer ttftMs,
+            int totalMs,
+            long costMicros) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("requestId", requestId);
+        payload.put("userId", userId);
+        payload.put("promptTokens", promptTokens);
+        payload.put("completionTokens", completionTokens);
+        payload.put("usageSource", usageSource);
+        payload.put("status", status);
+        payload.put("errorCode", errorCode);
+        payload.put("upstreamStatus", upstreamStatus);
+        payload.put("ttftMs", ttftMs);
+        payload.put("totalMs", totalMs);
+        payload.put("costMicros", costMicros);
+        try {
+            outboxEventMapper.insert(
+                    "SETTLEMENT_RETRY",
+                    "CHAT_REQUEST",
+                    requestId,
+                    objectMapper.writeValueAsString(payload),
+                    clock.instant(),
+                    clock.instant());
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("cannot serialize settlement retry payload", e);
+        }
+        log.warn(
+                "settlement retry enqueued",
+                StructuredArguments.kv("event", "settlement_retry_enqueued"),
+                StructuredArguments.kv("outcome", "degraded"),
+                StructuredArguments.kv("requestId", requestId),
+                StructuredArguments.kv("userId", userId),
+                StructuredArguments.kv("costMicros", costMicros));
+    }
+
+    /** Outcome of {@link #settleAndRecord}. */
+    public record SettlementOutcome(boolean charged, boolean late, String holdStatus) {}
+}

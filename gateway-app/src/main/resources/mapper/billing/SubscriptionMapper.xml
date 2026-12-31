@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.billing.mapper.SubscriptionMapper">
+
+  <sql id="subscriptionColumns">
+    id, user_id, plan_id, status, period_start, period_end, auto_renew, auto_debit_agreement_no,
+    grace_until, renewal_failures, renewal_last_attempt_at, cancel_requested_at, agreement_cancelled_at,
+    agreement_cancel_attempts, agreement_cancel_last_attempt_at, created_at, updated_at
+  </sql>
+
+  <insert id="insert" parameterType="com.bookfriend.gateway.billing.model.SubscriptionRow"
+          useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO subscriptions (user_id, plan_id, status, period_start, period_end, auto_renew,
+                               auto_debit_agreement_no, grace_until, renewal_failures,
+                               renewal_last_attempt_at, cancel_requested_at, agreement_cancelled_at,
+                               agreement_cancel_attempts, agreement_cancel_last_attempt_at,
+                               created_at, updated_at)
+    VALUES (#{userId}, #{planId}, #{status}, #{periodStart}, #{periodEnd}, #{autoRenew},
+            #{autoDebitAgreementNo}, #{graceUntil}, #{renewalFailures},
+            #{renewalLastAttemptAt}, #{cancelRequestedAt}, #{agreementCancelledAt},
+            #{agreementCancelAttempts}, #{agreementCancelLastAttemptAt},
+            #{createdAt}, #{updatedAt})
+  </insert>
+
+  <select id="selectById" resultType="com.bookfriend.gateway.billing.model.SubscriptionRow">
+    SELECT <include refid="subscriptionColumns"/>
+    FROM subscriptions
+    WHERE id = #{id}
+  </select>
+
+  <select id="selectByIdForUpdate" resultType="com.bookfriend.gateway.billing.model.SubscriptionRow">
+    SELECT <include refid="subscriptionColumns"/>
+    FROM subscriptions
+    WHERE id = #{id}
+    FOR UPDATE
+  </select>
+
+  <select id="selectActiveByUserId" resultType="com.bookfriend.gateway.billing.model.SubscriptionRow">
+    SELECT <include refid="subscriptionColumns"/>
+    FROM subscriptions
+    WHERE user_id = #{userId} AND status = 'ACTIVE'
+    ORDER BY id DESC
+    LIMIT 1
+  </select>
+
+  <select id="selectActiveByUserIdForUpdate" resultType="com.bookfriend.gateway.billing.model.SubscriptionRow">
+    SELECT <include refid="subscriptionColumns"/>
+    FROM subscriptions
+    WHERE user_id = #{userId} AND status = 'ACTIVE'
+    ORDER BY id DESC
+    LIMIT 1
+    FOR UPDATE
+  </select>
+
+  <select id="selectLatestByUserId" resultType="com.bookfriend.gateway.billing.model.SubscriptionRow">
+    SELECT <include refid="subscriptionColumns"/>
+    FROM subscriptions
+    WHERE user_id = #{userId}
+    ORDER BY id DESC
+    LIMIT 1
+  </select>
+
+  <select id="selectLatestByUserIdForUpdate" resultType="com.bookfriend.gateway.billing.model.SubscriptionRow">
+    SELECT <include refid="subscriptionColumns"/>
+    FROM subscriptions
+    WHERE user_id = #{userId}
+    ORDER BY id DESC
+    LIMIT 1
+    FOR UPDATE
+  </select>
+
+  <select id="selectDueActive" resultType="com.bookfriend.gateway.billing.model.SubscriptionRow">
+    SELECT <include refid="subscriptionColumns"/>
+    FROM subscriptions
+    WHERE status = 'ACTIVE' AND period_end &lt;= #{now}
+    ORDER BY period_end, id
+    LIMIT #{limit}
+  </select>
+
+  <select id="selectUpcomingForReminders" resultType="com.bookfriend.gateway.billing.model.SubscriptionRow">
+    SELECT <include refid="subscriptionColumns"/>
+    FROM subscriptions
+    WHERE status = 'ACTIVE'
+      AND auto_renew = 1
+      AND auto_debit_agreement_no IS NOT NULL
+      AND period_end &gt; #{now}
+      AND period_end &lt;= #{until}
+    ORDER BY period_end, id
+    LIMIT #{limit}
+  </select>
+
+  <update id="advancePeriod">
+    UPDATE subscriptions
+    SET period_start = #{periodStart}, period_end = #{periodEnd},
+        grace_until = NULL, renewal_failures = 0, renewal_last_attempt_at = NULL, updated_at = #{now}
+    WHERE id = #{id} AND status = 'ACTIVE'
+  </update>
+
+  <update id="reactivate">
+    UPDATE subscriptions
+    SET status = 'ACTIVE', period_start = #{periodStart}, period_end = #{periodEnd},
+        grace_until = NULL, renewal_failures = 0, renewal_last_attempt_at = NULL, updated_at = #{now}
+    WHERE id = #{id} AND status = 'EXPIRED'
+  </update>
+
+  <update id="enterGrace">
+    UPDATE subscriptions
+    SET grace_until = COALESCE(grace_until, #{graceUntil}), updated_at = #{now}
+    WHERE id = #{id} AND status = 'ACTIVE'
+  </update>
+
+  <update id="markRenewalFailure">
+    UPDATE subscriptions
+    SET renewal_failures = renewal_failures + 1,
+        renewal_last_attempt_at = #{now},
+        grace_until = COALESCE(grace_until, #{graceUntil}),
+        updated_at = #{now}
+    WHERE id = #{id} AND status = 'ACTIVE'
+  </update>
+
+  <update id="expire">
+    UPDATE subscriptions
+    SET status = 'EXPIRED', updated_at = #{now}
+    WHERE id = #{id} AND status = 'ACTIVE'
+  </update>
+
+  <update id="cancelAutoRenew">
+    UPDATE subscriptions
+    SET auto_renew = 0, auto_debit_agreement_no = NULL, updated_at = #{now}
+    WHERE id = #{id} AND status = 'ACTIVE'
+  </update>
+
+  <update id="requestCancel">
+    UPDATE subscriptions
+    SET auto_renew = 0, cancel_requested_at = #{now}, updated_at = #{now}
+    WHERE id = #{id} AND status = 'ACTIVE' AND auto_renew = 1
+  </update>
+
+  <update id="markAgreementCancelled">
+    UPDATE subscriptions
+    SET agreement_cancelled_at = #{now}, auto_debit_agreement_no = NULL, updated_at = #{now}
+    WHERE id = #{id} AND status = 'ACTIVE'
+  </update>
+
+  <update id="markAgreementCancelAttempt">
+    UPDATE subscriptions
+    SET agreement_cancel_attempts = agreement_cancel_attempts + 1,
+        agreement_cancel_last_attempt_at = #{now},
+        updated_at = #{now}
+    WHERE id = #{id} AND status = 'ACTIVE'
+  </update>
+
+  <select id="selectPendingAgreementReleases" resultType="com.bookfriend.gateway.billing.model.SubscriptionRow">
+    SELECT <include refid="subscriptionColumns"/>
+    FROM subscriptions
+    WHERE status = 'ACTIVE'
+      AND cancel_requested_at IS NOT NULL
+      AND agreement_cancelled_at IS NULL
+      AND auto_debit_agreement_no IS NOT NULL
+    ORDER BY cancel_requested_at, id
+    LIMIT #{limit}
+  </select>
+
+  <update id="bindAutoRenew">
+    UPDATE subscriptions
+    SET auto_renew = 1, auto_debit_agreement_no = #{agreementNo},
+        grace_until = NULL, renewal_failures = 0, renewal_last_attempt_at = NULL, updated_at = #{now}
+    WHERE id = #{id} AND status = 'ACTIVE'
+  </update>
+
+</mapper>

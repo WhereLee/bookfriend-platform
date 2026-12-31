@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+  <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+
+  <springProperty scope="context" name="appName" source="spring.application.name" defaultValue="virtualpay-simulator"/>
+  <springProperty scope="context" name="appVersion" source="bf.virtualpay.version" defaultValue="dev"/>
+  <springProperty scope="context" name="appEnv" source="bf.virtualpay.env" defaultValue="local"/>
+
+  <appender name="JSON_CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+      <includeMdc>true</includeMdc>
+      <includeContext>false</includeContext>
+      <includeCallerData>false</includeCallerData>
+      <timeZone>UTC</timeZone>
+      <customFields>{"service":"${appName}","env":"${appEnv}","version":"${appVersion}"}</customFields>
+      <fieldNames>
+        <timestamp>@timestamp</timestamp>
+        <message>message</message>
+        <thread>thread</thread>
+        <logger>logger</logger>
+        <level>level</level>
+      </fieldNames>
+    </encoder>
+  </appender>
+
+  <root level="INFO">
+    <appender-ref ref="JSON_CONSOLE"/>
+  </root>
+</configuration>

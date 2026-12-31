@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.notify.mapper.NotificationMapper">
+
+  <insert id="insertIgnore">
+    INSERT IGNORE INTO notifications (user_id, kind, title, body, dedupe_key, read_at, created_at)
+    VALUES (#{userId}, #{kind}, #{title}, #{body}, #{dedupeKey}, NULL, #{now})
+  </insert>
+
+  <select id="selectByUser" resultType="com.bookfriend.gateway.notify.model.NotificationRow">
+    SELECT id, user_id, kind, title, body, dedupe_key, read_at, created_at
+    FROM notifications
+    WHERE user_id = #{userId}
+    <if test="unreadOnly">
+      AND read_at IS NULL
+    </if>
+    <if test="beforeId != null">
+      AND id &lt; #{beforeId}
+    </if>
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+  <select id="countUnread" resultType="int">
+    SELECT COUNT(*) FROM notifications WHERE user_id = #{userId} AND read_at IS NULL
+  </select>
+
+  <select id="selectOwned" resultType="com.bookfriend.gateway.notify.model.NotificationRow">
+    SELECT id, user_id, kind, title, body, dedupe_key, read_at, created_at
+    FROM notifications
+    WHERE id = #{id} AND user_id = #{userId}
+  </select>
+
+  <update id="markRead">
+    UPDATE notifications
+    SET read_at = #{now}
+    WHERE id = #{id} AND user_id = #{userId} AND read_at IS NULL
+  </update>
+
+  <update id="markAllRead">
+    UPDATE notifications
+    SET read_at = #{now}
+    WHERE user_id = #{userId} AND read_at IS NULL
+  </update>
+
+</mapper>
