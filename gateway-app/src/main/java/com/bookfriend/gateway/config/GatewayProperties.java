@@ -327,6 +327,11 @@ public class GatewayProperties {
         @Min(1000)
         private long reconciliationIntervalMs = 300000;
 
+        private boolean supportSlaEnabled = true;
+
+        @Min(1000)
+        private long supportSlaIntervalMs = 60000;
+
         public boolean isReconciliationEnabled() {
             return reconciliationEnabled;
         }
@@ -413,6 +418,22 @@ public class GatewayProperties {
 
         public void setHoldSweepBatchSize(int holdSweepBatchSize) {
             this.holdSweepBatchSize = holdSweepBatchSize;
+        }
+
+        public boolean isSupportSlaEnabled() {
+            return supportSlaEnabled;
+        }
+
+        public void setSupportSlaEnabled(boolean supportSlaEnabled) {
+            this.supportSlaEnabled = supportSlaEnabled;
+        }
+
+        public long getSupportSlaIntervalMs() {
+            return supportSlaIntervalMs;
+        }
+
+        public void setSupportSlaIntervalMs(long supportSlaIntervalMs) {
+            this.supportSlaIntervalMs = supportSlaIntervalMs;
         }
     }
 }

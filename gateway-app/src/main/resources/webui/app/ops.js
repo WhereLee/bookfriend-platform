@@ -505,6 +505,21 @@
       if (activeA) return String(a.createdAt).localeCompare(String(b.createdAt));
       return String(b.updatedAt).localeCompare(String(a.updatedAt));
     };
+    function remainLabel(iso) {
+      var diff = Date.parse(iso) - Date.now();
+      if (!Number.isFinite(diff)) return '-';
+      if (diff <= 0) return '已到期';
+      var minutes = Math.round(diff / 60000);
+      return minutes >= 60 ? (Math.floor(minutes / 60) + ' 小时') : (minutes + ' 分钟');
+    }
+    function slaLabel(ticket) {
+      if (ticket.firstResponseBreachedAt) return '首响超时';
+      if (ticket.resolveBreachedAt) return '解决超时';
+      if (ticket.status === 'RESOLVED' || ticket.status === 'CLOSED') return '已完成';
+      if (!ticket.firstRespondedAt && ticket.firstResponseDueAt) return '首响剩 ' + remainLabel(ticket.firstResponseDueAt);
+      if (ticket.resolveDueAt) return '解决剩 ' + remainLabel(ticket.resolveDueAt);
+      return '-';
+    }
     function waitingLabel(ticket) {
       if (ticket.status !== 'OPEN' && ticket.status !== 'IN_PROGRESS') {
         return BF.formatTime(ticket.updatedAt);
@@ -521,7 +536,7 @@
         var items = (data.items || []).slice().sort(waitSort);
         BF.clear(listBox);
         BF.append(listBox, BF.buildTable(
-          ['工单号', '状态', '类别', '标题', '读者', '等待 / 更新', '认领', '操作'],
+          ['工单号', '状态', '类别', '标题', '读者', 'SLA', '等待 / 更新', '认领', '操作'],
           items,
           function (t) {
             return [
@@ -530,6 +545,7 @@
               t.category,
               t.subject,
               t.userEmail || ('#' + t.userId),
+              slaLabel(t),
               waitingLabel(t),
               t.assignedOpsId ? ('#' + t.assignedOpsId) : '-',
               el('button', {
@@ -559,6 +575,23 @@
             el('p', { text: message.body })
           );
         }));
+      var attachmentList = el('ul', { className: 'ticket-attachments' },
+        (ticket.attachments || []).map(function (attachment) {
+          return el('li', {},
+            el('span', { className: 'muted', text: attachment.fileName + ' · ' + attachment.contentType + ' · ' + attachment.sizeBytes + ' B · '
+              + (attachment.uploaderRole === 'OPS' ? '运营' : '读者') + ' · ' + BF.formatTime(attachment.createdAt) }),
+            el('button', {
+              className: 'secondary small',
+              text: '下载',
+              on: {
+                click: function () {
+                  BF.download('/api/ops/tickets/' + encodeURIComponent(ticket.ticketNo) + '/attachments/' + attachment.id, attachment.fileName)
+                    .catch(function (error) { BF.setStatus(status, error.message, 'error'); });
+                }
+              }
+            })
+          );
+        }));
       var replyInput = el('textarea', { placeholder: '回复读者（1–2000 字）', rows: '3' });
       var resolution = el('select', {},
         Object.keys(RESOLUTIONS).map(function (key) {
@@ -583,6 +616,7 @@
           on: { click: function () { act('POST', '/api/ops/tickets/' + encodeURIComponent(ticket.ticketNo) + '/claim', {}, '已认领'); } }
         }));
       }
+      var refundBox = null;
       if (ticket.status === 'OPEN' || ticket.status === 'IN_PROGRESS') {
         BF.append(actions,
           el('button', {
@@ -598,6 +632,21 @@
             on: { click: function () { act('POST', '/api/ops/tickets/' + encodeURIComponent(ticket.ticketNo) + '/resolve', { resolution: resolution.value, note: noteInput.value }, '已解决并通知读者'); } }
           })
         );
+        if (ticket.orderNo && !ticket.refundNo) {
+          var refundReason = el('input', { placeholder: '退款原因（4–200 字），结论选「已退款」前需先发起' });
+          refundBox = el('div', { className: 'row' },
+            refundReason,
+            el('button', {
+              className: 'secondary small',
+              text: '对关联订单全额退款',
+              on: {
+                click: function () {
+                  act('POST', '/api/ops/tickets/' + encodeURIComponent(ticket.ticketNo) + '/refund', { reason: refundReason.value }, '已发起退款（幂等键绑定工单号，到账以渠道回调为准）');
+                }
+              }
+            })
+          );
+        }
       }
       if (ticket.status === 'RESOLVED') {
         BF.append(actions, el('button', {
@@ -616,9 +665,20 @@
             + (ticket.requestId ? ' · 请求编号 ' + ticket.requestId : '')
             + (ticket.orderNo ? ' · 订单号 ' + ticket.orderNo : '') }),
           ticket.resolution ? el('p', { className: 'muted', text: '结论 ' + (RESOLUTIONS[ticket.resolution] || ticket.resolution) + (ticket.resolutionNote ? ' · ' + ticket.resolutionNote : '') }) : null,
+          el('p', { className: 'muted', text: 'SLA：' + slaLabel(ticket)
+            + (ticket.firstResponseDueAt ? ' · 首次响应截止 ' + BF.formatTime(ticket.firstResponseDueAt) : '')
+            + (ticket.resolveDueAt ? ' · 解决截止 ' + BF.formatTime(ticket.resolveDueAt) : '')
+            + (ticket.firstResponseBreachedAt ? ' · 首响超时于 ' + BF.formatTime(ticket.firstResponseBreachedAt) : '')
+            + (ticket.resolveBreachedAt ? ' · 解决超时于 ' + BF.formatTime(ticket.resolveBreachedAt) : '') }),
+          ticket.refundNo ? el('p', { className: 'muted', text: '已关联退款单 ' + ticket.refundNo }) : null,
+          attachmentList,
           thread,
           replyInput,
-          actions
+          resolution.value === 'REFUNDED' && !ticket.refundNo
+            ? el('p', { className: 'muted', text: '「已退款」结论需要工单已有真实退款单：请先在上面发起对关联订单的退款。' })
+            : null,
+          actions,
+          refundBox
         )
       );
     }

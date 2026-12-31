@@ -44,4 +44,16 @@ public interface SupportTicketMapper {
     int reopenResolved(@Param("id") long id, @Param("status") String status, @Param("now") Instant now);
 
     int touch(@Param("id") long id, @Param("now") Instant now);
+
+    int markFirstResponded(@Param("id") long id, @Param("now") Instant now);
+
+    int setRefundNo(@Param("id") long id, @Param("refundNo") String refundNo, @Param("now") Instant now);
+
+    List<SupportTicketRow> listFirstResponseOverdue(@Param("now") Instant now, @Param("limit") int limit);
+
+    List<SupportTicketRow> listResolveOverdue(@Param("now") Instant now, @Param("limit") int limit);
+
+    int markFirstResponseBreached(@Param("id") long id, @Param("now") Instant now);
+
+    int markResolveBreached(@Param("id") long id, @Param("now") Instant now);
 }

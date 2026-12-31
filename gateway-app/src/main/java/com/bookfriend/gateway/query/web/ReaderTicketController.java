@@ -1,13 +1,19 @@
 package com.bookfriend.gateway.query.web;
 
 import com.bookfriend.gateway.auth.model.AuthPrincipal;
+import com.bookfriend.gateway.support.service.SupportTicketAttachmentService;
 import com.bookfriend.gateway.support.service.SupportTicketService;
+import com.bookfriend.gateway.support.web.AttachmentResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import java.io.IOException;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -15,8 +21,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 /** Reader dispute tickets: open a ticket, list own tickets, read thread, append a reply. */
 @RestController
@@ -25,9 +33,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class ReaderTicketController {
 
     private final SupportTicketService ticketService;
+    private final SupportTicketAttachmentService attachmentService;
 
-    public ReaderTicketController(SupportTicketService ticketService) {
+    public ReaderTicketController(
+            SupportTicketService ticketService, SupportTicketAttachmentService attachmentService) {
         this.ticketService = ticketService;
+        this.attachmentService = attachmentService;
     }
 
     @PostMapping
@@ -67,6 +78,27 @@ public class ReaderTicketController {
             @PathVariable String ticketNo,
             @Valid @RequestBody TicketMessageRequest request) {
         return ticketService.replyAsReader(principal.userId(), ticketNo, request.body());
+    }
+
+    @PostMapping(value = "/{ticketNo}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "上传证据附件（PNG / JPEG / WebP / PDF / 纯文本，≤2 MB，每个工单最多 5 个）")
+    public SupportTicketService.AttachmentMeta uploadAttachment(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable String ticketNo,
+            @RequestPart("file") MultipartFile file)
+            throws IOException {
+        return attachmentService.addAsReader(
+                principal.userId(), ticketNo, file.getOriginalFilename(), file.getContentType(), file.getBytes());
+    }
+
+    @GetMapping("/{ticketNo}/attachments/{attachmentId}")
+    @Operation(summary = "下载自己工单的附件（仅本人；nosniff + attachment 处置）")
+    public ResponseEntity<ByteArrayResource> downloadAttachment(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable String ticketNo,
+            @PathVariable long attachmentId) {
+        return AttachmentResponse.of(attachmentService.contentForReader(principal.userId(), ticketNo, attachmentId));
     }
 
     public record CreateTicketRequest(

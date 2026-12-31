@@ -174,7 +174,17 @@ class OpsPlatformContractIntegrationTest {
                 .doesNotContain("innerHTML")
                 .doesNotContain("eval(")
                 .contains("/api/ops/tickets")
-                .contains("/api/ops/outbound-messages");
+                .contains("/api/ops/outbound-messages")
+                .contains("/refund")
+                .contains("/attachments/");
+        HttpResponse<String> readerJs = get(port, "/app/reader.js", null, null);
+        assertThat(readerJs.statusCode()).isEqualTo(200);
+        assertThat(readerJs.body())
+                .doesNotContain("innerHTML")
+                .doesNotContain("eval(")
+                .contains("/api/me/tickets")
+                .contains("/attachments")
+                .contains("我的工单");
         HttpResponse<String> css = get(port, "/app/app.css", null, null);
         assertThat(css.statusCode()).isEqualTo(200);
         assertThat(css.headers().firstValue("Content-Type").orElse("")).contains("css");
@@ -227,12 +237,16 @@ class OpsPlatformContractIntegrationTest {
                 "/api/me/tickets",
                 "/api/me/tickets/{ticketNo}",
                 "/api/me/tickets/{ticketNo}/messages",
+                "/api/me/tickets/{ticketNo}/attachments",
+                "/api/me/tickets/{ticketNo}/attachments/{attachmentId}",
                 "/api/ops/tickets",
                 "/api/ops/tickets/{ticketNo}",
                 "/api/ops/tickets/{ticketNo}/claim",
                 "/api/ops/tickets/{ticketNo}/messages",
                 "/api/ops/tickets/{ticketNo}/resolve",
                 "/api/ops/tickets/{ticketNo}/close",
+                "/api/ops/tickets/{ticketNo}/attachments/{attachmentId}",
+                "/api/ops/tickets/{ticketNo}/refund",
                 "/v1/chat/completions",
                 "/v1/models",
                 "/api/webhooks/payment/virtualpay")) {

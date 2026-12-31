@@ -5,15 +5,16 @@
   <sql id="ticketColumns">
     t.id, t.ticket_no, t.user_id, t.category, t.subject, t.request_id, t.order_no, t.status,
     t.resolution, t.resolution_note, t.assigned_ops_id, t.created_at, t.updated_at,
-    t.resolved_at, t.closed_at
+    t.resolved_at, t.closed_at, t.first_response_due_at, t.resolve_due_at, t.first_responded_at,
+    t.first_response_breached_at, t.resolve_breached_at, t.refund_no
   </sql>
 
   <insert id="insertTicket" parameterType="com.bookfriend.gateway.support.model.SupportTicketRow"
           useGeneratedKeys="true" keyProperty="id">
     INSERT INTO support_tickets (ticket_no, user_id, category, subject, request_id, order_no,
-                                 status, created_at, updated_at)
+                                 status, created_at, updated_at, first_response_due_at, resolve_due_at)
     VALUES (#{ticketNo}, #{userId}, #{category}, #{subject}, #{requestId}, #{orderNo},
-            #{status}, #{createdAt}, #{updatedAt})
+            #{status}, #{createdAt}, #{updatedAt}, #{firstResponseDueAt}, #{resolveDueAt})
   </insert>
 
   <insert id="insertMessage" parameterType="com.bookfriend.gateway.support.model.SupportTicketMessageRow"
@@ -84,7 +85,8 @@
   <update id="resolve">
     UPDATE support_tickets
     SET status = 'RESOLVED', resolution = #{resolution}, resolution_note = #{note},
-        resolved_at = #{now}, updated_at = #{now}
+        resolved_at = #{now}, updated_at = #{now},
+        first_responded_at = COALESCE(first_responded_at, #{now})
     WHERE id = #{id} AND status IN ('OPEN', 'IN_PROGRESS')
   </update>
 
@@ -103,6 +105,53 @@
 
   <update id="touch">
     UPDATE support_tickets SET updated_at = #{now} WHERE id = #{id}
+  </update>
+
+  <update id="markFirstResponded">
+    UPDATE support_tickets
+    SET first_responded_at = #{now}
+    WHERE id = #{id} AND first_responded_at IS NULL
+  </update>
+
+  <update id="setRefundNo">
+    UPDATE support_tickets
+    SET refund_no = #{refundNo}, updated_at = #{now}
+    WHERE id = #{id}
+  </update>
+
+  <select id="listFirstResponseOverdue" resultType="com.bookfriend.gateway.support.model.SupportTicketRow">
+    SELECT <include refid="ticketColumns"/>
+    FROM support_tickets t
+    WHERE t.status IN ('OPEN', 'IN_PROGRESS')
+      AND t.first_responded_at IS NULL
+      AND t.first_response_breached_at IS NULL
+      AND t.first_response_due_at IS NOT NULL
+      AND t.first_response_due_at &lt; #{now}
+    ORDER BY t.id ASC
+    LIMIT #{limit}
+  </select>
+
+  <select id="listResolveOverdue" resultType="com.bookfriend.gateway.support.model.SupportTicketRow">
+    SELECT <include refid="ticketColumns"/>
+    FROM support_tickets t
+    WHERE t.status IN ('OPEN', 'IN_PROGRESS')
+      AND t.resolve_breached_at IS NULL
+      AND t.resolve_due_at IS NOT NULL
+      AND t.resolve_due_at &lt; #{now}
+    ORDER BY t.id ASC
+    LIMIT #{limit}
+  </select>
+
+  <update id="markFirstResponseBreached">
+    UPDATE support_tickets
+    SET first_response_breached_at = #{now}
+    WHERE id = #{id} AND first_response_breached_at IS NULL AND first_responded_at IS NULL
+  </update>
+
+  <update id="markResolveBreached">
+    UPDATE support_tickets
+    SET resolve_breached_at = #{now}
+    WHERE id = #{id} AND resolve_breached_at IS NULL AND status IN ('OPEN', 'IN_PROGRESS')
   </update>
 
 </mapper>

@@ -1,14 +1,19 @@
 package com.bookfriend.gateway.support.service;
 
+import com.bookfriend.gateway.admin.service.OpsRefundService;
 import com.bookfriend.gateway.aop.AuditLog;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.id.Tokens;
+import com.bookfriend.gateway.config.SupportProperties;
 import com.bookfriend.gateway.gateway.mapper.ChatRequestMapper;
 import com.bookfriend.gateway.notify.service.NotificationService;
 import com.bookfriend.gateway.payment.mapper.PaymentOrderMapper;
 import com.bookfriend.gateway.payment.model.PaymentOrderRow;
+import com.bookfriend.gateway.payment.service.RefundService;
+import com.bookfriend.gateway.support.mapper.SupportTicketAttachmentMapper;
 import com.bookfriend.gateway.support.mapper.SupportTicketMapper;
+import com.bookfriend.gateway.support.model.SupportTicketAttachmentRow;
 import com.bookfriend.gateway.support.model.SupportTicketMessageRow;
 import com.bookfriend.gateway.support.model.SupportTicketRow;
 import java.time.Clock;
@@ -52,6 +57,9 @@ public class SupportTicketService {
     private final ChatRequestMapper chatRequestMapper;
     private final PaymentOrderMapper orderMapper;
     private final NotificationService notificationService;
+    private final SupportTicketAttachmentMapper attachmentMapper;
+    private final OpsRefundService opsRefundService;
+    private final SupportProperties supportProperties;
     private final Clock clock;
 
     public SupportTicketService(
@@ -59,11 +67,17 @@ public class SupportTicketService {
             ChatRequestMapper chatRequestMapper,
             PaymentOrderMapper orderMapper,
             NotificationService notificationService,
+            SupportTicketAttachmentMapper attachmentMapper,
+            OpsRefundService opsRefundService,
+            SupportProperties supportProperties,
             Clock clock) {
         this.ticketMapper = ticketMapper;
         this.chatRequestMapper = chatRequestMapper;
         this.orderMapper = orderMapper;
         this.notificationService = notificationService;
+        this.attachmentMapper = attachmentMapper;
+        this.opsRefundService = opsRefundService;
+        this.supportProperties = supportProperties;
         this.clock = clock;
     }
 
@@ -124,6 +138,8 @@ public class SupportTicketService {
         ticket.setStatus(STATUS_OPEN);
         ticket.setCreatedAt(now);
         ticket.setUpdatedAt(now);
+        ticket.setFirstResponseDueAt(now.plusSeconds(supportProperties.getFirstResponseMinutes() * 60L));
+        ticket.setResolveDueAt(now.plusSeconds(supportProperties.getResolveMinutes() * 60L));
         ticketMapper.insertTicket(ticket);
         insertMessage(ticket.getId(), "READER", userId, description, now);
         log.info(
@@ -261,6 +277,7 @@ public class SupportTicketService {
         }
         SupportTicketMessageRow message = insertMessage(ticket.getId(), "OPS", operatorId, body, now);
         ticketMapper.touch(ticket.getId(), now);
+        ticketMapper.markFirstResponded(ticket.getId(), now);
         notificationService.ticketReplied(
                 ticket.getId(), ticket.getUserId(), ticketNo, ticket.getSubject(), message.getId(), excerpt(body));
         log.info(
@@ -291,6 +308,10 @@ public class SupportTicketService {
         }
         if (STATUS_CLOSED.equals(ticket.getStatus()) || STATUS_RESOLVED.equals(ticket.getStatus())) {
             throw new ApiException(ErrorCode.CONFLICT, "工单已解决或已结案");
+        }
+        if ("REFUNDED".equals(resolution) && !hasRefundBacking(ticket)) {
+            throw new ApiException(
+                    ErrorCode.CONFLICT, "结论为「已退款」前需先对该工单关联订单发起退款（POST /api/ops/tickets/{ticketNo}/refund），或订单已处于已退款状态");
         }
         if (ticket.getAssignedOpsId() == null) {
             ticketMapper.assignOpsIfUnassigned(ticket.getId(), operatorId, now);
@@ -342,7 +363,55 @@ public class SupportTicketService {
         return toView(ticketMapper.selectByTicketNo(ticketNo), true);
     }
 
+    @AuditLog(action = "TICKET_REFUND", targetType = "TICKET", targetId = "#p1")
+    public TicketView refundLinkedOrder(long operatorId, String ticketNo, String rawReason) {
+        String reason = trim(rawReason);
+        if (reason.length() < 4 || reason.length() > 200) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "退款原因长度需为 4–200 个字符");
+        }
+        SupportTicketRow ticket = ticketMapper.selectByTicketNo(ticketNo);
+        if (ticket == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
+        }
+        if (STATUS_CLOSED.equals(ticket.getStatus())) {
+            throw new ApiException(ErrorCode.CONFLICT, "工单已结案");
+        }
+        if (ticket.getOrderNo() == null) {
+            throw new ApiException(ErrorCode.CONFLICT, "工单未关联订单号，无法发起订单退款");
+        }
+        if (ticket.getRefundNo() != null) {
+            // Already refunded through this ticket: idempotent replay returns the current view.
+            return toView(ticket, true);
+        }
+        // The refund keeps its own transaction + channel call (RefundService) and its own audit
+        // (REFUND_APPLY_OPS); the idempotency key is bound to the ticket number so a retry never
+        // creates a second refund for the same dispute.
+        RefundService.RefundView refund = opsRefundService.applyRefund(
+                operatorId, ticket.getOrderNo(), "工单 " + ticketNo + "：" + reason, "support-ticket:" + ticketNo);
+        ticketMapper.setRefundNo(ticket.getId(), refund.refundNo(), clock.instant());
+        log.info(
+                "support ticket refund applied",
+                StructuredArguments.kv("event", "support_ticket_refund_applied"),
+                StructuredArguments.kv("outcome", "ok"),
+                StructuredArguments.kv("operatorId", operatorId),
+                StructuredArguments.kv("ticketNo", ticketNo),
+                StructuredArguments.kv("refundNo", refund.refundNo()),
+                StructuredArguments.kv("status", refund.status()));
+        return toView(ticketMapper.selectByTicketNo(ticketNo), true);
+    }
+
     // ---------- helpers ----------
+
+    private boolean hasRefundBacking(SupportTicketRow ticket) {
+        if (ticket.getRefundNo() != null) {
+            return true;
+        }
+        if (ticket.getOrderNo() == null) {
+            return false;
+        }
+        PaymentOrderRow order = orderMapper.selectByOrderNo(ticket.getOrderNo());
+        return order != null && ("REFUNDED".equals(order.getStatus()) || "PARTIAL_REFUNDED".equals(order.getStatus()));
+    }
 
     private SupportTicketMessageRow insertMessage(long ticketId, String role, long authorId, String body, Instant now) {
         SupportTicketMessageRow message = new SupportTicketMessageRow();
@@ -360,6 +429,9 @@ public class SupportTicketService {
                 .map(message -> new TicketMessageView(
                         message.getId(), message.getAuthorRole(), message.getBody(), message.getCreatedAt()))
                 .toList();
+        List<AttachmentMeta> attachments = attachmentMapper.listByTicket(row.getId()).stream()
+                .map(SupportTicketService::toAttachmentMeta)
+                .toList();
         return new TicketView(
                 row.getTicketNo(),
                 row.getCategory(),
@@ -376,7 +448,24 @@ public class SupportTicketService {
                 row.getUpdatedAt(),
                 row.getResolvedAt(),
                 row.getClosedAt(),
-                messages);
+                row.getFirstResponseDueAt(),
+                row.getResolveDueAt(),
+                row.getFirstRespondedAt(),
+                row.getFirstResponseBreachedAt(),
+                row.getResolveBreachedAt(),
+                row.getRefundNo(),
+                messages,
+                attachments);
+    }
+
+    private static AttachmentMeta toAttachmentMeta(SupportTicketAttachmentRow row) {
+        return new AttachmentMeta(
+                row.getId(),
+                row.getFileName(),
+                row.getContentType(),
+                row.getSizeBytes(),
+                row.getUploaderRole(),
+                row.getCreatedAt());
     }
 
     private static TicketSummaryView toSummary(SupportTicketRow row, boolean opsView) {
@@ -392,7 +481,12 @@ public class SupportTicketService {
                 opsView ? row.getUserEmail() : null,
                 row.getCreatedAt(),
                 row.getUpdatedAt(),
-                row.getResolvedAt());
+                row.getResolvedAt(),
+                row.getFirstResponseDueAt(),
+                row.getResolveDueAt(),
+                row.getFirstResponseBreachedAt(),
+                row.getResolveBreachedAt(),
+                row.getRefundNo());
     }
 
     private static int normalizeLimit(Integer limit) {
@@ -438,7 +532,15 @@ public class SupportTicketService {
     /** One message inside a ticket thread; authorRole is READER or OPS. */
     public record TicketMessageView(long id, String authorRole, String body, Instant createdAt) {}
 
-    /** Reader or ops view of a ticket; userId/email/assignee are filled on ops views. */
+    /** Public metadata of one ticket attachment (content is fetched through its own download route). */
+    public record AttachmentMeta(
+            long id, String fileName, String contentType, Integer sizeBytes, String uploaderRole, Instant createdAt) {}
+
+    /**
+     * Reader or ops view of a ticket; userId/email/assignee are filled on ops views. The SLA clocks
+     * are exposed as raw timestamps plus the two breach stamps so each client can render its own
+     * countdown without trusting client clocks.
+     */
     public record TicketView(
             String ticketNo,
             String category,
@@ -455,7 +557,14 @@ public class SupportTicketService {
             Instant updatedAt,
             Instant resolvedAt,
             Instant closedAt,
-            List<TicketMessageView> messages) {}
+            Instant firstResponseDueAt,
+            Instant resolveDueAt,
+            Instant firstRespondedAt,
+            Instant firstResponseBreachedAt,
+            Instant resolveBreachedAt,
+            String refundNo,
+            List<TicketMessageView> messages,
+            List<AttachmentMeta> attachments) {}
 
     public record TicketSummaryView(
             String ticketNo,
@@ -469,7 +578,12 @@ public class SupportTicketService {
             String userEmail,
             Instant createdAt,
             Instant updatedAt,
-            Instant resolvedAt) {}
+            Instant resolvedAt,
+            Instant firstResponseDueAt,
+            Instant resolveDueAt,
+            Instant firstResponseBreachedAt,
+            Instant resolveBreachedAt,
+            String refundNo) {}
 
     public record TicketPage(List<TicketSummaryView> items, Long nextBeforeId) {}
 }

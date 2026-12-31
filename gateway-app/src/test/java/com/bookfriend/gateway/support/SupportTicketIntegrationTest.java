@@ -159,17 +159,17 @@ class SupportTicketIntegrationTest {
                 port,
                 "/api/ops/tickets/" + ticketNo + "/resolve",
                 ops.accessToken(),
-                "{\"resolution\":\"REFUNDED\",\"note\":\"按未使用周期退款 1990 分，退款单 R20261231-1\"}");
+                "{\"resolution\":\"EXPLAINED\",\"note\":\"已说明计费规则：预冻结不等于实扣，本条按实际用量结算\"}");
         assertThat(resolved.statusCode()).isEqualTo(200);
         JsonNode resolvedView = json(resolved.body());
         assertThat(resolvedView.get("status").asText()).isEqualTo("RESOLVED");
-        assertThat(resolvedView.get("resolution").asText()).isEqualTo("REFUNDED");
-        assertThat(resolvedView.get("resolutionNote").asText()).contains("R20261231-1");
+        assertThat(resolvedView.get("resolution").asText()).isEqualTo("EXPLAINED");
+        assertThat(resolvedView.get("resolutionNote").asText()).contains("预冻结不等于实扣");
         assertThat(resolvedView.get("resolvedAt").isNull()).isFalse();
         assertThat(notificationCount(reader.userId(), "TICKET_RESOLVED")).isEqualTo(1);
         assertThat(notificationBody(reader.userId(), "TICKET_RESOLVED"))
-                .contains("已退款")
-                .contains("R20261231-1");
+                .contains("已说明")
+                .contains("预冻结不等于实扣");
 
         // Close, then nothing moves: reader/ops replies and claims are explicit conflicts.
         HttpResponse<String> closed =

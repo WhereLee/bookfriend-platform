@@ -52,6 +52,10 @@ spring:
     time-zone: UTC
     serialization:
       write-dates-as-timestamps: false
+  servlet:
+    multipart:
+      max-file-size: 3MB
+      max-request-size: 4MB
   web:
     resources:
       add-mappings: true
@@ -184,6 +188,14 @@ bf:
       outbox-relay-interval-ms: 2000
       reconciliation-enabled: true
       reconciliation-interval-ms: 300000
+      support-sla-enabled: true
+      support-sla-interval-ms: 60000
+    support:
+      first-response-minutes: 240
+      resolve-minutes: 1440
+      ops-alert-email: ${GATEWAY_OPS_ALERT_EMAIL:ops@bookfriend.local}
+      max-attachment-bytes: 2097152
+      max-attachments-per-ticket: 5
     notify:
       low-balance-micros: 1000000
     mq:

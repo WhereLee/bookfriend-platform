@@ -600,6 +600,197 @@
     return card;
   }
 
+  function ticketsSection() {
+    var status = el('p', { className: 'status' });
+    var listBox = el('div', {});
+    var detailBox = el('div', {});
+    var STATUS_LABELS = {
+      OPEN: '待处理', IN_PROGRESS: '处理中', RESOLVED: '已解决', CLOSED: '已结案'
+    };
+    var CATEGORY_LABELS = { BILLING: '计费', USAGE: '用量', ACCOUNT: '账号', OTHER: '其他' };
+    var RESOLUTIONS = { EXPLAINED: '已说明', REFUNDED: '已退款', ADJUSTED: '已调账', NO_ACTION: '无需处理' };
+    var category = el('select', {},
+      el('option', { value: 'BILLING', text: '计费 BILLING' }),
+      el('option', { value: 'USAGE', text: '用量 USAGE' }),
+      el('option', { value: 'ACCOUNT', text: '账号 ACCOUNT' }),
+      el('option', { value: 'OTHER', text: '其他 OTHER' })
+    );
+    var subject = el('input', { placeholder: '标题（4–120 字）' });
+    var requestId = el('input', { placeholder: '关联请求编号（可选，如 bfreq_…）' });
+    var orderNo = el('input', { placeholder: '关联订单号（可选，如 bfpay_…）' });
+    var description = el('textarea', { placeholder: '描述你的问题（4–2000 字）', rows: '3' });
+
+    async function load() {
+      try {
+        var data = await BF.api('GET', '/api/me/tickets?limit=20');
+        BF.clear(listBox);
+        if (!data.items || !data.items.length) {
+          BF.append(listBox, el('p', { className: 'muted', text: '还没有工单。' }));
+          return;
+        }
+        BF.append(listBox, BF.buildTable(
+          ['工单号', '状态', '类别', '标题', '更新时间', '操作'],
+          data.items,
+          function (t) {
+            return [
+              t.ticketNo,
+              STATUS_LABELS[t.status] || t.status,
+              CATEGORY_LABELS[t.category] || t.category,
+              t.subject,
+              BF.formatTime(t.updatedAt),
+              el('button', {
+                className: 'secondary small',
+                text: '查看',
+                on: { click: function () { openDetail(t.ticketNo); } }
+              })
+            ];
+          }));
+      } catch (error) {
+        BF.setStatus(status, error.message, 'error');
+      }
+    }
+
+    async function create() {
+      var payload = {
+        category: category.value,
+        subject: subject.value.trim(),
+        description: description.value.trim()
+      };
+      if (requestId.value.trim()) payload.requestId = requestId.value.trim();
+      if (orderNo.value.trim()) payload.orderNo = orderNo.value.trim();
+      try {
+        var created = await BF.api('POST', '/api/me/tickets', payload);
+        subject.value = '';
+        description.value = '';
+        requestId.value = '';
+        orderNo.value = '';
+        BF.setStatus(status, '工单已提交：' + created.ticketNo, 'ok');
+        await load();
+        renderDetail(created);
+      } catch (error) {
+        BF.setStatus(status, error.message, 'error');
+      }
+    }
+
+    async function openDetail(ticketNo) {
+      try {
+        renderDetail(await BF.api('GET', '/api/me/tickets/' + encodeURIComponent(ticketNo)));
+      } catch (error) {
+        BF.setStatus(status, error.message, 'error');
+      }
+    }
+
+    function slaText(ticket) {
+      var parts = [];
+      if (ticket.firstResponseBreachedAt) {
+        parts.push('首次响应已超时（' + BF.formatTime(ticket.firstResponseBreachedAt) + '）');
+      } else if (ticket.firstRespondedAt) {
+        parts.push('运营已响应（' + BF.formatTime(ticket.firstRespondedAt) + '）');
+      } else if (ticket.firstResponseDueAt) {
+        parts.push('首次响应截止 ' + BF.formatTime(ticket.firstResponseDueAt));
+      }
+      if (ticket.resolveBreachedAt) {
+        parts.push('解决已超时（' + BF.formatTime(ticket.resolveBreachedAt) + '）');
+      } else if (ticket.resolveDueAt) {
+        parts.push('解决截止 ' + BF.formatTime(ticket.resolveDueAt));
+      }
+      return parts.join(' · ');
+    }
+
+    function renderDetail(ticket) {
+      BF.clear(detailBox);
+      var attachmentList = el('ul', { className: 'ticket-attachments' },
+        (ticket.attachments || []).map(function (attachment) {
+          return el('li', {},
+            el('span', { className: 'muted', text: attachment.fileName + ' · ' + attachment.contentType + ' · ' + attachment.sizeBytes + ' B · ' + BF.formatTime(attachment.createdAt) }),
+            el('button', {
+              className: 'secondary small',
+              text: '下载',
+              on: {
+                click: function () {
+                  BF.download('/api/me/tickets/' + encodeURIComponent(ticket.ticketNo) + '/attachments/' + attachment.id, attachment.fileName)
+                    .catch(function (error) { BF.setStatus(status, error.message, 'error'); });
+                }
+              }
+            })
+          );
+        }));
+      var thread = el('ul', { className: 'ticket-thread' },
+        (ticket.messages || []).map(function (message) {
+          return el('li', {},
+            el('span', { className: 'muted', text: (message.authorRole === 'OPS' ? '运营' : '我') + ' · ' + BF.formatTime(message.createdAt) }),
+            el('p', { text: message.body })
+          );
+        }));
+      var fileInput = el('input', { type: 'file' });
+      var replyInput = el('textarea', { placeholder: '补充说明（1–2000 字）', rows: '3' });
+      var closed = ticket.status === 'CLOSED';
+      async function uploadFile() {
+        var file = fileInput.files && fileInput.files[0];
+        if (!file) {
+          BF.setStatus(status, '请先选择文件（PNG / JPEG / WebP / PDF / 纯文本，≤2 MB）', 'error');
+          return;
+        }
+        try {
+          await BF.upload('/api/me/tickets/' + encodeURIComponent(ticket.ticketNo) + '/attachments', file);
+          BF.setStatus(status, '附件已上传', 'ok');
+          await openDetail(ticket.ticketNo);
+        } catch (error) {
+          BF.setStatus(status, error.message, 'error');
+        }
+      }
+      async function reply() {
+        try {
+          var updated = await BF.api('POST', '/api/me/tickets/' + encodeURIComponent(ticket.ticketNo) + '/messages', { body: replyInput.value });
+          BF.setStatus(status, ticket.status === 'RESOLVED' ? '已追问，工单重新打开' : '已补充', 'ok');
+          renderDetail(updated);
+          await load();
+        } catch (error) {
+          BF.setStatus(status, error.message, 'error');
+        }
+      }
+      BF.append(detailBox,
+        el('div', { className: 'ticket-detail' },
+          el('div', { className: 'row' },
+            el('strong', { text: ticket.ticketNo + ' · ' + ticket.subject }),
+            el('span', { className: 'muted', text: (STATUS_LABELS[ticket.status] || ticket.status) + ' · ' + (CATEGORY_LABELS[ticket.category] || ticket.category) })
+          ),
+          el('p', { className: 'muted', text: '提交于 ' + BF.formatTime(ticket.createdAt)
+            + (ticket.requestId ? ' · 请求编号 ' + ticket.requestId : '')
+            + (ticket.orderNo ? ' · 订单号 ' + ticket.orderNo : '') }),
+          el('p', { className: 'muted', text: 'SLA：' + slaText(ticket) }),
+          ticket.resolution ? el('p', { className: 'muted', text: '处理结论 ' + (RESOLUTIONS[ticket.resolution] || ticket.resolution) + (ticket.resolutionNote ? ' · ' + ticket.resolutionNote : '') }) : null,
+          ticket.refundNo ? el('p', { className: 'muted', text: '关联退款单 ' + ticket.refundNo }) : null,
+          el('h3', { text: '证据附件' }),
+          attachmentList,
+          closed ? el('p', { className: 'muted', text: '工单已结案，如需继续请新开工单。' }) : el('div', { className: 'row' }, fileInput, el('button', { className: 'secondary small', text: '上传附件', on: { click: uploadFile } })),
+          el('h3', { text: '沟通记录' }),
+          thread,
+          closed ? null : el('div', {},
+            replyInput,
+            el('button', { className: 'secondary small', text: '发送', on: { click: reply } })
+          )
+        ));
+    }
+
+    var card = el('section', { className: 'card' },
+      el('div', { className: 'row' },
+        el('h2', { text: '我的工单（扣费争议与咨询）' }),
+        el('button', { className: 'secondary small', text: '刷新', on: { click: load } })
+      ),
+      listBox,
+      el('h3', { text: '提交新工单' }),
+      el('div', { className: 'row' }, category, subject),
+      el('div', { className: 'row' }, requestId, orderNo),
+      description,
+      el('button', { text: '提交工单', on: { click: create } }),
+      detailBox,
+      status
+    );
+    load();
+    return card;
+  }
+
   function renderReader() {
     BF.clear(app);
     BF.append(app,
@@ -609,6 +800,7 @@
       usageSummarySection(),
       notificationSection(),
       usageSection(),
+      ticketsSection(),
       ledgerSection(),
       tokenSection()
     );

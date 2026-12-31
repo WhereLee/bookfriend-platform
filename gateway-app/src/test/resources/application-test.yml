@@ -44,6 +44,7 @@ bf:
       payment-close-enabled: false
       outbox-relay-enabled: false
       reconciliation-enabled: false
+      support-sla-enabled: false
     mq:
       enabled: false
     # Fixed test-only VirtualPay keys (matching test stub / simulator test profile).

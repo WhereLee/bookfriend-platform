@@ -156,6 +156,66 @@
     return data;
   }
 
+  async function download(path, fallbackName) {
+    var response = await request('GET', path);
+    if (!response.ok) {
+      var message = 'HTTP ' + response.status;
+      try {
+        var data = await response.json();
+        if (data && data.error) {
+          message = data.error.code + ': ' + data.error.message;
+        }
+      } catch (ignored) {
+        message = message;
+      }
+      throw new Error(message);
+    }
+    var blob = await response.blob();
+    var name = fallbackName || 'attachment';
+    var disposition = response.headers.get('Content-Disposition') || '';
+    var match = /filename\*=UTF-8''([^;]+)/i.exec(disposition) || /filename="?([^";]+)"?/i.exec(disposition);
+    if (match) {
+      try {
+        name = decodeURIComponent(match[1]);
+      } catch (ignored) {
+        name = match[1];
+      }
+    }
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    return name;
+  }
+
+  async function upload(path, file) {
+    var form = new FormData();
+    form.append('file', file);
+    var headers = {};
+    var token = accessToken();
+    if (token) {
+      headers.Authorization = 'Bearer ' + token;
+    }
+    var response = await fetch(path, { method: 'POST', headers: headers, body: form });
+    var text = await response.text();
+    var data = null;
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch (ignored) {
+        data = text;
+      }
+    }
+    if (!response.ok) {
+      throw new Error(errorMessage(data, response.status));
+    }
+    return data;
+  }
+
   async function login(email, password) {
     var response = await fetch('/api/auth/login', {
       method: 'POST',
@@ -372,6 +432,8 @@
     append: append,
     clear: clear,
     api: api,
+    download: download,
+    upload: upload,
     login: login,
     register: register,
     logout: logout,

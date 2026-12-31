@@ -64,11 +64,16 @@ class SchemaAndMapperIntegrationTest {
                         "outbox_events",
                         "notifications",
                         "audit_logs",
-                        "idempotency_keys");
+                        "idempotency_keys",
+                        "support_tickets",
+                        "support_ticket_messages",
+                        "support_ticket_attachments",
+                        "outbound_messages",
+                        "password_reset_codes");
         String version = jdbc.queryForObject(
                 "SELECT version FROM flyway_schema_history WHERE success = 1 ORDER BY installed_rank DESC LIMIT 1",
                 String.class);
-        assertThat(version).isEqualTo("14");
+        assertThat(version).isEqualTo("15");
         List<String> channelColumns = jdbc.queryForList(
                 "SELECT column_name FROM information_schema.columns "
                         + "WHERE table_schema = DATABASE() AND table_name = 'upstream_channels'",
@@ -104,12 +109,32 @@ class SchemaAndMapperIntegrationTest {
                         "status",
                         "resolution",
                         "resolution_note",
-                        "assigned_ops_id");
+                        "assigned_ops_id",
+                        "first_response_due_at",
+                        "resolve_due_at",
+                        "first_responded_at",
+                        "first_response_breached_at",
+                        "resolve_breached_at",
+                        "refund_no");
         List<String> ticketMessageColumns = jdbc.queryForList(
                 "SELECT column_name FROM information_schema.columns "
                         + "WHERE table_schema = DATABASE() AND table_name = 'support_ticket_messages'",
                 String.class);
         assertThat(ticketMessageColumns).contains("ticket_id", "author_role", "author_id", "body");
+        List<String> attachmentColumns = jdbc.queryForList(
+                "SELECT column_name FROM information_schema.columns "
+                        + "WHERE table_schema = DATABASE() AND table_name = 'support_ticket_attachments'",
+                String.class);
+        assertThat(attachmentColumns)
+                .contains(
+                        "ticket_id",
+                        "uploader_role",
+                        "file_name",
+                        "content_type",
+                        "size_bytes",
+                        "sha256",
+                        "content",
+                        "created_at");
         List<String> outboundColumns = jdbc.queryForList(
                 "SELECT column_name FROM information_schema.columns "
                         + "WHERE table_schema = DATABASE() AND table_name = 'outbound_messages'",

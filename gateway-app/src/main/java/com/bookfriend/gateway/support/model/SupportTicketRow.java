@@ -149,4 +149,59 @@ public class SupportTicketRow {
     public void setClosedAt(Instant closedAt) {
         this.closedAt = closedAt;
     }
+
+    private Instant firstResponseDueAt;
+    private Instant resolveDueAt;
+    private Instant firstRespondedAt;
+    private Instant firstResponseBreachedAt;
+    private Instant resolveBreachedAt;
+    private String refundNo;
+
+    public Instant getFirstResponseDueAt() {
+        return firstResponseDueAt;
+    }
+
+    public void setFirstResponseDueAt(Instant firstResponseDueAt) {
+        this.firstResponseDueAt = firstResponseDueAt;
+    }
+
+    public Instant getResolveDueAt() {
+        return resolveDueAt;
+    }
+
+    public void setResolveDueAt(Instant resolveDueAt) {
+        this.resolveDueAt = resolveDueAt;
+    }
+
+    public Instant getFirstRespondedAt() {
+        return firstRespondedAt;
+    }
+
+    public void setFirstRespondedAt(Instant firstRespondedAt) {
+        this.firstRespondedAt = firstRespondedAt;
+    }
+
+    public Instant getFirstResponseBreachedAt() {
+        return firstResponseBreachedAt;
+    }
+
+    public void setFirstResponseBreachedAt(Instant firstResponseBreachedAt) {
+        this.firstResponseBreachedAt = firstResponseBreachedAt;
+    }
+
+    public Instant getResolveBreachedAt() {
+        return resolveBreachedAt;
+    }
+
+    public void setResolveBreachedAt(Instant resolveBreachedAt) {
+        this.resolveBreachedAt = resolveBreachedAt;
+    }
+
+    public String getRefundNo() {
+        return refundNo;
+    }
+
+    public void setRefundNo(String refundNo) {
+        this.refundNo = refundNo;
+    }
 }

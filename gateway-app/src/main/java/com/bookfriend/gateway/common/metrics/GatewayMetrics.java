@@ -111,6 +111,14 @@ public class GatewayMetrics {
                 .increment();
     }
 
+    public void supportSlaBreached(String kind) {
+        Counter.builder("bf.gateway.support.sla.breached")
+                .description("Support tickets that breached an SLA clock, by kind")
+                .tag("kind", safe(kind))
+                .register(registry)
+                .increment();
+    }
+
     public void holdExpired() {
         Counter.builder("bf.gateway.holds.expired")
                 .description("Holds reclaimed by the expiry sweeper")

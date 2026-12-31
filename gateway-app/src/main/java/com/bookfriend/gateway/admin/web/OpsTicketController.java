@@ -1,12 +1,16 @@
 package com.bookfriend.gateway.admin.web;
 
 import com.bookfriend.gateway.auth.model.AuthPrincipal;
+import com.bookfriend.gateway.support.service.SupportTicketAttachmentService;
 import com.bookfriend.gateway.support.service.SupportTicketService;
+import com.bookfriend.gateway.support.web.AttachmentResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -25,9 +29,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class OpsTicketController {
 
     private final SupportTicketService ticketService;
+    private final SupportTicketAttachmentService attachmentService;
 
-    public OpsTicketController(SupportTicketService ticketService) {
+    public OpsTicketController(SupportTicketService ticketService, SupportTicketAttachmentService attachmentService) {
         this.ticketService = ticketService;
+        this.attachmentService = attachmentService;
     }
 
     @GetMapping
@@ -76,6 +82,25 @@ public class OpsTicketController {
             @AuthenticationPrincipal AuthPrincipal principal, @PathVariable String ticketNo) {
         return ticketService.close(principal.userId(), ticketNo);
     }
+
+    @GetMapping("/{ticketNo}/attachments/{attachmentId}")
+    @Operation(summary = "下载工单附件（运营；nosniff + attachment 处置）")
+    public ResponseEntity<ByteArrayResource> downloadAttachment(
+            @PathVariable String ticketNo, @PathVariable long attachmentId) {
+        return AttachmentResponse.of(attachmentService.contentForOps(ticketNo, attachmentId));
+    }
+
+    @PostMapping("/{ticketNo}/refund")
+    @Operation(summary = "对工单关联订单发起全额退款（幂等键绑定工单号；写 TICKET_REFUND 与 REFUND_APPLY_OPS 审计）")
+    public SupportTicketService.TicketView refund(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable String ticketNo,
+            @Valid @RequestBody TicketRefundRequest request) {
+        return ticketService.refundLinkedOrder(principal.userId(), ticketNo, request.reason());
+    }
+
+    public record TicketRefundRequest(
+            @NotBlank @Size(max = 200) String reason) {}
 
     public record OpsReplyRequest(
             @NotBlank @Size(max = 2000) String body) {}

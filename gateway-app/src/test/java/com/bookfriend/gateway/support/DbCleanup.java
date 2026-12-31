@@ -15,6 +15,10 @@ public final class DbCleanup {
                 "DELETE FROM support_ticket_messages WHERE ticket_id IN "
                         + "(SELECT id FROM (SELECT id FROM support_tickets WHERE user_id = ?) tickets_to_delete)",
                 userId);
+        jdbc.update(
+                "DELETE FROM support_ticket_attachments WHERE ticket_id IN "
+                        + "(SELECT id FROM (SELECT id FROM support_tickets WHERE user_id = ?) tickets_to_delete)",
+                userId);
         jdbc.update("DELETE FROM support_tickets WHERE user_id = ?", userId);
         jdbc.update("DELETE FROM credit_grants WHERE user_id = ?", userId);
         jdbc.update("DELETE FROM subscriptions WHERE user_id = ?", userId);
