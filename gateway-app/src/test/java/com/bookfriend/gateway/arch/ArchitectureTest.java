@@ -142,11 +142,14 @@ class ArchitectureTest {
         noClasses()
                 .that()
                 .resideOutsideOfPackages(
-                        "com.bookfriend.gateway.gateway.upstream..", "com.bookfriend.gateway.payment.channel..")
+                        "com.bookfriend.gateway.gateway.upstream..",
+                        "com.bookfriend.gateway.payment.channel..",
+                        "com.bookfriend.gateway.support.assistant..")
                 .should()
                 .dependOnClassesThat()
                 .haveFullyQualifiedName("java.net.http.HttpClient")
-                .because("only gateway.upstream and payment.channel adapters own HTTP client instances")
+                .because(
+                        "only upstream, payment-channel and support-assistant outbound adapters own HTTP client instances")
                 .allowEmptyShould(true)
                 .check(productionClasses);
     }
