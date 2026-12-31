@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.support.mapper.SupportTicketMapper">
+
+  <sql id="ticketColumns">
+    t.id, t.ticket_no, t.user_id, t.category, t.subject, t.request_id, t.order_no, t.status,
+    t.resolution, t.resolution_note, t.assigned_ops_id, t.created_at, t.updated_at,
+    t.resolved_at, t.closed_at
+  </sql>
+
+  <insert id="insertTicket" parameterType="com.bookfriend.gateway.support.model.SupportTicketRow"
+          useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO support_tickets (ticket_no, user_id, category, subject, request_id, order_no,
+                                 status, created_at, updated_at)
+    VALUES (#{ticketNo}, #{userId}, #{category}, #{subject}, #{requestId}, #{orderNo},
+            #{status}, #{createdAt}, #{updatedAt})
+  </insert>
+
+  <insert id="insertMessage" parameterType="com.bookfriend.gateway.support.model.SupportTicketMessageRow"
+          useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO support_ticket_messages (ticket_id, author_role, author_id, body, created_at)
+    VALUES (#{ticketId}, #{authorRole}, #{authorId}, #{body}, #{createdAt})
+  </insert>
+
+  <select id="selectByTicketNo" resultType="com.bookfriend.gateway.support.model.SupportTicketRow">
+    SELECT <include refid="ticketColumns"/>
+    FROM support_tickets t
+    WHERE t.ticket_no = #{ticketNo}
+  </select>
+
+  <select id="selectByTicketNoForUpdate" resultType="com.bookfriend.gateway.support.model.SupportTicketRow">
+    SELECT <include refid="ticketColumns"/>
+    FROM support_tickets t
+    WHERE t.ticket_no = #{ticketNo}
+    FOR UPDATE
+  </select>
+
+  <select id="listByUser" resultType="com.bookfriend.gateway.support.model.SupportTicketRow">
+    SELECT <include refid="ticketColumns"/>
+    FROM support_tickets t
+    WHERE t.user_id = #{userId}
+      <if test="beforeId != null">AND t.id &lt; #{beforeId}</if>
+    ORDER BY t.id DESC
+    LIMIT #{limit}
+  </select>
+
+  <select id="listForOps" resultType="com.bookfriend.gateway.support.model.SupportTicketRow">
+    SELECT <include refid="ticketColumns"/>, u.email AS user_email
+    FROM support_tickets t
+    JOIN users u ON u.id = t.user_id
+    <where>
+      <if test="status != null and status != ''">AND t.status = #{status}</if>
+      <if test="beforeId != null">AND t.id &lt; #{beforeId}</if>
+    </where>
+    ORDER BY t.id DESC
+    LIMIT #{limit}
+  </select>
+
+  <select id="listMessages" resultType="com.bookfriend.gateway.support.model.SupportTicketMessageRow">
+    SELECT id, ticket_id, author_role, author_id, body, created_at
+    FROM support_ticket_messages
+    WHERE ticket_id = #{ticketId}
+    ORDER BY id ASC
+  </select>
+
+  <select id="countOpenByUser" resultType="int">
+    SELECT COUNT(*) FROM support_tickets
+    WHERE user_id = #{userId} AND status IN ('OPEN', 'IN_PROGRESS')
+  </select>
+
+  <update id="claimOpen">
+    UPDATE support_tickets
+    SET assigned_ops_id = #{opsId}, status = 'IN_PROGRESS', updated_at = #{now}
+    WHERE id = #{id} AND status = 'OPEN' AND assigned_ops_id IS NULL
+  </update>
+
+  <update id="assignOpsIfUnassigned">
+    UPDATE support_tickets
+    SET assigned_ops_id = #{opsId}, status = CASE WHEN status = 'OPEN' THEN 'IN_PROGRESS' ELSE status END,
+        updated_at = #{now}
+    WHERE id = #{id} AND assigned_ops_id IS NULL AND status IN ('OPEN', 'IN_PROGRESS')
+  </update>
+
+  <update id="resolve">
+    UPDATE support_tickets
+    SET status = 'RESOLVED', resolution = #{resolution}, resolution_note = #{note},
+        resolved_at = #{now}, updated_at = #{now}
+    WHERE id = #{id} AND status IN ('OPEN', 'IN_PROGRESS')
+  </update>
+
+  <update id="close">
+    UPDATE support_tickets
+    SET status = 'CLOSED', closed_at = #{now}, updated_at = #{now}
+    WHERE id = #{id} AND status = 'RESOLVED'
+  </update>
+
+  <update id="reopenResolved">
+    UPDATE support_tickets
+    SET status = #{status}, resolution = NULL, resolution_note = NULL, resolved_at = NULL,
+        closed_at = NULL, updated_at = #{now}
+    WHERE id = #{id} AND status = 'RESOLVED'
+  </update>
+
+  <update id="touch">
+    UPDATE support_tickets SET updated_at = #{now} WHERE id = #{id}
+  </update>
+
+</mapper>

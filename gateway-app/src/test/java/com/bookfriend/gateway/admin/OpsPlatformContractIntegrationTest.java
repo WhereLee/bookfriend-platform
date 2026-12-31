@@ -178,7 +178,16 @@ class OpsPlatformContractIntegrationTest {
 
     @Test
     void openApiDocumentPublishesCompleteContractAndSecuritySchemes() throws Exception {
-        HttpResponse<String> response = get(port, "/v3/api-docs", null, null);
+        // Springdoc builds the document lazily on first request; under a full-suite run that can
+        // take longer than the shared 5s helper timeout, so this call gets its own 30s budget.
+        HttpResponse<String> response = HttpClient.newHttpClient()
+                .send(
+                        HttpRequest.newBuilder()
+                                .uri(URI.create("http://127.0.0.1:" + port + "/v3/api-docs"))
+                                .timeout(Duration.ofSeconds(30))
+                                .GET()
+                                .build(),
+                        HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         assertThat(response.statusCode()).isEqualTo(200);
         JsonNode doc = json(response.body());
         assertThat(doc.get("info").get("title").asText()).isEqualTo("BookFriend Gateway API");
@@ -208,6 +217,15 @@ class OpsPlatformContractIntegrationTest {
                 "/api/ops/reconciliation/items/{id}/resolve",
                 "/api/ops/audit-logs",
                 "/api/ops/users/{id}/status",
+                "/api/me/tickets",
+                "/api/me/tickets/{ticketNo}",
+                "/api/me/tickets/{ticketNo}/messages",
+                "/api/ops/tickets",
+                "/api/ops/tickets/{ticketNo}",
+                "/api/ops/tickets/{ticketNo}/claim",
+                "/api/ops/tickets/{ticketNo}/messages",
+                "/api/ops/tickets/{ticketNo}/resolve",
+                "/api/ops/tickets/{ticketNo}/close",
                 "/v1/chat/completions",
                 "/v1/models",
                 "/api/webhooks/payment/virtualpay")) {

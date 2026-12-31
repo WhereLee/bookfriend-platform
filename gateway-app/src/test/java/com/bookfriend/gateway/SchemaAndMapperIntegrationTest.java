@@ -68,7 +68,7 @@ class SchemaAndMapperIntegrationTest {
         String version = jdbc.queryForObject(
                 "SELECT version FROM flyway_schema_history WHERE success = 1 ORDER BY installed_rank DESC LIMIT 1",
                 String.class);
-        assertThat(version).isEqualTo("12");
+        assertThat(version).isEqualTo("13");
         List<String> channelColumns = jdbc.queryForList(
                 "SELECT column_name FROM information_schema.columns "
                         + "WHERE table_schema = DATABASE() AND table_name = 'upstream_channels'",
@@ -91,6 +91,25 @@ class SchemaAndMapperIntegrationTest {
                         "agreement_cancel_last_attempt_at",
                         "pending_plan_id",
                         "pending_plan_requested_at");
+        List<String> ticketColumns = jdbc.queryForList(
+                "SELECT column_name FROM information_schema.columns "
+                        + "WHERE table_schema = DATABASE() AND table_name = 'support_tickets'",
+                String.class);
+        assertThat(ticketColumns)
+                .contains(
+                        "ticket_no",
+                        "user_id",
+                        "category",
+                        "subject",
+                        "status",
+                        "resolution",
+                        "resolution_note",
+                        "assigned_ops_id");
+        List<String> ticketMessageColumns = jdbc.queryForList(
+                "SELECT column_name FROM information_schema.columns "
+                        + "WHERE table_schema = DATABASE() AND table_name = 'support_ticket_messages'",
+                String.class);
+        assertThat(ticketMessageColumns).contains("ticket_id", "author_role", "author_id", "body");
         List<String> itemColumns = jdbc.queryForList(
                 "SELECT column_name FROM information_schema.columns "
                         + "WHERE table_schema = DATABASE() AND table_name = 'reconciliation_items'",

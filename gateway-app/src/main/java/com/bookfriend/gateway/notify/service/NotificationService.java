@@ -39,6 +39,8 @@ public class NotificationService {
     public static final String KIND_RENEWAL_FAILED = "RENEWAL_FAILED";
     public static final String KIND_SUBSCRIPTION_EXPIRED = "SUBSCRIPTION_EXPIRED";
     public static final String KIND_RENEWAL_AFTER_CANCEL = "RENEWAL_AFTER_CANCEL";
+    public static final String KIND_TICKET_REPLY = "TICKET_REPLY";
+    public static final String KIND_TICKET_RESOLVED = "TICKET_RESOLVED";
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT);
 
     private final NotificationMapper notificationMapper;
@@ -240,6 +242,33 @@ public class NotificationService {
                 body,
                 "quota_warn:" + subscription.getId() + ":"
                         + subscription.getPeriodStart().getEpochSecond());
+    }
+
+    /** Tells the reader that ops answered their dispute ticket (one notice per ops message). */
+    public boolean ticketReplied(
+            long ticketId, long userId, String ticketNo, String subject, long messageId, String excerpt) {
+        String title = "工单有新回复：" + ticketNo;
+        String body = String.format(Locale.ROOT, "%s 的运营回复：%s", subject, excerpt);
+        return insert(KIND_TICKET_REPLY, userId, title, body, "ticket_reply:" + ticketId + ":" + messageId);
+    }
+
+    /** Tells the reader that ops resolved their dispute ticket, including the conclusion. */
+    public boolean ticketResolved(
+            long ticketId,
+            long userId,
+            String ticketNo,
+            String subject,
+            String resolutionLabel,
+            String note,
+            Instant resolvedAt) {
+        String title = "工单已解决：" + ticketNo;
+        String body = String.format(Locale.ROOT, "%s · 处理结论：%s。说明：%s", subject, resolutionLabel, note);
+        return insert(
+                KIND_TICKET_RESOLVED,
+                userId,
+                title,
+                body,
+                "ticket_resolved:" + ticketId + ":" + resolvedAt.getEpochSecond());
     }
 
     private boolean insert(String kind, long userId, String title, String body, String dedupeKey) {

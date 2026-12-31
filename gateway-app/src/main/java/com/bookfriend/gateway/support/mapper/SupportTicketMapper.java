@@ -1,0 +1,47 @@
+package com.bookfriend.gateway.support.mapper;
+
+import com.bookfriend.gateway.support.model.SupportTicketMessageRow;
+import com.bookfriend.gateway.support.model.SupportTicketRow;
+import java.time.Instant;
+import java.util.List;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+
+/** MyBatis mapper for reader dispute tickets and their message threads. */
+@Mapper
+public interface SupportTicketMapper {
+
+    int insertTicket(SupportTicketRow row);
+
+    int insertMessage(SupportTicketMessageRow row);
+
+    SupportTicketRow selectByTicketNo(@Param("ticketNo") String ticketNo);
+
+    SupportTicketRow selectByTicketNoForUpdate(@Param("ticketNo") String ticketNo);
+
+    List<SupportTicketRow> listByUser(
+            @Param("userId") long userId, @Param("beforeId") Long beforeId, @Param("limit") int limit);
+
+    List<SupportTicketRow> listForOps(
+            @Param("status") String status, @Param("beforeId") Long beforeId, @Param("limit") int limit);
+
+    List<SupportTicketMessageRow> listMessages(@Param("ticketId") long ticketId);
+
+    int countOpenByUser(@Param("userId") long userId);
+
+    int claimOpen(@Param("id") long id, @Param("opsId") long opsId, @Param("now") Instant now);
+
+    int assignOpsIfUnassigned(@Param("id") long id, @Param("opsId") long opsId, @Param("now") Instant now);
+
+    int resolve(
+            @Param("id") long id,
+            @Param("resolution") String resolution,
+            @Param("note") String note,
+            @Param("now") Instant now);
+
+    int close(@Param("id") long id, @Param("now") Instant now);
+
+    int reopenResolved(@Param("id") long id, @Param("status") String status, @Param("now") Instant now);
+
+    int touch(@Param("id") long id, @Param("now") Instant now);
+}
