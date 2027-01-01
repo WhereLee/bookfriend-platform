@@ -148,6 +148,21 @@ class OpsManagementIntegrationTest {
         JsonNode channel = json(created.body());
         long channelId = channel.get("id").asLong();
         channelIds.add(channelId);
+
+        // OPS-10: keep a second ACTIVE channel so disabling the first is not "the last channel",
+        // and the last-channel guard can be asserted at the end of this test.
+        String keepModel = "it-model-keep-" + unique();
+        HttpResponse<String> keepCreated = postJson(
+                port,
+                "/api/ops/channels",
+                ops.token(),
+                "{\"provider\":\"it-provider\",\"baseUrl\":\"http://127.0.0.1:18099/v1/\","
+                        + "\"apiKey\":\"sk-it-keep-key-abcd\",\"models\":[{\"id\":\"" + keepModel
+                        + "\",\"displayName\":\"Keep\",\"contextWindow\":8192,\"maxOutputTokens\":1024}],"
+                        + "\"weight\":10,\"maxConcurrency\":2}");
+        assertThat(keepCreated.statusCode()).isEqualTo(201);
+        long keepChannelId = json(keepCreated.body()).get("id").asLong();
+        channelIds.add(keepChannelId);
         assertThat(channel.get("baseUrl").asText()).isEqualTo("http://127.0.0.1:18099/v1");
         assertThat(channel.get("apiKeyMasked").asText()).isEqualTo("sk-...abcd");
         assertThat(channel.get("status").asText()).isEqualTo("ACTIVE");
@@ -242,6 +257,19 @@ class OpsManagementIntegrationTest {
         assertThat(get(port, "/api/ops/channels", ops.token(), null).body())
                 .doesNotContain(secret)
                 .doesNotContain(newSecret);
+
+        // OPS-10: disabling the last remaining ACTIVE channel is refused.
+        assertThat(patch(port, "/api/ops/channels/" + channelId, ops.token(), "{\"status\":\"DISABLED\"}")
+                        .statusCode())
+                .isEqualTo(200);
+        Integer otherActive = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM upstream_channels WHERE status = 'ACTIVE' AND id NOT IN (?, ?)",
+                Integer.class,
+                channelId,
+                keepChannelId);
+        HttpResponse<String> last =
+                patch(port, "/api/ops/channels/" + keepChannelId, ops.token(), "{\"status\":\"DISABLED\"}");
+        assertThat(last.statusCode()).isEqualTo(otherActive != null && otherActive == 0 ? 409 : 200);
     }
 
     @Test
