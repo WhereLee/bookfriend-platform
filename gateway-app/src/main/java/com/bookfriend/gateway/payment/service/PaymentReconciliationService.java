@@ -231,23 +231,33 @@ public class PaymentReconciliationService {
 
     private int diff(
             long runId, String orderNo, long localMicros, long externalMicros, String type, String note, Instant now) {
-        if (reconciliationSink.countOpenItems(runId, orderNo, type) > 0) {
+        // PAY-6: dedupe by (run, stable key) so a rerun (even after the item was resolved) and
+        // concurrent runs cannot open a second diff; the DB unique index backstops the count check.
+        String dedupeKey = type + ":" + orderNo;
+        if (dedupeKey.length() > 64) {
+            dedupeKey = dedupeKey.substring(0, 64);
+        }
+        if (reconciliationSink.countByDedupe(runId, dedupeKey) > 0) {
             return 0;
         }
         String safeNote = note.length() <= NOTE_MAX ? note : note.substring(0, NOTE_MAX);
-        reconciliationSink.insertItem(new ReconciliationSink.NewReconItem(
-                runId,
-                "PAYMENT",
-                null,
-                orderNo,
-                localMicros,
-                externalMicros,
-                localMicros - externalMicros,
-                type,
-                "OPEN",
-                safeNote,
-                now,
-                null));
+        try {
+            reconciliationSink.insertItem(new ReconciliationSink.NewReconItem(
+                    runId,
+                    "PAYMENT",
+                    null,
+                    orderNo,
+                    localMicros,
+                    externalMicros,
+                    localMicros - externalMicros,
+                    type,
+                    "OPEN",
+                    safeNote,
+                    now,
+                    dedupeKey));
+        } catch (org.springframework.dao.DuplicateKeyException duplicate) {
+            return 0;
+        }
         metrics.reconDiffOpen("PAYMENT", type);
         log.warn(
                 "payment reconciliation diff created",

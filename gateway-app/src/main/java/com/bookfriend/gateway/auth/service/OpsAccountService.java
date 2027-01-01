@@ -42,6 +42,11 @@ public class OpsAccountService {
         if (user == null) {
             throw new ApiException(ErrorCode.NOT_FOUND, "用户不存在");
         }
+        if ("OPS".equals(user.getRole())) {
+            // OPS-6: operator passwords cannot be reset through the reader-recovery endpoint
+            // (nor by another operator) — that would hand over an OPS session's credentials.
+            throw new ApiException(ErrorCode.FORBIDDEN, "不能通过该接口重置运营账号密码");
+        }
         Instant now = clock.instant();
         String temporaryPassword = "Tmp-" + Tokens.randomBase64Url(12);
         userMapper.updatePassword(userId, passwordEncoder.encode(temporaryPassword), now);

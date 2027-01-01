@@ -14,6 +14,7 @@ public class ServiceTokenRow {
     private Instant lastUsedAt;
     private Instant createdAt;
     private Instant revokedAt;
+    private Instant expiresAt;
 
     public Long getId() {
         return id;
@@ -85,5 +86,13 @@ public class ServiceTokenRow {
 
     public void setRevokedAt(Instant revokedAt) {
         this.revokedAt = revokedAt;
+    }
+
+    public Instant getExpiresAt() {
+        return expiresAt;
+    }
+
+    public void setExpiresAt(Instant expiresAt) {
+        this.expiresAt = expiresAt;
     }
 }

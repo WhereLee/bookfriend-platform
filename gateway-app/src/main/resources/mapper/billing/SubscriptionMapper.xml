@@ -89,8 +89,6 @@
     SELECT <include refid="subscriptionColumns"/>
     FROM subscriptions
     WHERE status = 'ACTIVE'
-      AND auto_renew = 1
-      AND auto_debit_agreement_no IS NOT NULL
       AND period_end &gt; #{now}
       AND period_end &lt;= #{until}
       AND EXISTS (SELECT 1 FROM users u WHERE u.id = subscriptions.user_id AND u.status = 'ACTIVE')

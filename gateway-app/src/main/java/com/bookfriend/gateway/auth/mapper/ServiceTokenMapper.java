@@ -18,6 +18,8 @@ public interface ServiceTokenMapper {
 
     List<ServiceTokenRow> selectByUserId(@Param("userId") long userId);
 
+    long countActiveByUser(@Param("userId") long userId);
+
     int revoke(@Param("id") long id, @Param("userId") long userId, @Param("now") Instant now);
 
     int touchLastUsed(@Param("id") long id, @Param("now") Instant now, @Param("olderThan") Instant olderThan);

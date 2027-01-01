@@ -84,9 +84,17 @@
     SELECT <include refid="orderColumns"/>
     FROM payment_orders
     WHERE status = 'CREATED' AND purpose = 'PURCHASE' AND created_at &lt;= #{createdBefore}
+      AND expire_at &gt; #{now}
     ORDER BY id
     LIMIT #{limit}
   </select>
+
+  <update id="closeExpiredCreated">
+    UPDATE payment_orders
+    SET status = 'CLOSED', closed_at = #{now}, updated_at = #{now}
+    WHERE status = 'CREATED' AND expire_at &lt;= #{now}
+    LIMIT 200
+  </update>
 
   <select id="selectPayingForQuery" resultType="com.bookfriend.gateway.payment.model.PaymentOrderRow">
     SELECT <include refid="orderColumns"/>

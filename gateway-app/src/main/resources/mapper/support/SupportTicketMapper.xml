@@ -94,8 +94,7 @@
   <update id="resolve">
     UPDATE support_tickets
     SET status = 'RESOLVED', resolution = #{resolution}, resolution_note = #{note},
-        resolved_at = #{now}, updated_at = #{now},
-        first_responded_at = COALESCE(first_responded_at, #{now})
+        resolved_at = #{now}, updated_at = #{now}
     WHERE id = #{id} AND status IN ('OPEN', 'IN_PROGRESS')
   </update>
 
@@ -225,6 +224,7 @@
       COALESCE(SUM(CASE WHEN first_responded_at IS NOT NULL AND first_response_breached_at IS NULL THEN 1 ELSE 0 END), 0) AS first_response_met,
       COALESCE(SUM(CASE WHEN resolved_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS resolved_count,
       COALESCE(SUM(CASE WHEN resolved_at IS NOT NULL AND resolve_breached_at IS NULL THEN 1 ELSE 0 END), 0) AS resolve_met,
+      COALESCE(SUM(CASE WHEN resolved_at IS NOT NULL OR reopen_count > 0 THEN 1 ELSE 0 END), 0) AS ever_resolved_count,
       COALESCE(SUM(CASE WHEN reopen_count > 0 THEN 1 ELSE 0 END), 0) AS reopened_count,
       COALESCE(SUM(CASE WHEN satisfaction = 1 THEN 1 ELSE 0 END), 0) AS satisfied_count,
       COALESCE(SUM(CASE WHEN satisfaction = 0 THEN 1 ELSE 0 END), 0) AS unsatisfied_count,

@@ -32,6 +32,11 @@ public class ReconciliationSinkImpl implements ReconciliationSink {
     }
 
     @Override
+    public int countByDedupe(long runId, String dedupeKey) {
+        return reconciliationMapper.countItemByDedupe(runId, dedupeKey);
+    }
+
+    @Override
     public void insertItem(NewReconItem item) {
         reconciliationMapper.insertItem(
                 item.runId(),

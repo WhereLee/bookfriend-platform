@@ -3,13 +3,15 @@
 <mapper namespace="com.bookfriend.gateway.auth.mapper.ServiceTokenMapper">
 
   <sql id="serviceTokenColumns">
-    id, user_id, name, token_prefix, token_hash, status, last_used_at, created_at, revoked_at
+    id, user_id, name, token_prefix, token_hash, status, last_used_at, created_at, revoked_at, expires_at
   </sql>
 
   <insert id="insert" parameterType="com.bookfriend.gateway.auth.model.ServiceTokenRow"
           useGeneratedKeys="true" keyProperty="id">
-    INSERT INTO service_tokens (user_id, name, token_prefix, token_hash, status, last_used_at, created_at, revoked_at)
-    VALUES (#{userId}, #{name}, #{tokenPrefix}, #{tokenHash}, #{status}, #{lastUsedAt}, #{createdAt}, #{revokedAt})
+    INSERT INTO service_tokens (user_id, name, token_prefix, token_hash, status, last_used_at, created_at, revoked_at,
+                                expires_at)
+    VALUES (#{userId}, #{name}, #{tokenPrefix}, #{tokenHash}, #{status}, #{lastUsedAt}, #{createdAt}, #{revokedAt},
+            #{expiresAt})
   </insert>
 
   <select id="selectById" resultType="com.bookfriend.gateway.auth.model.ServiceTokenRow">
@@ -29,6 +31,10 @@
     FROM service_tokens
     WHERE user_id = #{userId}
     ORDER BY id DESC
+  </select>
+
+  <select id="countActiveByUser" resultType="long">
+    SELECT COUNT(*) FROM service_tokens WHERE user_id = #{userId} AND status = 'ACTIVE'
   </select>
 
   <update id="revoke">

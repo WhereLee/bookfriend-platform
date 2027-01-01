@@ -68,7 +68,7 @@ public class PaymentMaintenanceService {
     public int repairCreated() {
         Instant now = clock.instant();
         Instant cutoff = now.minusSeconds(properties.getPrepayRepairAfterSeconds());
-        List<PaymentOrderRow> stale = orderMapper.selectCreatedBefore(cutoff, BATCH_SIZE);
+        List<PaymentOrderRow> stale = orderMapper.selectCreatedBefore(cutoff, now, BATCH_SIZE);
         PaymentChannel channel = channelRegistry.current();
         int repaired = 0;
         for (PaymentOrderRow order : stale) {
@@ -163,9 +163,19 @@ public class PaymentMaintenanceService {
     /** Closes PAYING orders past their expiry; TRADE_ALREADY_PAID is fulfilled (close race), never dropped. */
     public int closeExpired() {
         Instant now = clock.instant();
+        // PAY-7: expired CREATED orders never reached the channel, so close them locally first.
+        int closed = orderMapper.closeExpiredCreated(now);
+        if (closed > 0) {
+            metrics.paymentOrder("CLOSED");
+            log.info(
+                    "expired created payment orders closed locally",
+                    StructuredArguments.kv("event", "payment_order_closed"),
+                    StructuredArguments.kv("outcome", "ok"),
+                    StructuredArguments.kv("count", closed),
+                    StructuredArguments.kv("source", "CLOSE_JOB_CREATED"));
+        }
         List<PaymentOrderRow> expired = orderMapper.selectPayingExpired(now, BATCH_SIZE);
         PaymentChannel channel = channelRegistry.current();
-        int closed = 0;
         for (PaymentOrderRow order : expired) {
             try {
                 PaymentChannel.CloseResult result = channel.close(order.getOrderNo());

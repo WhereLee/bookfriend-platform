@@ -72,7 +72,7 @@ public class SupportMetricsService {
                 resolveMedian,
                 rate(row == null ? null : row.getFirstResponseMet(), row == null ? null : row.getRespondedCount()),
                 rate(row == null ? null : row.getResolveMet(), row == null ? null : row.getResolvedCount()),
-                rate(row == null ? null : row.getReopenedCount(), row == null ? null : row.getResolvedCount()),
+                rate(row == null ? null : row.getReopenedCount(), row == null ? null : row.getEverResolvedCount()),
                 rate(satisfied, satisfied + unsatisfied),
                 satisfied + unsatisfied,
                 helpful,

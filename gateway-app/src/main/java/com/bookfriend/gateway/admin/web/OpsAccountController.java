@@ -26,8 +26,11 @@ public class OpsAccountController {
 
     @PostMapping("/users/{userId}/reset-password")
     @Operation(summary = "为读者生成一次性临时密码并吊销其全部登录会话")
-    public OpsAccountService.ResetResult resetPassword(
+    public org.springframework.http.ResponseEntity<OpsAccountService.ResetResult> resetPassword(
             @AuthenticationPrincipal AuthPrincipal principal, @PathVariable long userId) {
-        return accountService.resetPassword(principal.userId(), userId);
+        // The temporary password is returned exactly once: never cache it anywhere.
+        return org.springframework.http.ResponseEntity.ok()
+                .cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(accountService.resetPassword(principal.userId(), userId));
     }
 }

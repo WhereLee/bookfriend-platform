@@ -36,6 +36,8 @@ public class ServiceTokenService {
     private static final String STATUS_REVOKED = "REVOKED";
     private static final String CACHE_KEY_PREFIX = "bf:gw:svc:";
     private static final int DISPLAY_PREFIX_LENGTH = 12;
+    private static final int MAX_ACTIVE_PER_USER = 10;
+    private static final java.time.Duration TOKEN_TTL = java.time.Duration.ofDays(90);
 
     private final ServiceTokenMapper serviceTokenMapper;
     private final UserMapper userMapper;
@@ -63,6 +65,9 @@ public class ServiceTokenService {
     @Transactional(rollbackFor = Exception.class)
     public CreatedServiceToken create(long userId, String rawName) {
         String name = rawName.trim();
+        if (serviceTokenMapper.countActiveByUser(userId) >= MAX_ACTIVE_PER_USER) {
+            throw new ApiException(ErrorCode.CONFLICT, "有效服务令牌数量已达上限（" + MAX_ACTIVE_PER_USER + " 个），请先吊销不用的令牌");
+        }
         String prefix = properties.getServiceToken().getPrefix();
         String rawToken =
                 prefix + Tokens.randomBase64Url(properties.getServiceToken().getRandomBytes());
@@ -75,6 +80,7 @@ public class ServiceTokenService {
         row.setTokenHash(tokenHash);
         row.setStatus(STATUS_ACTIVE);
         row.setCreatedAt(now);
+        row.setExpiresAt(now.plus(TOKEN_TTL));
         serviceTokenMapper.insert(row);
         log.info(
                 "service token created",
@@ -145,8 +151,13 @@ public class ServiceTokenService {
             throw new ApiException(ErrorCode.TOKEN_INVALID, "访问令牌无效或已过期");
         }
         String tokenHash = Tokens.sha256Hex(rawToken);
+        Instant nowCheck = clock.instant();
         CachedPrincipal cached = readCache(tokenHash);
         if (cached != null) {
+            if (cached.expiresAtEpochMs() > 0 && nowCheck.toEpochMilli() >= cached.expiresAtEpochMs()) {
+                evictCache(tokenHash);
+                throw new ApiException(ErrorCode.TOKEN_REVOKED, "服务令牌已过期，请重新签发");
+            }
             return cached.toPrincipal();
         }
         ServiceTokenRow row = serviceTokenMapper.selectByTokenHash(tokenHash);
@@ -156,16 +167,22 @@ public class ServiceTokenService {
         if (!STATUS_ACTIVE.equals(row.getStatus())) {
             throw new ApiException(ErrorCode.TOKEN_REVOKED, "访问令牌已被吊销");
         }
+        Instant now = clock.instant();
+        if (row.getExpiresAt() != null && !row.getExpiresAt().isAfter(now)) {
+            throw new ApiException(ErrorCode.TOKEN_REVOKED, "服务令牌已过期，请重新签发");
+        }
         UserRow user = userMapper.selectById(row.getUserId());
         if (user == null || !"ACTIVE".equals(user.getStatus())) {
             throw new ApiException(ErrorCode.TOKEN_REVOKED, "访问令牌已被吊销");
         }
-        Instant now = clock.instant();
         Instant olderThan =
                 now.minus(Duration.ofSeconds(properties.getServiceToken().getLastUsedThrottleSeconds()));
         serviceTokenMapper.touchLastUsed(row.getId(), now, olderThan);
-        CachedPrincipal principal = new CachedPrincipal(user.getId(), user.getEmail(), user.getRole(), row.getId());
-        writeCache(tokenHash, principal);
+        long expiresAtEpochMs =
+                row.getExpiresAt() == null ? 0L : row.getExpiresAt().toEpochMilli();
+        CachedPrincipal principal =
+                new CachedPrincipal(user.getId(), user.getEmail(), user.getRole(), row.getId(), expiresAtEpochMs);
+        writeCache(tokenHash, principal, now);
         return principal.toPrincipal();
     }
 
@@ -185,14 +202,15 @@ public class ServiceTokenService {
         }
     }
 
-    private void writeCache(String tokenHash, CachedPrincipal principal) {
+    private void writeCache(String tokenHash, CachedPrincipal principal, Instant now) {
         try {
             String json = objectMapper.writeValueAsString(principal);
-            redis.opsForValue()
-                    .set(
-                            CACHE_KEY_PREFIX + tokenHash,
-                            json,
-                            Duration.ofSeconds(properties.getServiceToken().getCacheTtlSeconds()));
+            long ttlSeconds = properties.getServiceToken().getCacheTtlSeconds();
+            if (principal.expiresAtEpochMs() > 0) {
+                long untilExpiry = Math.max(1L, (principal.expiresAtEpochMs() - now.toEpochMilli()) / 1000L);
+                ttlSeconds = Math.min(ttlSeconds, untilExpiry);
+            }
+            redis.opsForValue().set(CACHE_KEY_PREFIX + tokenHash, json, Duration.ofSeconds(ttlSeconds));
         } catch (DataAccessException e) {
             logDependencyDegraded(e);
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
@@ -235,7 +253,7 @@ public class ServiceTokenService {
     }
 
     /** JSON representation cached in Redis for 60s. */
-    public record CachedPrincipal(long userId, String email, String role, long tokenId) {
+    public record CachedPrincipal(long userId, String email, String role, long tokenId, long expiresAtEpochMs) {
         AuthPrincipal toPrincipal() {
             return new AuthPrincipal(userId, email, role, AuthPrincipal.TOKEN_TYPE_SERVICE, tokenId);
         }

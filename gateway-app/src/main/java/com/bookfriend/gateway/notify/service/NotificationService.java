@@ -37,6 +37,7 @@ public class NotificationService {
     public static final String KIND_RENEWAL_AFTER_CANCEL = "RENEWAL_AFTER_CANCEL";
     public static final String KIND_TICKET_REPLY = "TICKET_REPLY";
     public static final String KIND_TICKET_RESOLVED = "TICKET_RESOLVED";
+    public static final String KIND_REFUND_OK = "REFUND_OK";
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT);
 
     private final NotificationMapper notificationMapper;
@@ -110,16 +111,19 @@ public class NotificationService {
             String planName,
             long priceCents,
             Instant periodStart,
-            Instant periodEnd) {
+            Instant periodEnd,
+            boolean autoDebit) {
         long periodKey = periodStart.getEpochSecond();
-        String title = "套餐即将自动续费";
-        String body = String.format(
-                Locale.ROOT,
-                "%s 将于 %s 到期，将自动扣款 ¥%d.%02d 续期；如不需要，可在到期前取消自动续费。",
-                planName,
-                format(periodEnd),
-                priceCents / 100,
-                priceCents % 100);
+        String title = autoDebit ? "套餐即将自动续费" : "套餐即将到期";
+        String body = autoDebit
+                ? String.format(
+                        Locale.ROOT,
+                        "%s 将于 %s 到期，将自动扣款 ¥%d.%02d 续期；如不需要，可在到期前取消自动续费。",
+                        planName,
+                        format(periodEnd),
+                        priceCents / 100,
+                        priceCents % 100)
+                : String.format(Locale.ROOT, "%s 将于 %s 到期，当前未开启自动续费；到期前可手动续订以继续使用套餐权益。", planName, format(periodEnd));
         return insert(KIND_RENEWAL_UPCOMING, userId, title, body, "renew_upcoming:" + subscriptionId + ":" + periodKey);
     }
 
@@ -224,6 +228,19 @@ public class NotificationService {
                 body,
                 "quota_warn:" + quota.subscriptionId() + ":"
                         + quota.periodStart().getEpochSecond());
+    }
+
+    /** PAY-11: tells the reader that a refund reached SUCCESS (one notice per refund). */
+    public boolean refundSettled(String refundNo, long userId, String orderNo, long amountFen) {
+        String title = "退款已到账";
+        String body = String.format(
+                Locale.ROOT,
+                "订单 %s 的退款（退款单 %s，¥%d.%02d）已原路退回，请留意账户到账。",
+                orderNo,
+                refundNo,
+                amountFen / 100,
+                amountFen % 100);
+        return insert(KIND_REFUND_OK, userId, title, body, "refund_ok:" + refundNo);
     }
 
     /** Tells the reader that ops answered their dispute ticket (one notice per ops message). */

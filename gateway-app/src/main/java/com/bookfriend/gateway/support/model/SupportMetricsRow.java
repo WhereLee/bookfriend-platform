@@ -10,6 +10,7 @@ public class SupportMetricsRow {
     private Integer firstResponseMet;
     private Integer resolvedCount;
     private Integer resolveMet;
+    private Integer everResolvedCount;
     private Integer reopenedCount;
     private Integer satisfiedCount;
     private Integer unsatisfiedCount;
@@ -101,5 +102,13 @@ public class SupportMetricsRow {
 
     public void setRatedCount(Integer ratedCount) {
         this.ratedCount = ratedCount;
+    }
+
+    public Integer getEverResolvedCount() {
+        return everResolvedCount;
+    }
+
+    public void setEverResolvedCount(Integer everResolvedCount) {
+        this.everResolvedCount = everResolvedCount;
     }
 }

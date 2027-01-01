@@ -413,6 +413,8 @@ public class PaymentFulfillmentService {
         payload.put("includedMicros", order.getIncludedMicros());
         payload.put("source", source);
         writeOutbox("PAYMENT_REFUNDED", order.getOrderNo(), payload, now);
+        notificationService.refundSettled(
+                refund.getRefundNo(), order.getUserId(), order.getOrderNo(), refund.getAmountFen());
         metrics.refund("SUCCESS");
         log.info(
                 "payment refund succeeded",
@@ -467,7 +469,7 @@ public class PaymentFulfillmentService {
                 "OPEN",
                 "refundNo=" + refund.getRefundNo() + "; credits were used/held at refund confirmation",
                 now,
-                null));
+                "refund_shortfall:" + refund.getRefundNo()));
         metrics.reconDiffOpen("PAYMENT", "REFUND_CREDITS_SHORTFALL");
         log.error(
                 "refund succeeded at channel but credits could not be clawed back",

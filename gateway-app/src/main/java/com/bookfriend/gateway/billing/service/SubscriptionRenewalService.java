@@ -112,13 +112,18 @@ public class SubscriptionRenewalService {
             if (plan == null) {
                 continue;
             }
+            boolean autoDebit = sub.isAutoRenew()
+                    && sub.getCancelRequestedAt() == null
+                    && sub.getAutoDebitAgreementNo() != null
+                    && !sub.getAutoDebitAgreementNo().isBlank();
             if (notificationService.renewalUpcoming(
                     sub.getId(),
                     sub.getUserId(),
                     plan.getName(),
                     plan.getPriceCents(),
                     sub.getPeriodStart(),
-                    sub.getPeriodEnd())) {
+                    sub.getPeriodEnd(),
+                    autoDebit)) {
                 sent++;
             }
         }

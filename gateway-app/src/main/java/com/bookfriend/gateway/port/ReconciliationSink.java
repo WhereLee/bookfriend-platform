@@ -14,6 +14,8 @@ public interface ReconciliationSink {
 
     int countOpenItems(long runId, String orderNo, String type);
 
+    int countByDedupe(long runId, String dedupeKey);
+
     void insertItem(NewReconItem item);
 
     record NewReconItem(
