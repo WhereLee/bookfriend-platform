@@ -77,26 +77,27 @@ public class RefundService {
 
     /** Applies a full refund of an unused credit-pack order; safe to retry with the same idempotency key. */
     @Idempotent(scope = "refund", key = "#idempotencyKey")
-    public RefundView apply(long userId, String orderNo, String reason, String idempotencyKey) {
+    public RefundView apply(long userId, String orderNo, Long amountFen, String reason, String idempotencyKey) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "缺少 Idempotency-Key 请求头");
         }
         String cleanReason = reason == null || reason.isBlank() ? DEFAULT_REASON : truncate(reason.trim());
-        return doApply(userId, orderNo, cleanReason, false);
+        return doApply(userId, orderNo, amountFen, cleanReason, false);
     }
 
     /** Ops-initiated refund for any reader's PAID credit-pack order (reason already validated). */
     @Idempotent(scope = "ops_refund", key = "#idempotencyKey", userId = "#operatorId")
-    public RefundView applyByOps(long operatorId, String orderNo, String reason, String idempotencyKey) {
+    public RefundView applyByOps(
+            long operatorId, String orderNo, Long amountFen, String reason, String idempotencyKey) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "缺少 Idempotency-Key 请求头");
         }
-        return doApply(operatorId, orderNo, truncate(reason), true);
+        return doApply(operatorId, orderNo, amountFen, truncate(reason), true);
     }
 
-    private RefundView doApply(long callerUserId, String orderNo, String cleanReason, boolean byOps) {
-        RefundOrderRow refund =
-                transactionTemplate.execute(status -> createOrLoadApplying(callerUserId, orderNo, cleanReason, byOps));
+    private RefundView doApply(long callerUserId, String orderNo, Long amountFen, String cleanReason, boolean byOps) {
+        RefundOrderRow refund = transactionTemplate.execute(
+                status -> createOrLoadApplying(callerUserId, orderNo, amountFen, cleanReason, byOps));
         if (refund == null) {
             throw new IllegalStateException("refund creation returned no row");
         }
@@ -140,16 +141,49 @@ public class RefundService {
         return view(refund);
     }
 
-    private RefundOrderRow createOrLoadApplying(long callerUserId, String orderNo, String reason, boolean byOps) {
+    /** D3: credits clawed back by this refund = cumulative proportional target delta (ceil). */
+    private static long expectedClawback(PaymentOrderRow order, long alreadyRefundedFen, long amountFen) {
+        long included = order.getIncludedMicros();
+        long orderFen = order.getAmountFen();
+        long before = Math.max(0L, alreadyRefundedFen);
+        long after = before + amountFen;
+        long targetBefore = before == 0 ? 0L : proportionalCeil(included, before, orderFen);
+        long targetAfter = after >= orderFen ? included : proportionalCeil(included, after, orderFen);
+        return Math.max(0L, Math.min(included, targetAfter) - Math.min(included, targetBefore));
+    }
+
+    private static long proportionalCeil(long total, long part, long whole) {
+        if (total <= 0 || part <= 0 || whole <= 0) {
+            return 0L;
+        }
+        java.math.BigInteger num = java.math.BigInteger.valueOf(total).multiply(java.math.BigInteger.valueOf(part));
+        java.math.BigInteger den = java.math.BigInteger.valueOf(whole);
+        return num.add(den.subtract(java.math.BigInteger.ONE)).divide(den).longValue();
+    }
+
+    private RefundOrderRow createOrLoadApplying(
+            long callerUserId, String orderNo, Long requestedAmountFen, String reason, boolean byOps) {
         PaymentOrderRow order = orderMapper.selectByOrderNoForUpdate(orderNo);
         if (order == null || (!byOps && order.getUserId() != callerUserId)) {
             throw new ApiException(ErrorCode.PAYMENT_ORDER_NOT_FOUND);
         }
-        if ("REFUNDED".equals(order.getStatus()) || "PARTIAL_REFUNDED".equals(order.getStatus())) {
+        if ("REFUNDED".equals(order.getStatus())) {
             throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED, "订单已退款");
         }
-        if (!"PAID".equals(order.getStatus())) {
+        if (!"PAID".equals(order.getStatus()) && !"PARTIAL_REFUNDED".equals(order.getStatus())) {
             throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED, "订单当前状态不可退款");
+        }
+        long alreadyRefunded = refundOrderMapper.sumSuccessByOrder(orderNo);
+        long remainingFen = order.getAmountFen() - alreadyRefunded;
+        if (remainingFen <= 0) {
+            throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED, "订单已退款");
+        }
+        long amountFen = requestedAmountFen == null ? remainingFen : requestedAmountFen;
+        if (amountFen <= 0) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "退款金额必须大于 0");
+        }
+        if (amountFen > remainingFen) {
+            throw new ApiException(ErrorCode.REFUND_EXCEEDS_PAID_AMOUNT);
         }
         if (!TYPE_PACK.equals(order.getProductType()) && !TYPE_PLAN.equals(order.getProductType())) {
             throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED, "该订单类型不支持退款");
@@ -157,16 +191,17 @@ public class RefundService {
         if (TYPE_PLAN.equals(order.getProductType()) && !byOps) {
             throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED, "订阅套餐不支持自助退款，请联系运营处理");
         }
-        RefundOrderRow active = refundOrderMapper.selectActiveByOrderNo(orderNo);
-        if (active != null) {
-            // APPLYING replays return the in-flight row. PAY-18: a SUCCESS refund is also returned
-            // (idempotent replay after a response/serialization failure) instead of a 409 that
-            // would block the same idempotency key forever.
-            if ("APPLYING".equals(active.getStatus()) || "SUCCESS".equals(active.getStatus())) {
-                return active;
-            }
-            throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED, "该订单已存在退款单");
+        if (TYPE_PLAN.equals(order.getProductType()) && (amountFen != order.getAmountFen() || alreadyRefunded > 0)) {
+            // D3: a subscription period is indivisible — PLAN/RENEWAL orders are full-refund only.
+            throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED, "订阅套餐订单仅支持全额退款");
         }
+        RefundOrderRow active = refundOrderMapper.selectActiveByOrderNo(orderNo);
+        if (active != null && "APPLYING".equals(active.getStatus())) {
+            // Concurrent duplicate application reuses the in-flight refund instead of double-charging.
+            return active;
+        }
+        // A previous SUCCESS refund is already counted in remainingFen (partial refunds); only the
+        // full-refund case is blocked above by remainingFen <= 0.
         CreditGrantRow grant = creditGrantMapper.selectByIdempotencyKeyForUpdate("pay:" + orderNo);
         if (grant == null || grant.getRefundedAt() != null) {
             throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED);
@@ -182,17 +217,22 @@ public class RefundService {
         if (wallet == null) {
             throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED_CREDITS_USED);
         }
+        // D3: the wallet must hold the credits this refund will claw back (the cumulative
+        // proportional share), not the whole grant, so consecutive partial refunds work.
+        long expectedClawback = expectedClawback(order, alreadyRefunded, amountFen);
         if (subscriptionGrant) {
             if (wallet.getSubHeldMicros().isPositive()
-                    || wallet.getSubBalanceMicros().amount() < order.getIncludedMicros()) {
+                    || wallet.getSubBalanceMicros().amount() < expectedClawback) {
                 throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED_CREDITS_USED);
             }
         } else if (wallet.getPackHeldMicros().isPositive()
-                || wallet.getPackBalanceMicros().amount() < order.getIncludedMicros()) {
+                || wallet.getPackBalanceMicros().amount() < expectedClawback) {
             throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED_CREDITS_USED);
         }
-        long activeSum = refundOrderMapper.sumActiveByOrder(orderNo);
-        if (activeSum + order.getAmountFen() > order.getAmountFen()) {
+        // sumActiveByOrder counts APPLYING + SUCCESS; SUCCESS refunds are already deducted from
+        // remainingFen, so only the in-flight APPLYING amounts compete with this request.
+        long inFlightFen = refundOrderMapper.sumActiveByOrder(orderNo) - alreadyRefunded;
+        if (inFlightFen + amountFen > remainingFen) {
             throw new ApiException(ErrorCode.REFUND_EXCEEDS_PAID_AMOUNT);
         }
         Instant now = clock.instant();
@@ -200,7 +240,7 @@ public class RefundService {
         refund.setRefundNo("brf_" + Tokens.randomHex(13));
         refund.setOrderNo(orderNo);
         refund.setUserId(order.getUserId());
-        refund.setAmountFen(order.getAmountFen());
+        refund.setAmountFen(amountFen);
         refund.setReason(reason);
         refund.setStatus("APPLYING");
         refund.setCreatedAt(now);

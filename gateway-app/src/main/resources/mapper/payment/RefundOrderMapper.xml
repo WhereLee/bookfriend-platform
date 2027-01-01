@@ -42,6 +42,12 @@
     WHERE order_no = #{orderNo} AND status IN ('APPLYING', 'SUCCESS')
   </select>
 
+  <select id="sumSuccessByOrder" resultType="long">
+    SELECT COALESCE(SUM(amount_fen), 0)
+    FROM refund_orders
+    WHERE order_no = #{orderNo} AND status = 'SUCCESS'
+  </select>
+
   <update id="updateChannelRefundNo">
     UPDATE refund_orders
     SET channel_refund_no = #{channelRefundNo}

@@ -470,7 +470,7 @@ public class SupportTicketService {
         // (REFUND_APPLY_OPS); the idempotency key is bound to the ticket number so a retry never
         // creates a second refund for the same dispute.
         RefundService.RefundView refund = opsRefundService.applyRefund(
-                operatorId, ticket.getOrderNo(), "工单 " + ticketNo + "：" + reason, idempotencyKey);
+                operatorId, ticket.getOrderNo(), null, "工单 " + ticketNo + "：" + reason, idempotencyKey);
         // SUP-8: the refund number is written with a compare-and-set on the old value so a concurrent
         // ticket update can never be silently overwritten by a stale write.
         String previousRefundNo = ticket.getRefundNo();

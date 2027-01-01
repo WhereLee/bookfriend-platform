@@ -93,7 +93,11 @@ public class OpsFinanceController {
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody OpsRefundRequest request) {
         return opsRefundService.applyRefund(
-                principal.userId(), orderNo, request.reason(), idempotencyKey == null ? null : idempotencyKey.trim());
+                principal.userId(),
+                orderNo,
+                request.amountFen(),
+                request.reason(),
+                idempotencyKey == null ? null : idempotencyKey.trim());
     }
 
     @GetMapping("/refunds")
@@ -107,5 +111,6 @@ public class OpsFinanceController {
     }
 
     public record OpsRefundRequest(
-            @NotBlank @Size(max = 255) String reason) {}
+            @NotBlank @Size(max = 255) String reason,
+            @jakarta.validation.constraints.Min(1) Long amountFen) {}
 }

@@ -675,6 +675,75 @@ class PaymentIntegrationTest {
     }
 
     @Test
+    void partialRefundsClawBackProportionallyAndAccumulateToFull() throws Exception {
+        Session session = register("pay-partial");
+        String packCode = createPack(PACK_PRICE_FEN, PACK_INCLUDED_MICROS);
+        String orderNo = createPaidOrder(session, packCode);
+        assertThat(packBalance(session.userId())).isEqualTo(PACK_INCLUDED_MICROS);
+
+        // First partial refund: 400 / 1000 fen -> 40% of the granted credits clawed back.
+        HttpResponse<String> first = postJson(
+                port,
+                "/api/payment/orders/" + orderNo + "/refunds",
+                session.accessToken(),
+                "{\"reason\":\"部分退款\",\"amountFen\":400}",
+                Map.of("Idempotency-Key", "partial-key-1"));
+        assertThat(first.statusCode()).isEqualTo(201);
+        String refundNo1 = json(first.body()).get("refundNo").asText();
+        assertThat(json(first.body()).get("amountFen").asLong()).isEqualTo(400L);
+        STUB.completeRefund(refundNo1);
+        assertThat(STUB.fireRefundSuccessCallback(port, orderNo, refundNo1, platformPrivateKey)
+                        .statusCode())
+                .isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT status FROM payment_orders WHERE order_no = ?", String.class, orderNo))
+                .isEqualTo("PARTIAL_REFUNDED");
+        assertThat(packBalance(session.userId())).isEqualTo(1_200_000L);
+        assertThat(packLedgerSum(session.userId())).isEqualTo(1_200_000L);
+        assertThat(ledgerGroupsBalanced(session.userId())).isTrue();
+        // The grant is only marked refunded once the whole order amount has been refunded.
+        assertThat(jdbc.queryForObject(
+                        "SELECT refunded_at IS NULL FROM credit_grants WHERE idempotency_key = ?",
+                        Boolean.class,
+                        "pay:" + orderNo))
+                .isTrue();
+
+        // Over-refund beyond the remaining 600 fen is rejected without creating a refund.
+        HttpResponse<String> tooMuch = postJson(
+                port,
+                "/api/payment/orders/" + orderNo + "/refunds",
+                session.accessToken(),
+                "{\"reason\":\"超额\",\"amountFen\":601}",
+                Map.of("Idempotency-Key", "partial-key-too-much"));
+        assertThat(tooMuch.statusCode()).isEqualTo(409);
+        assertThat(json(tooMuch.body()).get("error").get("code").asText()).isEqualTo("REFUND_EXCEEDS_PAID_AMOUNT");
+
+        // Second refund without amount takes the remaining 600 fen -> order becomes REFUNDED.
+        HttpResponse<String> second = postJson(
+                port,
+                "/api/payment/orders/" + orderNo + "/refunds",
+                session.accessToken(),
+                "{\"reason\":\"退完剩余\"}",
+                Map.of("Idempotency-Key", "partial-key-2"));
+        assertThat(second.statusCode()).isEqualTo(201);
+        String refundNo2 = json(second.body()).get("refundNo").asText();
+        assertThat(json(second.body()).get("amountFen").asLong()).isEqualTo(600L);
+        STUB.completeRefund(refundNo2);
+        assertThat(STUB.fireRefundSuccessCallback(port, orderNo, refundNo2, platformPrivateKey)
+                        .statusCode())
+                .isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT status FROM payment_orders WHERE order_no = ?", String.class, orderNo))
+                .isEqualTo("REFUNDED");
+        assertThat(packBalance(session.userId())).isZero();
+        assertThat(jdbc.queryForObject(
+                        "SELECT refunded_at IS NOT NULL AND remaining_micros = 0 FROM credit_grants "
+                                + "WHERE idempotency_key = ?",
+                        Boolean.class,
+                        "pay:" + orderNo))
+                .isTrue();
+        assertThat(ledgerGroupsBalanced(session.userId())).isTrue();
+    }
+
+    @Test
     void usedPackIsNotRefundableAndStuckApplyingRefundIsResolvedByQuery() throws Exception {
         Session session = register("pay-refund-2");
         String packCode = createPack(PACK_PRICE_FEN, PACK_INCLUDED_MICROS);

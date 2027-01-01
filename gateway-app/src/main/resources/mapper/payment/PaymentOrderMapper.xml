@@ -60,7 +60,7 @@
   <update id="markRefunded">
     UPDATE payment_orders
     SET status = #{status}, updated_at = #{now}
-    WHERE order_no = #{orderNo} AND status = 'PAID'
+    WHERE order_no = #{orderNo} AND status IN ('PAID', 'PARTIAL_REFUNDED')
   </update>
 
   <!-- CREATED means no channel debit ever succeeded (debit success moves the order to PAYING), so only

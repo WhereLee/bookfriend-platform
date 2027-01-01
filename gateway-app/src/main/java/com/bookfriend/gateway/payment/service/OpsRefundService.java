@@ -19,7 +19,8 @@ public class OpsRefundService {
     }
 
     @AuditLog(action = "REFUND_APPLY_OPS", targetType = "PAYMENT_ORDER", targetId = "#p1")
-    public RefundService.RefundView applyRefund(long operatorId, String orderNo, String reason, String idempotencyKey) {
+    public RefundService.RefundView applyRefund(
+            long operatorId, String orderNo, Long amountFen, String reason, String idempotencyKey) {
         if (idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > KEY_MAX) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "缺少或非法的 Idempotency-Key 请求头");
         }
@@ -27,6 +28,6 @@ public class OpsRefundService {
         if (cleanReason.isEmpty() || cleanReason.length() > REASON_MAX) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "退款原因必填且不超过 " + REASON_MAX + " 字");
         }
-        return refundService.applyByOps(operatorId, orderNo, cleanReason, idempotencyKey);
+        return refundService.applyByOps(operatorId, orderNo, amountFen, cleanReason, idempotencyKey);
     }
 }

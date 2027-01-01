@@ -423,8 +423,14 @@ public class PaymentFulfillmentService {
         CreditGrantRow grant = creditGrantMapper.selectByIdempotencyKeyForUpdate("pay:" + order.getOrderNo());
         WalletRow wallet = walletMapper.selectForUpdate(order.getUserId());
         boolean clawedBack = false;
+        // D3: refunds may be partial; the order is REFUNDED only when the cumulative SUCCESS
+        // refunds reach the paid amount, otherwise PARTIAL_REFUNDED. Credits are clawed back by
+        // the cumulative proportion refunded (ceil), so several partial refunds never over- or
+        // under-claw the original grant.
+        long successSum = refundOrderMapper.sumSuccessByOrder(order.getOrderNo());
+        boolean fullyRefunded = successSum >= order.getAmountFen();
         if (grant != null && grant.getRefundedAt() == null) {
-            long refundMicros = order.getIncludedMicros();
+            long refundMicros = clawbackForRefund(order, refund, successSum, fullyRefunded);
             boolean subscriptionGrant = "SUBSCRIPTION".equals(grant.getBucket());
             boolean periodStillCurrent = !subscriptionGrant
                     || subscriptionService.isCurrentPeriodOrder(order.getUserId(), order.getPaidAt());
@@ -436,7 +442,7 @@ public class PaymentFulfillmentService {
                             : wallet.getPackBalanceMicros().amount()
                                     - wallet.getPackHeldMicros().amount();
             boolean unusedGrant = grant.getRemainingMicros() == grant.getAmountMicros();
-            if (wallet != null && unusedGrant && periodStillCurrent && available >= refundMicros) {
+            if (refundMicros > 0 && wallet != null && unusedGrant && periodStillCurrent && available >= refundMicros) {
                 if (subscriptionGrant) {
                     walletService.refundSubscriptionCredit(
                             order.getUserId(), Micros.of(refundMicros), order.getOrderNo(), refund.getRefundNo());
@@ -444,17 +450,19 @@ public class PaymentFulfillmentService {
                     walletService.refundPackCredit(
                             order.getUserId(), Micros.of(refundMicros), order.getOrderNo(), refund.getRefundNo());
                 }
-                creditGrantMapper.markRefunded(grant.getId(), refund.getRefundNo(), now);
-                if (subscriptionGrant) {
-                    subscriptionService.expirePeriodFundedBy(order.getUserId(), order.getPaidAt(), now);
+                if (fullyRefunded) {
+                    creditGrantMapper.markRefunded(grant.getId(), refund.getRefundNo(), now);
+                    if (subscriptionGrant) {
+                        subscriptionService.expirePeriodFundedBy(order.getUserId(), order.getPaidAt(), now);
+                    }
                 }
                 clawedBack = true;
-            } else {
+            } else if (refundMicros > 0) {
                 recordRefundShortfall(order, refund, refundMicros);
             }
         }
-        if ("PAID".equals(order.getStatus())) {
-            orderMapper.markRefunded(order.getOrderNo(), "REFUNDED", now);
+        if ("PAID".equals(order.getStatus()) || "PARTIAL_REFUNDED".equals(order.getStatus())) {
+            orderMapper.markRefunded(order.getOrderNo(), fullyRefunded ? "REFUNDED" : "PARTIAL_REFUNDED", now);
         }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("orderNo", order.getOrderNo());
@@ -477,6 +485,30 @@ public class PaymentFulfillmentService {
                 StructuredArguments.kv("creditsClawedBack", clawedBack),
                 StructuredArguments.kv("source", source));
         return true;
+    }
+
+    /**
+     * D3: credits to claw back for this refund = cumulative proportional target after this refund
+     * minus the target already clawed by earlier refunds (ceil to the micro, never above the grant).
+     */
+    private static long clawbackForRefund(
+            PaymentOrderRow order, RefundOrderRow refund, long successSum, boolean fullyRefunded) {
+        long included = order.getIncludedMicros();
+        long orderFen = order.getAmountFen();
+        long before = Math.max(0L, successSum - refund.getAmountFen());
+        long targetBefore = before == 0 ? 0L : proportionalCeil(included, before, orderFen);
+        long targetAfter = fullyRefunded ? included : proportionalCeil(included, successSum, orderFen);
+        long cappedAfter = Math.min(included, targetAfter);
+        return Math.max(0L, cappedAfter - Math.min(included, targetBefore));
+    }
+
+    private static long proportionalCeil(long total, long part, long whole) {
+        if (total <= 0 || part <= 0 || whole <= 0) {
+            return 0L;
+        }
+        java.math.BigInteger num = java.math.BigInteger.valueOf(total).multiply(java.math.BigInteger.valueOf(part));
+        java.math.BigInteger den = java.math.BigInteger.valueOf(whole);
+        return num.add(den.subtract(java.math.BigInteger.ONE)).divide(den).longValue();
     }
 
     /** Marks an APPLYING refund FAILED (channel failure callback or query). */

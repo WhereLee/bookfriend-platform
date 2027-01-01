@@ -20,6 +20,9 @@ public interface RefundOrderMapper {
 
     long sumActiveByOrder(@Param("orderNo") String orderNo);
 
+    /** D3: total amount already refunded successfully (used to compute the remaining refundable). */
+    long sumSuccessByOrder(@Param("orderNo") String orderNo);
+
     int updateChannelRefundNo(@Param("refundNo") String refundNo, @Param("channelRefundNo") String channelRefundNo);
 
     int markSuccess(

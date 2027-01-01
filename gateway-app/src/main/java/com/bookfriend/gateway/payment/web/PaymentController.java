@@ -74,7 +74,8 @@ public class PaymentController {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "缺少 Idempotency-Key 请求头");
         }
         String reason = request == null ? null : request.reason();
-        return refundService.apply(principal.userId(), orderNo, reason, idempotencyKey.trim());
+        Long amountFen = request == null ? null : request.amountFen();
+        return refundService.apply(principal.userId(), orderNo, amountFen, reason, idempotencyKey.trim());
     }
 
     @GetMapping("/refunds/{refundNo}")
@@ -90,5 +91,7 @@ public class PaymentController {
     public record CreateOrderRequest(
             @NotBlank @Size(max = 64) String productCode) {}
 
-    public record RefundRequest(@Size(max = 255) String reason) {}
+    public record RefundRequest(
+            @Size(max = 255) String reason,
+            @jakarta.validation.constraints.Min(1) Long amountFen) {}
 }
