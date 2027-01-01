@@ -53,6 +53,7 @@ public class SupportKbService {
         this.clock = clock;
     }
 
+    @AuditLog(action = "KB_ARTICLE_CREATED", targetType = "KB_ARTICLE", targetId = "#p0")
     @Transactional(rollbackFor = Exception.class)
     public KbArticleView create(
             long operatorId, String rawSlug, String rawTitle, String rawBody, String rawTags, String rawStatus) {

@@ -21,17 +21,17 @@ public class OpsAccountService {
 
     private final UserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
-    private final RefreshTokenService refreshTokenService;
+    private final CredentialRevocationService credentialRevocationService;
     private final Clock clock;
 
     public OpsAccountService(
             UserMapper userMapper,
             PasswordEncoder passwordEncoder,
-            RefreshTokenService refreshTokenService,
+            CredentialRevocationService credentialRevocationService,
             Clock clock) {
         this.userMapper = userMapper;
         this.passwordEncoder = passwordEncoder;
-        this.refreshTokenService = refreshTokenService;
+        this.credentialRevocationService = credentialRevocationService;
         this.clock = clock;
     }
 
@@ -45,7 +45,7 @@ public class OpsAccountService {
         Instant now = clock.instant();
         String temporaryPassword = "Tmp-" + Tokens.randomBase64Url(12);
         userMapper.updatePassword(userId, passwordEncoder.encode(temporaryPassword), now);
-        refreshTokenService.revokeAllForUser(userId);
+        credentialRevocationService.revokeAll(userId, now);
         return new ResetResult(userId, temporaryPassword);
     }
 

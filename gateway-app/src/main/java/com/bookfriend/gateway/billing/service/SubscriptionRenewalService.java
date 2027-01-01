@@ -255,8 +255,8 @@ public class SubscriptionRenewalService {
                 throw new ApiException(ErrorCode.CONFLICT, "该订阅未签约自动续费，无法代扣续费");
             }
             PlanRow plan = subscriptionService.effectiveRenewalPlan(subscription);
-            if (plan == null || !STATUS_ACTIVE.equals(plan.getStatus())) {
-                throw new ApiException(ErrorCode.CONFLICT, "套餐不存在或已下架");
+            if (plan == null) {
+                throw new ApiException(ErrorCode.CONFLICT, "套餐不存在");
             }
             String keyHash = Tokens.sha256Hex("renew_ops:" + subscription.getId() + ":"
                     + subscription.getPeriodEnd().getEpochSecond());
@@ -349,9 +349,11 @@ public class SubscriptionRenewalService {
             return null;
         }
         PlanRow plan = subscriptionService.effectiveRenewalPlan(sub);
-        if (plan == null || !STATUS_ACTIVE.equals(plan.getStatus())) {
+        if (plan == null) {
             return new Decision(Action.EXPIRE, sub);
         }
+        // OPS-1: a historical plan that was deactivated after this subscription started still
+        // renews existing subscribers on its frozen definition; it only stops NEW subscriptions.
         Duration grace = Duration.ofHours(renewal().getGraceHours());
         Instant graceUntil = sub.getGraceUntil() != null ? sub.getGraceUntil() : now.plus(grace);
         if (sub.getGraceUntil() != null && !now.isBefore(sub.getGraceUntil())) {

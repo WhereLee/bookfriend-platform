@@ -793,8 +793,8 @@ public class ChatOrchestrator {
                     JsonNode completion = usage.has("completion_tokens")
                             ? usage.get("completion_tokens")
                             : usage.get("output_tokens");
-                    upstreamPrompt = prompt != null && prompt.isNumber() ? prompt.asInt() : null;
-                    upstreamCompletion = completion != null && completion.isNumber() ? completion.asInt() : null;
+                    upstreamPrompt = SseEventInspector.parseTokenCount(prompt);
+                    upstreamCompletion = SseEventInspector.parseTokenCount(completion);
                 }
                 JsonNode choices = root.get("choices");
                 if (choices != null && choices.isArray() && !choices.isEmpty()) {
@@ -969,10 +969,14 @@ public class ChatOrchestrator {
             if (node == null || node.isNull()) {
                 continue;
             }
-            if (!node.isIntegralNumber() || node.asLong() <= 0) {
+            if (!node.isIntegralNumber() || !node.canConvertToLong()) {
                 throw new ApiException(ErrorCode.INVALID_REQUEST, field + " 必须为正整数");
             }
-            return node.asInt();
+            long value = node.asLong();
+            if (value <= 0 || value > 100_000_000L) {
+                throw new ApiException(ErrorCode.INVALID_REQUEST, field + " 超出允许范围");
+            }
+            return (int) value;
         }
         return null;
     }

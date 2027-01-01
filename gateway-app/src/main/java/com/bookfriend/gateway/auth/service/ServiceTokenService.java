@@ -1,5 +1,6 @@
 package com.bookfriend.gateway.auth.service;
 
+import com.bookfriend.gateway.aop.AuditLog;
 import com.bookfriend.gateway.auth.config.AuthProperties;
 import com.bookfriend.gateway.auth.mapper.ServiceTokenMapper;
 import com.bookfriend.gateway.auth.mapper.UserMapper;
@@ -58,6 +59,7 @@ public class ServiceTokenService {
         this.clock = clock;
     }
 
+    @AuditLog(action = "SERVICE_TOKEN_CREATED", targetType = "USER", targetId = "#p0")
     @Transactional(rollbackFor = Exception.class)
     public CreatedServiceToken create(long userId, String rawName) {
         String name = rawName.trim();
@@ -90,6 +92,7 @@ public class ServiceTokenService {
                 .toList();
     }
 
+    @AuditLog(action = "SERVICE_TOKEN_REVOKED", targetType = "USER", targetId = "#p0")
     @Transactional(rollbackFor = Exception.class)
     public void revoke(long userId, long tokenId) {
         ServiceTokenRow row = serviceTokenMapper.selectById(tokenId);

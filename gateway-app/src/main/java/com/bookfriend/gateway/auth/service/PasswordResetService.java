@@ -1,5 +1,6 @@
 package com.bookfriend.gateway.auth.service;
 
+import com.bookfriend.gateway.aop.AuditLog;
 import com.bookfriend.gateway.auth.mapper.PasswordResetCodeMapper;
 import com.bookfriend.gateway.auth.mapper.UserMapper;
 import com.bookfriend.gateway.auth.model.PasswordResetCodeRow;
@@ -44,7 +45,7 @@ public class PasswordResetService {
     private final PasswordResetCodeMapper codeMapper;
     private final PasswordResetNotifier passwordResetNotifier;
     private final PasswordEncoder passwordEncoder;
-    private final RefreshTokenService refreshTokenService;
+    private final CredentialRevocationService credentialRevocationService;
     private final Clock clock;
 
     public PasswordResetService(
@@ -52,13 +53,13 @@ public class PasswordResetService {
             PasswordResetCodeMapper codeMapper,
             PasswordResetNotifier passwordResetNotifier,
             PasswordEncoder passwordEncoder,
-            RefreshTokenService refreshTokenService,
+            CredentialRevocationService credentialRevocationService,
             Clock clock) {
         this.userMapper = userMapper;
         this.codeMapper = codeMapper;
         this.passwordResetNotifier = passwordResetNotifier;
         this.passwordEncoder = passwordEncoder;
-        this.refreshTokenService = refreshTokenService;
+        this.credentialRevocationService = credentialRevocationService;
         this.clock = clock;
     }
 
@@ -102,6 +103,7 @@ public class PasswordResetService {
 
     /** Verifies the latest code and sets the new password; revokes every existing session. */
     // ApiException (wrong/expired code) must not roll back the failed-attempt counter.
+    @AuditLog(action = "PASSWORD_RESET", targetType = "USER", targetId = "#p0")
     @Transactional(rollbackFor = Exception.class, noRollbackFor = ApiException.class)
     public void resetPassword(String rawEmail, String rawCode, String rawNewPassword) {
         String email = normalizeEmail(rawEmail);
@@ -135,7 +137,7 @@ public class PasswordResetService {
             throw invalidCode();
         }
         userMapper.updatePassword(user.getId(), passwordEncoder.encode(newPassword), now);
-        refreshTokenService.revokeAllForUser(user.getId());
+        credentialRevocationService.revokeAll(user.getId(), now);
         log.info(
                 "password reset self-service completed",
                 StructuredArguments.kv("event", "password_reset_self"),

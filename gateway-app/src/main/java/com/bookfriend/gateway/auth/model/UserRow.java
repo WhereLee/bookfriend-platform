@@ -8,6 +8,7 @@ public class UserRow {
     private Long id;
     private String email;
     private String passwordHash;
+    private int tokenVersion;
     private String role;
     private String status;
     private Instant createdAt;
@@ -35,6 +36,14 @@ public class UserRow {
 
     public void setPasswordHash(String passwordHash) {
         this.passwordHash = passwordHash;
+    }
+
+    public int getTokenVersion() {
+        return tokenVersion;
+    }
+
+    public void setTokenVersion(int tokenVersion) {
+        this.tokenVersion = tokenVersion;
     }
 
     public String getRole() {

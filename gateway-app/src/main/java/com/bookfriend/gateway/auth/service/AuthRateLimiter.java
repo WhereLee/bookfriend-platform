@@ -40,10 +40,25 @@ public class AuthRateLimiter {
 
     public void checkLogin(String clientIp, String rawEmail) {
         String email = rawEmail == null ? "" : rawEmail.trim().toLowerCase(Locale.ROOT);
-        enforce(
-                "login",
-                clientIp + ":" + Tokens.sha256Hex(email).substring(0, 16),
-                properties.getRateLimit().getLoginPerMinute());
+        String emailHash = Tokens.sha256Hex(email).substring(0, 16);
+        enforce("login", clientIp + ":" + emailHash, properties.getRateLimit().getLoginPerMinute());
+        // Email-only lockout dimension: rotating source IPs cannot bypass the per-account cap.
+        enforce("login-email", emailHash, properties.getRateLimit().getLoginPerMinute() * 3);
+    }
+
+    public void checkPasswordForgot(String clientIp, String rawEmail) {
+        String email = rawEmail == null ? "" : rawEmail.trim().toLowerCase(Locale.ROOT);
+        String emailHash = Tokens.sha256Hex(email).substring(0, 16);
+        enforce("forgot-ip", clientIp, properties.getRateLimit().getRegisterPerMinute());
+        enforce("forgot-email", emailHash, properties.getRateLimit().getLoginPerMinute());
+    }
+
+    public void checkPasswordReset(String clientIp) {
+        enforce("password-reset", clientIp, properties.getRateLimit().getLoginPerMinute());
+    }
+
+    public void checkDeviceApprove(String clientIp) {
+        enforce("device-approve", clientIp, properties.getRateLimit().getDeviceStartPerMinute());
     }
 
     public void checkRegister(String clientIp) {

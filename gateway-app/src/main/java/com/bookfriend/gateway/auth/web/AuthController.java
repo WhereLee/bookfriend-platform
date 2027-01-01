@@ -64,14 +64,16 @@ public class AuthController {
     }
 
     @PostMapping("/password/forgot")
-    public ForgotResponse forgotPassword(@Valid @RequestBody ForgotRequest request) {
+    public ForgotResponse forgotPassword(@Valid @RequestBody ForgotRequest request, HttpServletRequest httpRequest) {
+        rateLimiter.checkPasswordForgot(httpRequest.getRemoteAddr(), request.email());
         passwordResetService.requestReset(request.email());
         // Same answer for existing and unknown accounts: never confirm whether an email is registered.
         return new ForgotResponse("如果该邮箱已注册，我们已发送 6 位验证码（10 分钟内有效）。");
     }
 
     @PostMapping("/password/reset")
-    public ResetResponse resetPassword(@Valid @RequestBody ResetRequest request) {
+    public ResetResponse resetPassword(@Valid @RequestBody ResetRequest request, HttpServletRequest httpRequest) {
+        rateLimiter.checkPasswordReset(httpRequest.getRemoteAddr());
         passwordResetService.resetPassword(request.email(), request.code(), request.newPassword());
         return new ResetResponse("密码已重置，请使用新密码重新登录。");
     }

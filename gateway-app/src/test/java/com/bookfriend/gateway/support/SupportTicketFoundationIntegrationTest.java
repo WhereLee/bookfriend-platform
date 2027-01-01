@@ -356,6 +356,15 @@ class SupportTicketFoundationIntegrationTest {
         assertThat(refundNo).startsWith("brf_");
         assertThat(jdbc.queryForObject("SELECT status FROM refund_orders WHERE refund_no = ?", String.class, refundNo))
                 .isEqualTo("APPLYING");
+
+        // SUP-7: an APPLYING (not yet confirmed) refund is NOT money refunded: the REFUNDED
+        // conclusion must still be refused until the refund order reaches SUCCESS.
+        HttpResponse<String> resolveWhileApplying = postJson(
+                port,
+                "/api/ops/tickets/" + withOrder + "/resolve",
+                ops.accessToken(),
+                "{\"resolution\":\"REFUNDED\",\"note\":\"退款还在途中，提前给出已退款结论。\"}");
+        assertThat(resolveWhileApplying.statusCode()).isEqualTo(409);
         assertThat(jdbc.queryForObject("SELECT status FROM payment_orders WHERE order_no = ?", String.class, orderNo))
                 .isEqualTo("PAID");
         Integer refundRows =
@@ -406,6 +415,43 @@ class SupportTicketFoundationIntegrationTest {
                 Integer.class,
                 orderNo);
         assertThat(refundAudits).isGreaterThanOrEqualTo(1);
+    }
+
+    @Test
+    void failedRefundDoesNotLockTheTicketAndAllowsARetry() throws Exception {
+        Session reader = register("refund-retry-reader");
+        Session ops = registerOps("refund-retry-ops");
+        String packCode = createPack(PACK_PRICE_FEN, PACK_INCLUDED_MICROS);
+        String orderNo = createPaidOrder(reader, packCode);
+        String ticketNo = createTicket(reader, "BILLING", "退款失败后重试", "退款未成功，请再试一次。", null, orderNo);
+
+        HttpResponse<String> first = postJson(
+                port, "/api/ops/tickets/" + ticketNo + "/refund", ops.accessToken(), "{\"reason\":\"第一次退款尝试\"}");
+        assertThat(first.statusCode()).isEqualTo(200);
+        String firstRefundNo = json(first.body()).get("refundNo").asText();
+
+        // Simulate the channel reporting a terminal failure for the first refund.
+        STUB.failRefund(firstRefundNo);
+        jdbc.update(
+                "UPDATE refund_orders SET status = 'FAILED', fail_reason = 'CHANNEL_REFUND_FAILED' WHERE refund_no = ?",
+                firstRefundNo);
+
+        // SUP-NEW-1: a FAILED refund must not permanently lock the ticket nor replay the failed result.
+        HttpResponse<String> retry = postJson(
+                port, "/api/ops/tickets/" + ticketNo + "/refund", ops.accessToken(), "{\"reason\":\"渠道失败后重试退款\"}");
+        assertThat(retry.statusCode()).isEqualTo(200);
+        String secondRefundNo = json(retry.body()).get("refundNo").asText();
+        assertThat(secondRefundNo).isNotEqualTo(firstRefundNo);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM refund_orders WHERE order_no = ?", Integer.class, orderNo))
+                .isEqualTo(2);
+
+        // Still not refunded (APPLYING) -> REFUNDED conclusion stays refused.
+        HttpResponse<String> resolve = postJson(
+                port,
+                "/api/ops/tickets/" + ticketNo + "/resolve",
+                ops.accessToken(),
+                "{\"resolution\":\"REFUNDED\",\"note\":\"第二次退款尚未确认。\"}");
+        assertThat(resolve.statusCode()).isEqualTo(409);
     }
 
     // ---------- helpers ----------

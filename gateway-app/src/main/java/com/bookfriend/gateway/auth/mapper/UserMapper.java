@@ -22,4 +22,8 @@ public interface UserMapper {
             @Param("id") long id, @Param("passwordHash") String passwordHash, @Param("now") java.time.Instant now);
 
     long countActiveOpsExcluding(@Param("userId") long userId);
+
+    Integer selectTokenVersion(@Param("id") long id);
+
+    int bumpTokenVersion(@Param("id") long id, @Param("now") java.time.Instant now);
 }

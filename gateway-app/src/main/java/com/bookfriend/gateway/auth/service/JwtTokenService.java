@@ -1,6 +1,8 @@
 package com.bookfriend.gateway.auth.service;
 
 import com.bookfriend.gateway.auth.config.AuthProperties;
+import com.bookfriend.gateway.auth.mapper.UserMapper;
+import com.bookfriend.gateway.auth.model.UserRow;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.security.AuthPrincipal;
@@ -41,14 +43,16 @@ public class JwtTokenService {
     private static final int MIN_SECRET_BYTES = 32;
 
     private final AuthProperties properties;
+    private final UserMapper userMapper;
     private final Clock clock;
     private final Map<String, SecretKey> keys;
     private final String activeKid;
     private final JwtEncoder encoder;
     private final Map<String, JwtDecoder> decoders = new ConcurrentHashMap<>();
 
-    public JwtTokenService(AuthProperties properties, Clock clock) {
+    public JwtTokenService(AuthProperties properties, UserMapper userMapper, Clock clock) {
         this.properties = properties;
+        this.userMapper = userMapper;
         this.clock = clock;
         this.keys = parseKeys(properties.getJwt().getSecrets());
         this.activeKid = keys.keySet().iterator().next();
@@ -59,7 +63,7 @@ public class JwtTokenService {
         this.encoder = new NimbusJwtEncoder(new ImmutableJWKSet<>(new JWKSet(activeJwk)));
     }
 
-    public IssuedAccessToken issue(long userId, String email, String role) {
+    public IssuedAccessToken issue(long userId, String email, String role, int tokenVersion) {
         Instant now = clock.instant();
         Instant expiresAt = now.plus(properties.getJwt().getAccessTtl());
         String jti = UUID.randomUUID().toString().replace("-", "");
@@ -74,6 +78,7 @@ public class JwtTokenService {
                 .claim("typ", ACCESS_TYPE)
                 .claim("email", email)
                 .claim("role", role)
+                .claim("tv", tokenVersion)
                 .build();
         String token = encoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
         return new IssuedAccessToken(
@@ -93,12 +98,23 @@ public class JwtTokenService {
                 throw new ApiException(ErrorCode.TOKEN_INVALID, "访问令牌无效或已过期");
             }
             long userId = Long.parseLong(jwt.getSubject());
-            return new AuthPrincipal(
-                    userId,
-                    jwt.getClaimAsString("email"),
-                    jwt.getClaimAsString("role"),
-                    AuthPrincipal.TOKEN_TYPE_JWT,
-                    null);
+            UserRow user = userMapper.selectById(userId);
+            if (user == null) {
+                throw new ApiException(ErrorCode.TOKEN_INVALID, "访问令牌无效或已过期");
+            }
+            if (!"ACTIVE".equals(user.getStatus())) {
+                throw new ApiException(ErrorCode.TOKEN_REVOKED, "账号已被停用，请重新登录");
+            }
+            String claimedRole = jwt.getClaimAsString("role");
+            if (claimedRole == null || !claimedRole.equals(user.getRole())) {
+                throw new ApiException(ErrorCode.TOKEN_REVOKED, "账号权限已变更，请重新登录");
+            }
+            Object tvClaim = jwt.getClaim("tv");
+            int tokenVersion = tvClaim instanceof Number number ? number.intValue() : -1;
+            if (tokenVersion != user.getTokenVersion()) {
+                throw new ApiException(ErrorCode.TOKEN_REVOKED, "访问令牌已失效，请重新登录");
+            }
+            return new AuthPrincipal(userId, user.getEmail(), user.getRole(), AuthPrincipal.TOKEN_TYPE_JWT, null);
         } catch (ApiException e) {
             throw e;
         } catch (JwtException | java.text.ParseException | IllegalArgumentException e) {

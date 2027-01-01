@@ -112,7 +112,8 @@ public class RefreshTokenService {
         RefreshTokenRow next =
                 newTokenRow(row.getUserId(), newHash, row.getFamilyId(), now, row.getClientName(), row.getUserAgent());
         refreshTokenMapper.insert(next);
-        JwtTokenService.IssuedAccessToken access = jwtTokenService.issue(user.getId(), user.getEmail(), user.getRole());
+        JwtTokenService.IssuedAccessToken access =
+                jwtTokenService.issue(user.getId(), user.getEmail(), user.getRole(), currentTokenVersion(user.getId()));
         log.info(
                 "refresh token rotated",
                 StructuredArguments.kv("event", "token_refreshed"),
@@ -164,8 +165,14 @@ public class RefreshTokenService {
         String raw = TOKEN_PREFIX + Tokens.randomBase64Url(32);
         refreshTokenMapper.insert(
                 newTokenRow(user.getId(), Tokens.sha256Hex(raw), familyId, now, clientName, userAgent));
-        JwtTokenService.IssuedAccessToken access = jwtTokenService.issue(user.getId(), user.getEmail(), user.getRole());
+        JwtTokenService.IssuedAccessToken access =
+                jwtTokenService.issue(user.getId(), user.getEmail(), user.getRole(), currentTokenVersion(user.getId()));
         return new IssuedTokens(access.token(), raw, access.expiresInSeconds());
+    }
+
+    private int currentTokenVersion(long userId) {
+        Integer version = userMapper.selectTokenVersion(userId);
+        return version == null ? 0 : version;
     }
 
     private RefreshTokenRow newTokenRow(

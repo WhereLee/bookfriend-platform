@@ -37,7 +37,10 @@ public class DeviceAuthController {
 
     @PostMapping("/approve")
     public ApproveResponse approve(
-            @AuthenticationPrincipal AuthPrincipal principal, @Valid @RequestBody DeviceApproveRequest request) {
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @Valid @RequestBody DeviceApproveRequest request,
+            HttpServletRequest httpRequest) {
+        rateLimiter.checkDeviceApprove(httpRequest.getRemoteAddr());
         deviceCodeService.approve(principal.userId(), request.userCode());
         return new ApproveResponse("APPROVED");
     }

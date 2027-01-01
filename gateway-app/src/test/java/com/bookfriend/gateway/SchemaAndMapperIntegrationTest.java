@@ -77,7 +77,7 @@ class SchemaAndMapperIntegrationTest {
         String version = jdbc.queryForObject(
                 "SELECT version FROM flyway_schema_history WHERE success = 1 ORDER BY installed_rank DESC LIMIT 1",
                 String.class);
-        assertThat(version).isEqualTo("18");
+        assertThat(version).isEqualTo("21");
         List<String> channelColumns = jdbc.queryForList(
                 "SELECT column_name FROM information_schema.columns "
                         + "WHERE table_schema = DATABASE() AND table_name = 'upstream_channels'",

@@ -172,6 +172,40 @@ class WalletServiceIntegrationTest {
     }
 
     @Test
+    void settleAboveHoldChargesExtraFromAvailableInsteadOfWritingOff() {
+        long userId = newUser();
+        walletService.applyGrant(userId, Bucket.SUBSCRIPTION, Micros.of(1_000), "TEST_GRANT", "seed");
+        String requestId = newRequestId();
+        walletService.hold(userId, requestId, Micros.of(300), Instant.now().plusSeconds(600));
+
+        // Real cost (500) exceeds the hold (300): release the hold, charge the 200 excess from the
+        // available balance instead of failing with a write-off.
+        SettlementResult result = walletService.settle(userId, requestId, Micros.of(500));
+        assertThat(result.settled()).isTrue();
+        WalletRow after = walletMapper.selectByUserId(userId);
+        assertThat(after.getSubBalanceMicros().amount()).isEqualTo(500L);
+        assertThat(after.getSubHeldMicros().amount()).isZero();
+        assertConsumptionEntries(requestId, 2);
+        assertBalancedAndReconciled(userId);
+    }
+
+    @Test
+    void settleAboveHoldAndBalanceChargesWhatIsAvailable() {
+        long userId = newUser();
+        walletService.applyGrant(userId, Bucket.SUBSCRIPTION, Micros.of(1_000), "TEST_GRANT", "seed");
+        String requestId = newRequestId();
+        walletService.hold(userId, requestId, Micros.of(800), Instant.now().plusSeconds(600));
+
+        // Cost 1_500 > hold 800 and only 200 remains available: collect the full 1_000 available.
+        SettlementResult result = walletService.settle(userId, requestId, Micros.of(1_500));
+        assertThat(result.settled()).isTrue();
+        WalletRow after = walletMapper.selectByUserId(userId);
+        assertThat(after.getSubBalanceMicros().amount()).isZero();
+        assertThat(after.getSubHeldMicros().amount()).isZero();
+        assertBalancedAndReconciled(userId);
+    }
+
+    @Test
     void invariantViolationRollsBackAndKeepsHoldHeld() {
         long userId = newUser();
         walletService.applyGrant(userId, Bucket.SUBSCRIPTION, Micros.of(1_000), "TEST_GRANT", "seed");

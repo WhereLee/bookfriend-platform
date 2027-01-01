@@ -1,7 +1,6 @@
 package com.bookfriend.gateway.auth.service;
 
 import com.bookfriend.gateway.aop.AuditLog;
-import com.bookfriend.gateway.auth.mapper.RefreshTokenMapper;
 import com.bookfriend.gateway.auth.mapper.UserMapper;
 import com.bookfriend.gateway.auth.model.UserRow;
 import com.bookfriend.gateway.common.api.ApiException;
@@ -30,18 +29,12 @@ public class OpsUserService {
     private static final String DISABLED = "DISABLED";
 
     private final UserMapper userMapper;
-    private final RefreshTokenMapper refreshTokenMapper;
-    private final ServiceTokenService serviceTokenService;
+    private final CredentialRevocationService credentialRevocationService;
     private final Clock clock;
 
-    public OpsUserService(
-            UserMapper userMapper,
-            RefreshTokenMapper refreshTokenMapper,
-            ServiceTokenService serviceTokenService,
-            Clock clock) {
+    public OpsUserService(UserMapper userMapper, CredentialRevocationService credentialRevocationService, Clock clock) {
         this.userMapper = userMapper;
-        this.refreshTokenMapper = refreshTokenMapper;
-        this.serviceTokenService = serviceTokenService;
+        this.credentialRevocationService = credentialRevocationService;
         this.clock = clock;
     }
 
@@ -74,10 +67,9 @@ public class OpsUserService {
             if (updated != 1) {
                 throw new IllegalStateException("user status update affected " + updated);
             }
-            if (DISABLED.equals(status)) {
-                refreshTokenMapper.revokeAllByUser(userId, now);
-                serviceTokenService.revokeAllForUser(userId);
-            }
+            // Every status change (disable or re-enable) invalidates all outstanding credentials;
+            // a re-enabled account must sign in again instead of reusing pre-disable tokens.
+            credentialRevocationService.revokeAll(userId, now);
             log.info(
                     "user status updated",
                     StructuredArguments.kv("event", "user_status_updated"),

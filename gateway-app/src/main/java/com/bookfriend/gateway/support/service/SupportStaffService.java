@@ -97,6 +97,7 @@ public class SupportStaffService {
     public List<StaffView> list() {
         Map<Long, Integer> loads = loads();
         return staffMapper.listAll().stream()
+                .filter(row -> userDirectory.isOps(row.getUserId()))
                 .map(row -> toView(row, loads.getOrDefault(row.getUserId(), 0)))
                 .toList();
     }
@@ -110,6 +111,9 @@ public class SupportStaffService {
         Map<Long, Integer> loads = loads();
         List<CandidateView> candidates = new ArrayList<>();
         for (SupportStaffRow row : staffMapper.listAll()) {
+            if (!userDirectory.isOps(row.getUserId())) {
+                continue; // staff profile whose account is disabled or no longer OPS is never suggested
+            }
             int load = loads.getOrDefault(row.getUserId(), 0);
             List<String> cats = splitCsv(row.getCategories());
             boolean eligible;

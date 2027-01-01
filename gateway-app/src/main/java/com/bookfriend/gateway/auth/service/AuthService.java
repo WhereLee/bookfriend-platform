@@ -32,6 +32,7 @@ public class AuthService {
     private final WalletProvisioner walletProvisioner;
     private final PasswordEncoder passwordEncoder;
     private final RefreshTokenService refreshTokenService;
+    private final CredentialRevocationService credentialRevocationService;
     private final Clock clock;
     private final String dummyPasswordHash;
 
@@ -40,11 +41,13 @@ public class AuthService {
             WalletProvisioner walletProvisioner,
             PasswordEncoder passwordEncoder,
             RefreshTokenService refreshTokenService,
+            CredentialRevocationService credentialRevocationService,
             Clock clock) {
         this.userMapper = userMapper;
         this.walletProvisioner = walletProvisioner;
         this.passwordEncoder = passwordEncoder;
         this.refreshTokenService = refreshTokenService;
+        this.credentialRevocationService = credentialRevocationService;
         this.clock = clock;
         this.dummyPasswordHash = passwordEncoder.encode("timing-equalizer-not-a-real-password");
     }
@@ -144,7 +147,7 @@ public class AuthService {
         }
         Instant now = clock.instant();
         userMapper.updatePassword(userId, passwordEncoder.encode(newPassword), now);
-        refreshTokenService.revokeAllForUser(userId);
+        credentialRevocationService.revokeAll(userId, now);
         log.info(
                 "password changed",
                 StructuredArguments.kv("event", "password_changed"),

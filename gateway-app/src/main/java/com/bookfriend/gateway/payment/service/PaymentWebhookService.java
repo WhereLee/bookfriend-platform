@@ -37,6 +37,8 @@ public class PaymentWebhookService {
     private static final String NONCE_KEY_PREFIX = "bf:gw:wh:nonce:";
     private static final Duration NONCE_TTL = Duration.ofSeconds(600);
     private static final String RESULT_REJECTED_SIGNATURE = "REJECTED_SIGNATURE";
+    private static final int FIELD_MAX = 64;
+    private static final int PAYLOAD_MAX_CHARS = 8192;
 
     private final PaymentChannelRegistry channelRegistry;
     private final PaymentFulfillmentService fulfillmentService;
@@ -136,13 +138,18 @@ public class PaymentWebhookService {
 
     private void recordUnverifiedRejection(byte[] rawBody, String payloadHash, String payloadText, ApiException cause) {
         JsonNode node = parseQuietly(rawBody);
-        String notifyId = node == null ? "" : node.path("notifyId").asText("");
+        String notifyId = cap(node == null ? "" : node.path("notifyId").asText(""), FIELD_MAX);
         if (notifyId.isBlank()) {
             notifyId = "invalid_" + payloadHash.substring(0, 24);
         }
-        String eventType = node == null ? "UNKNOWN" : node.path("eventType").asText("UNKNOWN");
-        String tradeNo = node == null ? "" : node.path("tradeNo").asText("");
-        String payloadJson = node == null ? null : payloadText;
+        String eventType = cap(node == null ? "UNKNOWN" : node.path("eventType").asText("UNKNOWN"), FIELD_MAX);
+        if (eventType.isBlank()) {
+            eventType = "UNKNOWN";
+        }
+        String tradeNo = cap(node == null ? "" : node.path("tradeNo").asText(""), FIELD_MAX);
+        // Oversized unverified payloads are not retained: the payload hash is the audit anchor and
+        // without this cap an unauthenticated caller could push unbounded JSON into one column.
+        String payloadJson = payloadTooLarge(payloadText) ? null : payloadText;
         insertRejectedCallback(
                 eventType, notifyId, tradeNo, false, payloadHash, payloadJson, RESULT_REJECTED_SIGNATURE);
         log.warn(
@@ -159,12 +166,12 @@ public class PaymentWebhookService {
             String payloadText,
             CallbackRejectedException rejected) {
         insertRejectedCallback(
-                event.eventType(),
-                event.notifyId(),
-                event.tradeNo() == null ? "" : event.tradeNo(),
+                cap(event.eventType(), FIELD_MAX),
+                cap(event.notifyId(), FIELD_MAX),
+                cap(event.tradeNo() == null ? "" : event.tradeNo(), FIELD_MAX),
                 true,
                 payloadHash,
-                payloadText,
+                payloadTooLarge(payloadText) ? null : payloadText,
                 rejected.result());
     }
 
@@ -193,14 +200,32 @@ public class PaymentWebhookService {
                     // An existing row (processed or rejected) already anchors this notify id.
                 }
             });
+        } catch (DuplicateKeyException duplicate) {
+            // An existing row (processed or rejected) already anchors this notify id.
         } catch (RuntimeException e) {
+            // Recording a rejected callback must not fail silently: a lost audit row for a rejected
+            // webhook is how mismatched callbacks disappear without a trace. Surface it as a 500 so
+            // the channel retries and the alerting layer sees the failure metric.
             log.error(
                     "failed to persist rejected payment callback",
                     StructuredArguments.kv("event", "payment_callback_record_failed"),
                     StructuredArguments.kv("outcome", "failed"),
                     StructuredArguments.kv("notifyId", notifyId),
                     e);
+            throw e;
         }
+    }
+
+    private static String cap(String value, int max) {
+        if (value == null) {
+            return "";
+        }
+        String trimmed = value.trim();
+        return trimmed.length() <= max ? trimmed : trimmed.substring(0, max);
+    }
+
+    private static boolean payloadTooLarge(String payloadText) {
+        return payloadText != null && payloadText.length() > PAYLOAD_MAX_CHARS;
     }
 
     private JsonNode parseQuietly(byte[] rawBody) {

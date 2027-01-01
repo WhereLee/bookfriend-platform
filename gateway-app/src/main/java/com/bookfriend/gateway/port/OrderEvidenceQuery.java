@@ -12,6 +12,9 @@ public interface OrderEvidenceQuery {
 
     RefundSnapshot findActiveRefund(String orderNo);
 
+    /** Latest refund snapshot by refund number, or {@code null} when missing. */
+    RefundSnapshot findRefund(String refundNo);
+
     record OrderSnapshot(
             String orderNo,
             long userId,

@@ -37,6 +37,12 @@
     UPDATE device_codes SET last_polled_at = #{now} WHERE device_code_hash = #{deviceCodeHash}
   </update>
 
+  <update id="revokeApprovedByUser">
+    UPDATE device_codes
+    SET status = 'REVOKED'
+    WHERE user_id = #{userId} AND status = 'APPROVED'
+  </update>
+
   <update id="consume">
     UPDATE device_codes
     SET status = 'CONSUMED', consumed_at = #{now}

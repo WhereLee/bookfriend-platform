@@ -46,6 +46,9 @@ public interface WalletMapper {
     /** Refunds unused pack credit: guarded by balance - held >= amount. */
     int refundConditionalUpdate(@Param("userId") long userId, @Param("amount") long amount, @Param("now") Instant now);
 
+    int refundSubscriptionConditionalUpdate(
+            @Param("userId") long userId, @Param("amount") long amount, @Param("now") Instant now);
+
     int expireConditionalUpdate(
             @Param("userId") long userId,
             @Param("bucket") String bucket,

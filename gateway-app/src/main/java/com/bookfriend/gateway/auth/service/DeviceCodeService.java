@@ -1,5 +1,6 @@
 package com.bookfriend.gateway.auth.service;
 
+import com.bookfriend.gateway.aop.AuditLog;
 import com.bookfriend.gateway.auth.config.AuthProperties;
 import com.bookfriend.gateway.auth.mapper.DeviceCodeMapper;
 import com.bookfriend.gateway.auth.mapper.UserMapper;
@@ -96,6 +97,7 @@ public class DeviceCodeService {
         }
     }
 
+    @AuditLog(action = "DEVICE_APPROVED", targetType = "USER", targetId = "#p0")
     @Transactional(rollbackFor = Exception.class)
     public void approve(long userId, String rawUserCode) {
         Instant now = clock.instant();

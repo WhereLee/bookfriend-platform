@@ -934,7 +934,7 @@
         var data = await BF.api('GET', '/api/ops/outbound-messages?limit=20');
         BF.clear(box);
         BF.append(box, BF.buildTable(
-          ['ID', '时间', '通道', '收件人', '模板', '正文（mock 通道，含验证码仅供本地演示）'],
+          ['ID', '时间', '通道', '收件人（脱敏）', '模板', '正文（验证码已脱敏）'],
           data.items || [],
           function (m) {
             return [m.id, BF.formatTime(m.createdAt), m.channel, m.recipient, m.template, m.body];

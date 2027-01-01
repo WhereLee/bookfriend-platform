@@ -11,6 +11,9 @@ public final class SseEventInspector {
 
     private static final byte[] DONE_MARKER = "[DONE]".getBytes(StandardCharsets.US_ASCII);
 
+    /** Upper bound for a single upstream usage field; anything outside 0..10M is treated as absent. */
+    public static final long MAX_TOKEN_COUNT = 10_000_000L;
+
     private SseEventInspector() {}
 
     /** True when the raw event's data payload is the OpenAI stream terminator {@code [DONE]}. */
@@ -43,15 +46,28 @@ public final class SseEventInspector {
                         usage.has("completion_tokens") ? usage.get("completion_tokens") : usage.get("output_tokens");
                 JsonNode choices = node.get("choices");
                 boolean usageOnly = choices == null || !choices.isArray() || choices.isEmpty();
-                return new UsageFrame(
-                        prompt != null && prompt.isNumber() ? prompt.asInt() : null,
-                        completion != null && completion.isNumber() ? completion.asInt() : null,
-                        usageOnly);
+                return new UsageFrame(parseTokenCount(prompt), parseTokenCount(completion), usageOnly);
             } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
                 return null;
             }
         }
         return null;
+    }
+
+    /**
+     * Parses one token count defensively: only non-negative integers within {@link #MAX_TOKEN_COUNT}
+     * are accepted; negative, fractional, overflowing or absurd values return {@code null} so the
+     * caller falls back to estimation instead of failing later in cost calculation.
+     */
+    public static Integer parseTokenCount(JsonNode node) {
+        if (node == null || !node.isIntegralNumber() || !node.canConvertToLong()) {
+            return null;
+        }
+        long value = node.asLong();
+        if (value < 0 || value > MAX_TOKEN_COUNT) {
+            return null;
+        }
+        return (int) value;
     }
 
     private static boolean contains(byte[] haystack, byte[] needle) {

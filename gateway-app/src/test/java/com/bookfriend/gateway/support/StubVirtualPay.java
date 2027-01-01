@@ -158,6 +158,14 @@ public final class StubVirtualPay implements AutoCloseable {
         }
     }
 
+    /** Marks an in-flight refund FAILED on the channel side (so a retry can be accepted). */
+    public void failRefund(String outRefundNo) {
+        StubRefund refund = refunds.get(outRefundNo);
+        if (refund != null) {
+            refund.status = "FAILED";
+        }
+    }
+
     public void completeRefund(String outRefundNo) {
         StubRefund refund = refunds.get(outRefundNo);
         if (refund != null) {

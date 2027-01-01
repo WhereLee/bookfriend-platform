@@ -289,6 +289,7 @@ public class SupportTicketService {
         if (ticket == null) {
             throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
         }
+        requireAssignedOperator(ticket, operatorId);
         if (STATUS_CLOSED.equals(ticket.getStatus())) {
             throw new ApiException(ErrorCode.CONFLICT, "工单已结案");
         }
@@ -341,6 +342,7 @@ public class SupportTicketService {
         if (ticket == null) {
             throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
         }
+        requireAssignedOperator(ticket, operatorId);
         if (STATUS_CLOSED.equals(ticket.getStatus()) || STATUS_RESOLVED.equals(ticket.getStatus())) {
             throw new ApiException(ErrorCode.CONFLICT, "工单已解决或已结案");
         }
@@ -380,6 +382,7 @@ public class SupportTicketService {
         if (ticket == null) {
             throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
         }
+        requireAssignedOperator(ticket, operatorId);
         if (STATUS_CLOSED.equals(ticket.getStatus())) {
             throw new ApiException(ErrorCode.CONFLICT, "工单已结案");
         }
@@ -408,21 +411,29 @@ public class SupportTicketService {
         if (ticket == null) {
             throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
         }
+        requireAssignedOperator(ticket, operatorId);
         if (STATUS_CLOSED.equals(ticket.getStatus())) {
             throw new ApiException(ErrorCode.CONFLICT, "工单已结案");
         }
         if (ticket.getOrderNo() == null) {
             throw new ApiException(ErrorCode.CONFLICT, "工单未关联订单号，无法发起订单退款");
         }
+        String idempotencyKey = "support-ticket:" + ticketNo;
         if (ticket.getRefundNo() != null) {
-            // Already refunded through this ticket: idempotent replay returns the current view.
-            return toView(ticket, true);
+            OrderEvidenceQuery.RefundSnapshot existing = orderEvidenceQuery.findRefund(ticket.getRefundNo());
+            if (existing != null && ("SUCCESS".equals(existing.status()) || "APPLYING".equals(existing.status()))) {
+                // Refund already succeeded or is still in flight: replay returns the current view.
+                return toView(ticket, true);
+            }
+            // A FAILED (or vanished) refund must not lock the ticket: retry with a distinct
+            // idempotency key so the previous COMPLETED record cannot replay the failure forever.
+            idempotencyKey = idempotencyKey + ":retry:" + ticket.getRefundNo();
         }
         // The refund keeps its own transaction + channel call (RefundService) and its own audit
         // (REFUND_APPLY_OPS); the idempotency key is bound to the ticket number so a retry never
         // creates a second refund for the same dispute.
         RefundService.RefundView refund = opsRefundService.applyRefund(
-                operatorId, ticket.getOrderNo(), "工单 " + ticketNo + "：" + reason, "support-ticket:" + ticketNo);
+                operatorId, ticket.getOrderNo(), "工单 " + ticketNo + "：" + reason, idempotencyKey);
         ticketMapper.setRefundNo(ticket.getId(), refund.refundNo(), clock.instant());
         log.info(
                 "support ticket refund applied",
@@ -489,6 +500,7 @@ public class SupportTicketService {
         if (ticket == null) {
             throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
         }
+        requireAssignedOperator(ticket, operatorId);
         if (!STATUS_IN_PROGRESS.equals(ticket.getStatus()) || ticket.getAssignedOpsId() == null) {
             throw new ApiException(ErrorCode.CONFLICT, "工单当前不在处理中或未被认领，不能退回待办池");
         }
@@ -551,6 +563,7 @@ public class SupportTicketService {
         if (ticket == null) {
             throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
         }
+        requireAssignedOperator(ticket, operatorId);
         if (STATUS_CLOSED.equals(ticket.getStatus())) {
             throw new ApiException(ErrorCode.CONFLICT, "工单已结案，不能改写分诊");
         }
@@ -628,6 +641,14 @@ public class SupportTicketService {
         return toView(ticketMapper.selectByTicketNo(ticketNo), false);
     }
 
+    /** SUP-1: once a ticket is assigned/claimed, only that operator may act on it. */
+    private static void requireAssignedOperator(SupportTicketRow ticket, long operatorId) {
+        Long assigned = ticket.getAssignedOpsId();
+        if (assigned != null && assigned != operatorId) {
+            throw new ApiException(ErrorCode.CONFLICT, "该工单已由其他工作人员受理，不能代为操作");
+        }
+    }
+
     private static void requireDispatchable(SupportTicketRow ticket) {
         if (STATUS_CLOSED.equals(ticket.getStatus()) || STATUS_RESOLVED.equals(ticket.getStatus())) {
             throw new ApiException(ErrorCode.CONFLICT, "工单已解决或已结案，不能派发");
@@ -646,8 +667,13 @@ public class SupportTicketService {
     }
 
     private boolean hasRefundBacking(SupportTicketRow ticket) {
+        // A ticket's refund number only backs a REFUNDED conclusion once the channel/ledger has
+        // actually confirmed the refund as SUCCESS; APPLYING or FAILED is not money refunded.
         if (ticket.getRefundNo() != null) {
-            return true;
+            OrderEvidenceQuery.RefundSnapshot refund = orderEvidenceQuery.findRefund(ticket.getRefundNo());
+            if (refund != null && "SUCCESS".equals(refund.status())) {
+                return true;
+            }
         }
         if (ticket.getOrderNo() == null) {
             return false;

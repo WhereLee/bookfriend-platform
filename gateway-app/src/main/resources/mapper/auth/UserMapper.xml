@@ -3,7 +3,7 @@
 <mapper namespace="com.bookfriend.gateway.auth.mapper.UserMapper">
 
   <sql id="userColumns">
-    id, email, password_hash, role, status, created_at, updated_at
+    id, email, password_hash, token_version, role, status, created_at, updated_at
   </sql>
 
   <insert id="insert" parameterType="com.bookfriend.gateway.auth.model.UserRow"
@@ -37,6 +37,16 @@
   <update id="updatePassword">
     UPDATE users
     SET password_hash = #{passwordHash}, updated_at = #{now}
+    WHERE id = #{id}
+  </update>
+
+  <select id="selectTokenVersion" resultType="java.lang.Integer">
+    SELECT token_version FROM users WHERE id = #{id}
+  </select>
+
+  <update id="bumpTokenVersion">
+    UPDATE users
+    SET token_version = token_version + 1, updated_at = #{now}
     WHERE id = #{id}
   </update>
 

@@ -205,6 +205,31 @@ public class SubscriptionService {
      * sale, otherwise the current plan. Used by the renewal job and ops renew-now so pricing,
      * order product code and fulfilment all name the same plan.
      */
+    /** True when {@code paidAt} falls inside the user's currently ACTIVE subscription period. */
+    public boolean isCurrentPeriodOrder(long userId, Instant paidAt) {
+        SubscriptionRow active = subscriptionMapper.selectActiveByUserId(userId);
+        if (active == null || paidAt == null) {
+            return false;
+        }
+        return !paidAt.isBefore(active.getPeriodStart()) && paidAt.isBefore(active.getPeriodEnd());
+    }
+
+    /**
+     * Voids the current ACTIVE period after its funding order was refunded. Only expires when the
+     * order still funds the active period; returns whether the subscription was expired.
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean expirePeriodFundedBy(long userId, Instant orderPaidAt, Instant now) {
+        SubscriptionRow active = subscriptionMapper.selectActiveByUserIdForUpdate(userId);
+        if (active == null || orderPaidAt == null) {
+            return false;
+        }
+        if (orderPaidAt.isBefore(active.getPeriodStart()) || !orderPaidAt.isBefore(active.getPeriodEnd())) {
+            return false;
+        }
+        return subscriptionMapper.expire(active.getId(), now) == 1;
+    }
+
     public PlanRow effectiveRenewalPlan(SubscriptionRow subscription) {
         if (subscription.getPendingPlanId() != null) {
             PlanRow pending = planMapper.selectById(subscription.getPendingPlanId());

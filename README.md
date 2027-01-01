@@ -226,3 +226,16 @@ CORS：`bf.gateway.cors.allowed-origins`（`GATEWAY_CORS_ALLOWED_ORIGINS`，逗�
 > - 平台设施与类归位：`AuthPrincipal` → `common.security`；幂等 Mapper/Row/XML → `aop`；Outbox Mapper/Row/XML → `outbox`（新增 `OutboxAppender`）；`@WalletMutation` 及其切面 → `wallet.aop`；`ErrorActionService` → `billing.service`（`common.api.ErrorActionProvider` 接口）；`AdmissionGate/AdmissionLease` → `gateway.admission`（删除根 `service` 包）；`OpsRefundService` → `payment.service`；`GatewayMessageListener` → `mq` 包；读者工单/知识库控制器 → `support.web`；运营目录/计价/账号/用户/通道服务分别下沉 `billing.service`/`metering.service`/`auth.service`/`gateway.upstream`；运营订单/退款查询 → `payment.service.PaymentOpsQueryService`，审计查询 → `aop.service.AuditQueryService` 与 `AuditTrailQueryImpl`。
 > - `ArchitectureTest` 在原有 10 条基础上新增/收紧 10 条：`common` 纯叶子、`aop`/`wallet` 仅依赖 `common`+`port`、`notify` 仅依赖 `common`+`port`+`config`、`reconciliation` 仅依赖 `common`+`aop`+`port`、`metering`/`support` 依赖白名单、仅 `auth`（及种子）可触身份持久化、`admin` 不触他域 mapper、任何域不依赖 `admin`/`query`、运营控制器必须 `@PreAuthorize`。
 > - 验证：`mvn -B clean verify` → gateway **182 例** + virtualpay **19 例** = **201 例 0 失败**（Spotless/SpotBugs/JaCoCo/ArchUnit 全过）；提交 `77d591e`。剩余解耦路线（`billing ⇄ payment` 端口化、`query` 读模型端口化、admin 剩余模型泄露、`GatewayProperties` 拆分、大类拆分）与 111 条缺口优先级见 `../重构/00-功能全景与解耦实施.md` §3.3 与 §二。
+
+> 第十九轮补充（缺口复核 + P0 修复，2027-01-01 晚）：逐条复核上轮 111 条缺口（0 驳回，9 条修正表述/范围），另补 15 条同根因新缺口，合计 **126 条（高 10 / 中 52 / 低 64）**，记录为 `../重构/缺口文档（复核确认版）.md`，修复计划见 `../重构/缺口修复计划.md`。本轮完成 **P0 全部 10 组（含 1 组部分）**：
+> - 身份即时失效（AUTH-1/OPS-2/AUTH-2/AUTH-NEW-2）：`V19` 增 `users.token_version`；JWT 签发带 `tv`，验证回查 `users.status/role/token_version`；`CredentialRevocationService` 统一递增版本 + 吊销 refresh 族 + `sk-bf-` 令牌 + 作废 APPROVED 设备码（改密、自助重置、OPS 重置、OPS 启停均接入）；续费候选 SQL 排除 DISABLED 用户；`UserDirectory.isOps` 仅认 ACTIVE OPS 且工作人员列表/建议过滤停用账号。
+> - 外发脱敏（OPS-3）：`GET /api/ops/outbound-messages` 返回脱敏视图（无 `code`、邮箱/手机掩码、正文验证码 `******`）。
+> - 回调落库（PAY-3/PAY-NEW-1）：`V20` 扩 `payment_callbacks.event_type/result` 到 64；拒绝记录字段截断、超 8KB payload 不落库；落库失败不再吞错（记 ERROR 并 500）。
+> - 工单退款真实性（SUP-7/SUP-NEW-1）：`REFUNDED` 结论要求对应退款单 `SUCCESS`（`OrderEvidenceQuery.findRefund`）；APPLYING/FAILED 拒判；FAILED 退款换幂等键 `…:retry:{oldRefundNo}` 可重试。
+> - usage 安全解析（MONEY-2/MONEY-14）：`SseEventInspector.parseTokenCount` 仅接受 0..10,000,000 的整数，流式/非流式统一走它；`max_tokens` 按 long 校验范围。
+> - 超额成本不免单（MONEY-1）：`WalletService.settle` 在 `cost > hold` 时释放 hold 并从可用余额补扣（订阅桶优先），不足记 `wallet_settle_shortfall` 日志，账本只记实收。
+> - 目录护栏（OPS-1）：套餐有在售订阅时禁改价格/周期/额度/限流/模型与上下架（409）；续费遇历史 INACTIVE 套餐不再 EXPIRE 存量订阅。
+> - 调度与 outbox（PAY-2）：`SchedulingConfig` 4 线程调度池；`OutboxRelay` 改「短事务认领 SENDING(60s 租约) → 事务外发 MQ → 短事务回写」；`V21` 放宽 outbox 状态约束。
+> - 订阅退款（PAY-1）：`RefundService` 允许 `PLAN` 订单仅运营全额退款（grant 未用 + 当前周期 + 订阅桶足额），退成功后 `WalletService.refundSubscriptionCredit` 回冲并由 `SubscriptionService.expirePeriodFundedBy` 作废周期。
+> - 其余安全项（AUTH-6/AUTH-NEW-1/AUTH-7 部分/SUP-1 部分）：forgot/reset/device-approve 限流 + 登录 email 维度锁定；`forward-headers-strategy=native` + `tomcat.remoteip.internal-proxies`；补 `PASSWORD_RESET`/`DEVICE_APPROVED`/`SERVICE_TOKEN_*`/`KB_ARTICLE_CREATED` 审计；工单 reply/resolve/close/refund/release/retriage 校验受理人。
+> - 验证：`mvn -B clean verify` → gateway **187 例** + virtualpay **19 例** = **206 例 0 失败**（Spotless/SpotBugs/JaCoCo/ArchUnit 全过）。未完成（P1/P2）：SUP-2/AUTH-3 角色分档（并入 OPS-5）、AUTH-7 剩余审计点、P0-9 专属测试、SUP-8 事务边界，以及 52 中 / 64 低危与剩余解耦项，清单见 `../重构/缺口修复计划.md`。

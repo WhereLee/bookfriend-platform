@@ -18,7 +18,7 @@ public class UserDirectoryImpl implements UserDirectory {
     @Override
     public boolean isOps(long userId) {
         UserRow user = userMapper.selectById(userId);
-        return user != null && "OPS".equals(user.getRole());
+        return user != null && "OPS".equals(user.getRole()) && "ACTIVE".equals(user.getStatus());
     }
 
     @Override

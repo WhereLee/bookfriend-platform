@@ -360,15 +360,29 @@ public class PaymentFulfillmentService {
         boolean clawedBack = false;
         if (grant != null && grant.getRefundedAt() == null) {
             long refundMicros = order.getIncludedMicros();
+            boolean subscriptionGrant = "SUBSCRIPTION".equals(grant.getBucket());
+            boolean periodStillCurrent = !subscriptionGrant
+                    || subscriptionService.isCurrentPeriodOrder(order.getUserId(), order.getPaidAt());
             long available = wallet == null
                     ? 0L
-                    : wallet.getPackBalanceMicros().amount()
-                            - wallet.getPackHeldMicros().amount();
+                    : subscriptionGrant
+                            ? wallet.getSubBalanceMicros().amount()
+                                    - wallet.getSubHeldMicros().amount()
+                            : wallet.getPackBalanceMicros().amount()
+                                    - wallet.getPackHeldMicros().amount();
             boolean unusedGrant = grant.getRemainingMicros() == grant.getAmountMicros();
-            if (wallet != null && unusedGrant && available >= refundMicros) {
-                walletService.refundPackCredit(
-                        order.getUserId(), Micros.of(refundMicros), order.getOrderNo(), refund.getRefundNo());
+            if (wallet != null && unusedGrant && periodStillCurrent && available >= refundMicros) {
+                if (subscriptionGrant) {
+                    walletService.refundSubscriptionCredit(
+                            order.getUserId(), Micros.of(refundMicros), order.getOrderNo(), refund.getRefundNo());
+                } else {
+                    walletService.refundPackCredit(
+                            order.getUserId(), Micros.of(refundMicros), order.getOrderNo(), refund.getRefundNo());
+                }
                 creditGrantMapper.markRefunded(grant.getId(), refund.getRefundNo(), now);
+                if (subscriptionGrant) {
+                    subscriptionService.expirePeriodFundedBy(order.getUserId(), order.getPaidAt(), now);
+                }
                 clawedBack = true;
             } else {
                 recordRefundShortfall(order, refund, refundMicros);

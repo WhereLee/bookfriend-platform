@@ -40,7 +40,15 @@ public class OrderEvidenceQueryImpl implements OrderEvidenceQuery {
 
     @Override
     public RefundSnapshot findActiveRefund(String orderNo) {
-        RefundOrderRow row = refundMapper.selectActiveByOrderNo(orderNo);
+        return toSnapshot(refundMapper.selectActiveByOrderNo(orderNo));
+    }
+
+    @Override
+    public RefundSnapshot findRefund(String refundNo) {
+        return toSnapshot(refundMapper.selectByRefundNo(refundNo));
+    }
+
+    private static RefundSnapshot toSnapshot(RefundOrderRow row) {
         if (row == null) {
             return null;
         }

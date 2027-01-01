@@ -126,6 +126,15 @@
       AND pack_balance_micros - pack_held_micros &gt;= #{amount}
   </update>
 
+  <update id="refundSubscriptionConditionalUpdate">
+    UPDATE wallets
+    SET sub_balance_micros = sub_balance_micros - #{amount},
+        version = version + 1,
+        updated_at = #{now}
+    WHERE user_id = #{userId}
+      AND sub_balance_micros - sub_held_micros &gt;= #{amount}
+  </update>
+
   <update id="adjustDeductConditionalUpdate">
     UPDATE wallets
     <choose>

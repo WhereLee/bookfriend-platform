@@ -3,6 +3,7 @@ package com.bookfriend.gateway.billing.service;
 import com.bookfriend.gateway.aop.AuditLog;
 import com.bookfriend.gateway.billing.mapper.CreditPackMapper;
 import com.bookfriend.gateway.billing.mapper.PlanMapper;
+import com.bookfriend.gateway.billing.mapper.SubscriptionMapper;
 import com.bookfriend.gateway.billing.model.CreditPackRow;
 import com.bookfriend.gateway.billing.model.PlanRow;
 import com.bookfriend.gateway.common.api.ApiException;
@@ -40,13 +41,19 @@ public class OpsCatalogService {
 
     private final PlanMapper planMapper;
     private final CreditPackMapper creditPackMapper;
+    private final SubscriptionMapper subscriptionMapper;
     private final ObjectMapper objectMapper;
     private final Clock clock;
 
     public OpsCatalogService(
-            PlanMapper planMapper, CreditPackMapper creditPackMapper, ObjectMapper objectMapper, Clock clock) {
+            PlanMapper planMapper,
+            CreditPackMapper creditPackMapper,
+            SubscriptionMapper subscriptionMapper,
+            ObjectMapper objectMapper,
+            Clock clock) {
         this.planMapper = planMapper;
         this.creditPackMapper = creditPackMapper;
+        this.subscriptionMapper = subscriptionMapper;
         this.objectMapper = objectMapper;
         this.clock = clock;
     }
@@ -99,6 +106,26 @@ public class OpsCatalogService {
         }
         if (request.isEmpty()) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "至少需要提供一个可修改字段");
+        }
+        // OPS-1: commercial terms and deactivation cannot silently change live subscriptions. A
+        // plan with active subscriptions is effectively immutable except for its display name;
+        // operators must create a new plan (new code) and let existing subscriptions run out.
+        boolean termsChanged = (request.priceCents() != null && request.priceCents() != row.getPriceCents())
+                || (request.periodDays() != null && request.periodDays() != row.getPeriodDays())
+                || (request.includedMicros() != null && request.includedMicros() != row.getIncludedMicros())
+                || (request.maxConcurrency() != null && request.maxConcurrency() != row.getMaxConcurrency())
+                || (request.rpmLimit() != null && request.rpmLimit() != row.getRpmLimit())
+                || (request.tpmLimit() != null && request.tpmLimit() != row.getTpmLimit())
+                || (request.allowedModels() != null
+                        && !serializeAllowedModels(request.allowedModels()).equals(row.getAllowedModelsJson()))
+                || (request.status() != null && !request.status().equals(row.getStatus()));
+        if (termsChanged) {
+            long activeSubscriptions = subscriptionMapper.countActiveByPlanId(planId);
+            if (activeSubscriptions > 0) {
+                throw new ApiException(
+                        ErrorCode.CONFLICT,
+                        "该套餐仍有 " + activeSubscriptions + " 个在售订阅，不能修改价格/额度/限流/模型或上下架；请新建套餐（新编码）后引导变更");
+            }
         }
         if (request.name() != null) {
             row.setName(request.name());

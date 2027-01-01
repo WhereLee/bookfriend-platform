@@ -3,6 +3,7 @@ package com.bookfriend.gateway.payment.service;
 import com.bookfriend.gateway.aop.Idempotent;
 import com.bookfriend.gateway.billing.mapper.CreditGrantMapper;
 import com.bookfriend.gateway.billing.model.CreditGrantRow;
+import com.bookfriend.gateway.billing.service.SubscriptionService;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.id.Tokens;
@@ -36,6 +37,7 @@ public class RefundService {
 
     private static final Logger log = LoggerFactory.getLogger(RefundService.class);
     private static final String TYPE_PACK = "PACK";
+    private static final String TYPE_PLAN = "PLAN";
     private static final String DEFAULT_REASON = "未使用额度包退款";
 
     private final RefundOrderMapper refundOrderMapper;
@@ -43,6 +45,7 @@ public class RefundService {
     private final CreditGrantMapper creditGrantMapper;
     private final WalletMapper walletMapper;
     private final PaymentChannelRegistry channelRegistry;
+    private final SubscriptionService subscriptionService;
     private final PaymentFulfillmentService fulfillmentService;
     private final GatewayMetrics metrics;
     private final Clock clock;
@@ -54,6 +57,7 @@ public class RefundService {
             CreditGrantMapper creditGrantMapper,
             WalletMapper walletMapper,
             PaymentChannelRegistry channelRegistry,
+            SubscriptionService subscriptionService,
             PaymentFulfillmentService fulfillmentService,
             GatewayMetrics metrics,
             Clock clock,
@@ -63,6 +67,7 @@ public class RefundService {
         this.creditGrantMapper = creditGrantMapper;
         this.walletMapper = walletMapper;
         this.channelRegistry = channelRegistry;
+        this.subscriptionService = subscriptionService;
         this.fulfillmentService = fulfillmentService;
         this.metrics = metrics;
         this.clock = clock;
@@ -146,7 +151,10 @@ public class RefundService {
         if (!"PAID".equals(order.getStatus())) {
             throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED, "订单当前状态不可退款");
         }
-        if (!TYPE_PACK.equals(order.getProductType())) {
+        if (!TYPE_PACK.equals(order.getProductType()) && !TYPE_PLAN.equals(order.getProductType())) {
+            throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED, "该订单类型不支持退款");
+        }
+        if (TYPE_PLAN.equals(order.getProductType()) && !byOps) {
             throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED, "订阅套餐不支持自助退款，请联系运营处理");
         }
         RefundOrderRow active = refundOrderMapper.selectActiveByOrderNo(orderNo);
@@ -163,9 +171,20 @@ public class RefundService {
         if (grant.getRemainingMicros() != grant.getAmountMicros()) {
             throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED_CREDITS_USED);
         }
+        boolean subscriptionGrant = "SUBSCRIPTION".equals(grant.getBucket());
+        if (subscriptionGrant && !subscriptionService.isCurrentPeriodOrder(order.getUserId(), order.getPaidAt())) {
+            throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED, "仅支持退款由当前生效订阅周期对应的订单");
+        }
         WalletRow wallet = walletMapper.selectForUpdate(order.getUserId());
-        if (wallet == null
-                || wallet.getPackHeldMicros().isPositive()
+        if (wallet == null) {
+            throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED_CREDITS_USED);
+        }
+        if (subscriptionGrant) {
+            if (wallet.getSubHeldMicros().isPositive()
+                    || wallet.getSubBalanceMicros().amount() < order.getIncludedMicros()) {
+                throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED_CREDITS_USED);
+            }
+        } else if (wallet.getPackHeldMicros().isPositive()
                 || wallet.getPackBalanceMicros().amount() < order.getIncludedMicros()) {
             throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED_CREDITS_USED);
         }

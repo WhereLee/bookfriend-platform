@@ -21,28 +21,35 @@
     SELECT id, event_type, aggregate_type, aggregate_id, CAST(payload_json AS CHAR) AS payload_json, status,
            attempts, next_attempt_at, last_error, created_at, published_at
     FROM outbox_events
-    WHERE status = 'PENDING' AND next_attempt_at &lt;= #{now}
+    WHERE ((status = 'PENDING' AND next_attempt_at &lt;= #{now})
+           OR (status = 'SENDING' AND next_attempt_at &lt;= #{now}))
     ORDER BY id
     LIMIT #{limit}
     FOR UPDATE SKIP LOCKED
   </select>
 
+  <update id="markSending">
+    UPDATE outbox_events
+    SET status = 'SENDING', next_attempt_at = #{leaseUntil}
+    WHERE id = #{id} AND status IN ('PENDING', 'SENDING')
+  </update>
+
   <update id="markPublished">
     UPDATE outbox_events
     SET status = 'PUBLISHED', published_at = #{now}, last_error = NULL
-    WHERE id = #{id} AND status = 'PENDING'
+    WHERE id = #{id} AND status = 'SENDING'
   </update>
 
   <update id="markRetry">
     UPDATE outbox_events
-    SET attempts = #{attempts}, next_attempt_at = #{nextAttemptAt}, last_error = #{lastError}
-    WHERE id = #{id} AND status = 'PENDING'
+    SET status = 'PENDING', attempts = #{attempts}, next_attempt_at = #{nextAttemptAt}, last_error = #{lastError}
+    WHERE id = #{id} AND status = 'SENDING'
   </update>
 
   <update id="markFailed">
     UPDATE outbox_events
     SET status = 'FAILED', attempts = #{attempts}, last_error = #{lastError}
-    WHERE id = #{id} AND status = 'PENDING'
+    WHERE id = #{id} AND status = 'SENDING'
   </update>
 
 </mapper>

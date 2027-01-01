@@ -64,4 +64,7 @@ public interface SubscriptionMapper {
     int markAgreementCancelAttempt(@Param("id") long id, @Param("now") Instant now);
 
     List<SubscriptionRow> selectPendingAgreementReleases(@Param("limit") int limit);
+
+    /** Active subscriptions currently on this plan (as current or pending plan). */
+    long countActiveByPlanId(@Param("planId") long planId);
 }

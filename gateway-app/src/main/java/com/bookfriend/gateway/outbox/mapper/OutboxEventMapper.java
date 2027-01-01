@@ -24,6 +24,9 @@ public interface OutboxEventMapper {
     /** Locks due PENDING rows for the relay ({@code SKIP LOCKED} lets instances claim disjoint batches). */
     List<OutboxEventRow> selectDueForUpdate(@Param("now") Instant now, @Param("limit") int limit);
 
+    /** Claims one due row (PENDING or expired SENDING lease) as SENDING for the given lease. */
+    int markSending(@Param("id") long id, @Param("leaseUntil") Instant leaseUntil);
+
     int markPublished(@Param("id") long id, @Param("now") Instant now);
 
     int markRetry(

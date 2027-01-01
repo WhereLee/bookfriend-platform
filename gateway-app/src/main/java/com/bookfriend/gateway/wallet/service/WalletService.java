@@ -151,13 +151,46 @@ public class WalletService {
         }
         long subHold = hold.getSubHoldMicros().amount();
         long packHold = hold.getPackHoldMicros().amount();
+        long held = subHold + packHold;
         long costAmount = cost.amount();
-        if (costAmount > subHold + packHold) {
-            throw new SettleInvariantViolationException(
-                    requestId, userId, "cost " + costAmount + " exceeds held " + (subHold + packHold));
+        long subCost;
+        long packCost;
+        if (costAmount <= held) {
+            subCost = Math.min(costAmount, subHold);
+            packCost = costAmount - subCost;
+        } else {
+            // Real cost exceeded the frozen estimate: never write the whole request off. Release
+            // the hold and charge the excess from the remaining available balance (subscription
+            // bucket first); only what is actually collected is written to the ledger.
+            WalletRow wallet = walletMapper.selectForUpdate(userId);
+            if (wallet == null) {
+                throw new SettleInvariantViolationException(requestId, userId, "wallet missing");
+            }
+            // Capacity for the excess = balance minus this hold (also charged) minus every other hold.
+            long subAvailable = wallet.getSubBalanceMicros().amount()
+                    - subHold
+                    - Math.max(0L, wallet.getSubHeldMicros().amount() - subHold);
+            long packAvailable = wallet.getPackBalanceMicros().amount()
+                    - packHold
+                    - Math.max(0L, wallet.getPackHeldMicros().amount() - packHold);
+            long extra = costAmount - held;
+            long subExtra = Math.max(0L, Math.min(extra, subAvailable));
+            long packExtra = Math.max(0L, Math.min(extra - subExtra, packAvailable));
+            subCost = subHold + subExtra;
+            packCost = packHold + packExtra;
+            long shortfall = costAmount - (subCost + packCost);
+            if (shortfall > 0) {
+                log.warn(
+                        "settle shortfall: real cost exceeds hold and available balance",
+                        StructuredArguments.kv("event", "wallet_settle_shortfall"),
+                        StructuredArguments.kv("outcome", "degraded"),
+                        StructuredArguments.kv("requestId", requestId),
+                        StructuredArguments.kv("userId", userId),
+                        StructuredArguments.kv("costMicros", costAmount),
+                        StructuredArguments.kv("chargedMicros", subCost + packCost),
+                        StructuredArguments.kv("shortfallMicros", shortfall));
+            }
         }
-        long subCost = Math.min(costAmount, subHold);
-        long packCost = costAmount - subCost;
         int updated = walletMapper.settleConditionalUpdate(userId, subCost, subHold, packCost, packHold, now);
         if (updated != 1) {
             throw new SettleInvariantViolationException(
@@ -174,7 +207,7 @@ public class WalletService {
                 StructuredArguments.kv("requestId", requestId),
                 StructuredArguments.kv("userId", userId),
                 StructuredArguments.kv("costMicros", costAmount),
-                StructuredArguments.kv("releasedMicros", subHold + packHold - costAmount),
+                StructuredArguments.kv("releasedMicros", Math.max(0L, held - Math.min(held, costAmount))),
                 StructuredArguments.kv("settleStatus", HOLD_SETTLED));
         return new SettlementResult(SettlementResult.OUTCOME_SETTLED, HOLD_SETTLED);
     }
@@ -273,6 +306,57 @@ public class WalletService {
         log.info(
                 "pack credit refunded",
                 StructuredArguments.kv("event", "credit_refunded"),
+                StructuredArguments.kv("outcome", "ok"),
+                StructuredArguments.kv("userId", userId),
+                StructuredArguments.kv("amountMicros", value),
+                StructuredArguments.kv("orderNo", orderNo),
+                StructuredArguments.kv("refundNo", refundNo));
+    }
+
+    /**
+     * Refunds unused subscription-bucket credits for a paid plan order:
+     * {@code USER_SUBSCRIPTION -A / SYS_REFUND +A}, guarded by {@code sub_balance - sub_held >= A}.
+     */
+    @Transactional(rollbackFor = Exception.class)
+    @WalletMutation
+    public void refundSubscriptionCredit(long userId, Micros amount, String orderNo, String refundNo) {
+        requireActiveTransaction();
+        if (amount == null || !amount.isPositive()) {
+            throw new IllegalArgumentException("refund amount must be positive");
+        }
+        Instant now = clock.instant();
+        long value = amount.amount();
+        WalletRow wallet = walletMapper.selectForUpdate(userId);
+        if (wallet == null) {
+            throw new SettleInvariantViolationException(refundNo, userId, "wallet missing for user " + userId);
+        }
+        long available = wallet.getSubBalanceMicros().amount()
+                - wallet.getSubHeldMicros().amount();
+        if (available < value) {
+            throw new SettleInvariantViolationException(
+                    refundNo, userId, "subscription bucket available " + available + " < refund " + value);
+        }
+        int updated = walletMapper.refundSubscriptionConditionalUpdate(userId, value, now);
+        if (updated != 1) {
+            throw new SettleInvariantViolationException(
+                    refundNo, userId, "subscription refund conditional update affected " + updated);
+        }
+        String group = Tokens.randomHex(16);
+        long userAccountId = ensureAccount(Bucket.SUBSCRIPTION.accountType(), userId, now);
+        long sysAccountId = ensureAccount(SYS_REFUND, null, now);
+        LedgerEntryRow userEntry =
+                entry(group, userAccountId, -value, "REFUND", null, "subscription refund " + orderNo, now);
+        userEntry.setRefundNo(refundNo);
+        LedgerEntryRow sysEntry =
+                entry(group, sysAccountId, value, "REFUND", null, "subscription refund " + orderNo, now);
+        sysEntry.setRefundNo(refundNo);
+        List<LedgerEntryRow> entries = List.of(userEntry, sysEntry);
+        if (ledgerMapper.batchInsert(entries) != entries.size()) {
+            throw new SettleInvariantViolationException(refundNo, userId, "ledger batch insert row count mismatch");
+        }
+        log.info(
+                "subscription credit refunded",
+                StructuredArguments.kv("event", "subscription_credit_refunded"),
                 StructuredArguments.kv("outcome", "ok"),
                 StructuredArguments.kv("userId", userId),
                 StructuredArguments.kv("amountMicros", value),

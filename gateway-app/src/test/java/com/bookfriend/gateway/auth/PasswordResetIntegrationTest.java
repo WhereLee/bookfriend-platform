@@ -123,10 +123,15 @@ class PasswordResetIntegrationTest {
         JsonNode items = json(outbox.body()).get("items");
         assertThat(items.size()).isGreaterThanOrEqualTo(1);
         assertThat(items.get(0).get("template").asText()).isEqualTo("PASSWORD_RESET");
-        assertThat(items.get(0).get("code").asText()).matches("[0-9]{6}");
+        // P0-2 / OPS-3: the ops outbox view never returns verification codes in clear text.
+        assertThat(items.get(0).has("code")).isFalse();
+        assertThat(items.get(0).get("recipient").asText()).contains("*");
+        assertThat(items.get(0).get("body").asText()).contains("******");
+        // The reader's access token was revoked by the password reset itself, so the ops endpoint
+        // answers 401 (revoked credential) before any role check; still no access.
         assertThat(get(port, "/api/ops/outbound-messages", reader.accessToken(), null)
                         .statusCode())
-                .isEqualTo(403);
+                .isIn(401, 403);
     }
 
     // ---------- helpers ----------
