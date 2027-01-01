@@ -578,7 +578,8 @@
       var base = '/api/ops/tickets/' + encodeURIComponent(ticket.ticketNo);
       var adoptedRunId = null;
       var timelineBox = el('div', {});
-      BF.api('GET', base + '/timeline').then(function (items) {
+      BF.api('GET', base + '/timeline').then(function (page) {
+        var items = (page && page.items) || [];
         BF.clear(timelineBox);
         if (!items || !items.length) {
           BF.append(timelineBox, el('p', { className: 'muted', text: '暂无时间线记录' }));

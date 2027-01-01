@@ -63,8 +63,11 @@ public class OpsTicketController {
 
     @GetMapping("/{ticketNo}/timeline")
     @Operation(summary = "工单处理时间线（成功审计动作 + 读者补充 + 评价；含操作人显示名/邮箱）")
-    public List<SupportTimelineService.TimelineItem> timeline(@PathVariable String ticketNo) {
-        return timelineService.forOps(ticketNo);
+    public SupportTimelineService.TimelinePage timeline(
+            @PathVariable String ticketNo,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(required = false) Integer limit) {
+        return timelineService.forOps(ticketNo, cursor, limit);
     }
 
     @GetMapping

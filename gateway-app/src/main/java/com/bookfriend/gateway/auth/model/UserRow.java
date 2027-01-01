@@ -11,6 +11,8 @@ public class UserRow {
     private int tokenVersion;
     private String role;
     private String status;
+    private boolean mustChangePassword;
+    private Instant pwdExpiresAt;
     private Instant createdAt;
     private Instant updatedAt;
 
@@ -76,5 +78,21 @@ public class UserRow {
 
     public void setUpdatedAt(Instant updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    public boolean isMustChangePassword() {
+        return mustChangePassword;
+    }
+
+    public void setMustChangePassword(boolean mustChangePassword) {
+        this.mustChangePassword = mustChangePassword;
+    }
+
+    public Instant getPwdExpiresAt() {
+        return pwdExpiresAt;
+    }
+
+    public void setPwdExpiresAt(Instant pwdExpiresAt) {
+        this.pwdExpiresAt = pwdExpiresAt;
     }
 }

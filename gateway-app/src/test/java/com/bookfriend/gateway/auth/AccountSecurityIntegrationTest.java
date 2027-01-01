@@ -132,12 +132,12 @@ class AccountSecurityIntegrationTest {
         String opsToken = json(opsLogin.body()).get("accessToken").asText();
 
         // A reader cannot use the OPS reset endpoint.
-        HttpResponse<String> forbidden =
-                postJson(port, "/api/ops/users/" + target.userId() + "/reset-password", target.accessToken(), "{}");
+        HttpResponse<String> forbidden = postJson(
+                port, "/api/ops/users/" + target.userId() + "/reset-password", target.accessToken(), reasonBody());
         assertThat(forbidden.statusCode()).isEqualTo(403);
 
         HttpResponse<String> reset =
-                postJson(port, "/api/ops/users/" + target.userId() + "/reset-password", opsToken, "{}");
+                postJson(port, "/api/ops/users/" + target.userId() + "/reset-password", opsToken, reasonBody());
         assertThat(reset.statusCode()).isEqualTo(200);
         JsonNode body = json(reset.body());
         String temporaryPassword = body.get("temporaryPassword").asText();
@@ -148,7 +148,8 @@ class AccountSecurityIntegrationTest {
         assertThat(login(target.email(), PASSWORD).statusCode()).isEqualTo(401);
         assertThat(login(target.email(), temporaryPassword).statusCode()).isEqualTo(200);
 
-        HttpResponse<String> unknown = postJson(port, "/api/ops/users/999999999/reset-password", opsToken, "{}");
+        HttpResponse<String> unknown =
+                postJson(port, "/api/ops/users/999999999/reset-password", opsToken, reasonBody());
         assertThat(unknown.statusCode()).isEqualTo(404);
 
         Integer audits = jdbc.queryForObject(
@@ -156,6 +157,69 @@ class AccountSecurityIntegrationTest {
                 Integer.class,
                 String.valueOf(target.userId()));
         assertThat(audits).isGreaterThanOrEqualTo(1);
+    }
+
+    @Test
+    void temporaryPasswordMustBeChangedBeforeAccountIsUsableAndExpires() throws Exception {
+        Session target = register("tmp-target");
+        Session operator = register("tmp-ops");
+        jdbc.update("UPDATE users SET role = 'OPS' WHERE id = ?", operator.userId());
+        String opsToken = json(login(operator.email(), PASSWORD).body())
+                .get("accessToken")
+                .asText();
+
+        // OPS-6: a reset reason is mandatory.
+        assertThat(postJson(port, "/api/ops/users/" + target.userId() + "/reset-password", opsToken, "{}")
+                        .statusCode())
+                .isEqualTo(400);
+
+        HttpResponse<String> reset =
+                postJson(port, "/api/ops/users/" + target.userId() + "/reset-password", opsToken, reasonBody());
+        assertThat(reset.statusCode()).isEqualTo(200);
+        JsonNode body = json(reset.body());
+        String temp = body.get("temporaryPassword").asText();
+        assertThat(body.get("expiresAt").isNull()).isFalse();
+
+        HttpResponse<String> loginResponse = login(target.email(), temp);
+        assertThat(loginResponse.statusCode()).isEqualTo(200);
+        JsonNode session = json(loginResponse.body());
+        assertThat(session.get("mustChangePassword").asBoolean()).isTrue();
+        String tempToken = session.get("accessToken").asText();
+
+        // AUTH-NEW-3: until the temporary password is replaced only password change / logout /
+        // refresh / own profile are reachable.
+        HttpResponse<String> blocked = get(port, "/api/me/sessions", tempToken, null);
+        assertThat(blocked.statusCode()).isEqualTo(403);
+        assertThat(json(blocked.body()).get("error").get("code").asText()).isEqualTo("PASSWORD_CHANGE_REQUIRED");
+
+        HttpResponse<String> changed = postJson(
+                port,
+                "/api/me/password",
+                tempToken,
+                "{\"currentPassword\":\"" + temp + "\",\"newPassword\":\"NewPassw0rd!2027\"}");
+        assertThat(changed.statusCode()).isEqualTo(200);
+
+        HttpResponse<String> afterLogin = login(target.email(), "NewPassw0rd!2027");
+        assertThat(afterLogin.statusCode()).isEqualTo(200);
+        JsonNode after = json(afterLogin.body());
+        assertThat(after.get("mustChangePassword").asBoolean()).isFalse();
+        assertThat(get(port, "/api/me/sessions", after.get("accessToken").asText(), null)
+                        .statusCode())
+                .isEqualTo(200);
+
+        // The temporary password expires 24h after issue and can no longer be used to log in.
+        HttpResponse<String> resetAgain =
+                postJson(port, "/api/ops/users/" + target.userId() + "/reset-password", opsToken, reasonBody());
+        String temp2 = json(resetAgain.body()).get("temporaryPassword").asText();
+        jdbc.update(
+                "UPDATE users SET pwd_expires_at = ? WHERE id = ?",
+                java.sql.Timestamp.from(java.time.Instant.now().minusSeconds(60)),
+                target.userId());
+        assertThat(login(target.email(), temp2).statusCode()).isEqualTo(401);
+    }
+
+    private static String reasonBody() {
+        return "{\"reason\":\"用户申请重置，已通过工单核对身份\"}";
     }
 
     private Session register(String prefix) throws Exception {

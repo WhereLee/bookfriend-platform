@@ -108,7 +108,12 @@ public class AuthController {
     }
 
     public record SessionView(
-            String accessToken, String refreshToken, String tokenType, long expiresIn, UserView user) {
+            String accessToken,
+            String refreshToken,
+            String tokenType,
+            long expiresIn,
+            UserView user,
+            boolean mustChangePassword) {
         static SessionView from(SessionResult session) {
             IssuedTokens tokens = session.tokens();
             return new SessionView(
@@ -116,7 +121,8 @@ public class AuthController {
                     tokens.refreshToken(),
                     "Bearer",
                     tokens.expiresInSeconds(),
-                    new UserView(session.userId(), session.email(), session.role()));
+                    new UserView(session.userId(), session.email(), session.role()),
+                    session.mustChangePassword());
         }
     }
 }

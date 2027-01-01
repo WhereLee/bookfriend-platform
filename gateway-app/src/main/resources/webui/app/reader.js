@@ -744,7 +744,8 @@
     function renderDetail(ticket) {
       BF.clear(detailBox);
       var timelineBox = el('div', {});
-      BF.api('GET', '/api/me/tickets/' + encodeURIComponent(ticket.ticketNo) + '/timeline').then(function (items) {
+      BF.api('GET', '/api/me/tickets/' + encodeURIComponent(ticket.ticketNo) + '/timeline').then(function (page) {
+        var items = (page && page.items) || [];
         BF.clear(timelineBox);
         if (!items || !items.length) {
           BF.append(timelineBox, el('p', { className: 'muted', text: '暂无时间线记录' }));

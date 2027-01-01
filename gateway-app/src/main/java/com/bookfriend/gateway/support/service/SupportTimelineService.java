@@ -9,8 +9,12 @@ import com.bookfriend.gateway.support.mapper.SupportTicketMapper;
 import com.bookfriend.gateway.support.model.SupportStaffRow;
 import com.bookfriend.gateway.support.model.SupportTicketMessageRow;
 import com.bookfriend.gateway.support.model.SupportTicketRow;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Comparator;
 import java.util.List;
 import org.springframework.stereotype.Service;
@@ -24,36 +28,119 @@ import org.springframework.stereotype.Service;
 @Service
 public class SupportTimelineService {
 
-    private static final int AUDIT_PAGE_LIMIT = 500;
+    private static final int AUDIT_PAGE_LIMIT = 2000;
     private static final int EXCERPT_CHARS = 80;
+    private static final int DEFAULT_PAGE_SIZE = 50;
+    private static final int MAX_PAGE_SIZE = 200;
 
     private final SupportTicketMapper ticketMapper;
     private final AuditTrailQuery auditTrailQuery;
     private final UserDirectory userDirectory;
     private final SupportStaffMapper staffMapper;
+    private final ObjectMapper objectMapper;
 
     public SupportTimelineService(
             SupportTicketMapper ticketMapper,
             AuditTrailQuery auditTrailQuery,
             UserDirectory userDirectory,
-            SupportStaffMapper staffMapper) {
+            SupportStaffMapper staffMapper,
+            ObjectMapper objectMapper) {
         this.ticketMapper = ticketMapper;
         this.auditTrailQuery = auditTrailQuery;
         this.userDirectory = userDirectory;
         this.staffMapper = staffMapper;
+        this.objectMapper = objectMapper;
     }
 
-    public List<TimelineItem> forOps(String ticketNo) {
+    public TimelinePage forOps(String ticketNo) {
+        return forOps(ticketNo, null, null);
+    }
+
+    /** D6: cursor-paginated timeline, ordered by (at, seq); default 50, max 200 per page. */
+    public TimelinePage forOps(String ticketNo, String cursor, Integer limit) {
         SupportTicketRow ticket = requireTicket(ticketNo);
-        return build(ticket, true);
+        return page(build(ticket, true), cursor, limit);
     }
 
-    public List<TimelineItem> forReader(long userId, String ticketNo) {
+    public TimelinePage forReader(long userId, String ticketNo) {
+        return forReader(userId, ticketNo, null, null);
+    }
+
+    public TimelinePage forReader(long userId, String ticketNo, String cursor, Integer limit) {
         SupportTicketRow ticket = ticketMapper.selectByTicketNo(ticketNo);
         if (ticket == null || ticket.getUserId() != userId) {
             throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
         }
-        return build(ticket, false);
+        return page(build(ticket, false), cursor, limit);
+    }
+
+    /** Applies keyset pagination over the fully ordered entries and returns the page + next cursor. */
+    private TimelinePage page(List<Entry> entries, String rawCursor, Integer rawLimit) {
+        int size = rawLimit == null ? DEFAULT_PAGE_SIZE : rawLimit;
+        if (size < 1 || size > MAX_PAGE_SIZE) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "limit 取值范围 1-" + MAX_PAGE_SIZE);
+        }
+        Cursor cursor = decodeCursor(rawCursor);
+        List<Entry> remaining = new ArrayList<>();
+        for (Entry entry : entries) {
+            if (cursor == null || afterCursor(entry, cursor)) {
+                remaining.add(entry);
+            }
+        }
+        boolean hasMore = remaining.size() > size;
+        List<Entry> pageEntries = hasMore ? remaining.subList(0, size) : remaining;
+        List<TimelineItem> items =
+                pageEntries.stream().map(SupportTimelineService::toItem).toList();
+        String nextCursor = null;
+        if (hasMore && !pageEntries.isEmpty()) {
+            Entry last = pageEntries.get(pageEntries.size() - 1);
+            nextCursor = encodeCursor(last);
+        }
+        return new TimelinePage(items, nextCursor);
+    }
+
+    private static boolean afterCursor(Entry entry, Cursor cursor) {
+        long atMs = entry.at() == null ? Long.MIN_VALUE : entry.at().toEpochMilli();
+        return atMs > cursor.atMs() || (atMs == cursor.atMs() && entry.seq() > cursor.seq());
+    }
+
+    private static String encodeCursor(Entry entry) {
+        long atMs = entry.at() == null ? Long.MIN_VALUE : entry.at().toEpochMilli();
+        String raw = atMs + ":" + entry.seq();
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(raw.getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private Cursor decodeCursor(String rawCursor) {
+        if (rawCursor == null || rawCursor.isBlank()) {
+            return null;
+        }
+        try {
+            String raw = new String(Base64.getUrlDecoder().decode(rawCursor), StandardCharsets.US_ASCII);
+            String[] parts = raw.split(":");
+            if (parts.length != 2) {
+                throw new IllegalArgumentException("cursor shape");
+            }
+            return new Cursor(Long.parseLong(parts[0]), Long.parseLong(parts[1]));
+        } catch (RuntimeException e) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "cursor 无效");
+        }
+    }
+
+    private static TimelineItem toItem(Entry e) {
+        return new TimelineItem(e.at(), e.action(), e.label(), e.actorType(), e.actorName(), e.detail());
+    }
+
+    /** SUP-27 / D6: success is a structured JSON field check, never a substring of the payload. */
+    private boolean isSuccessfulAudit(String afterJson) {
+        if (afterJson == null || afterJson.isBlank()) {
+            return false;
+        }
+        try {
+            JsonNode node = objectMapper.readTree(afterJson);
+            return node != null && "SUCCESS".equals(node.path("result").asText());
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            return false;
+        }
     }
 
     private SupportTicketRow requireTicket(String ticketNo) {
@@ -64,7 +151,7 @@ public class SupportTimelineService {
         return ticket;
     }
 
-    private List<TimelineItem> build(SupportTicketRow ticket, boolean opsView) {
+    private List<Entry> build(SupportTicketRow ticket, boolean opsView) {
         List<Entry> entries = new ArrayList<>();
         long seq = 0;
         entries.add(new Entry(
@@ -109,7 +196,7 @@ public class SupportTimelineService {
         // selectPage is newest-first; reverse so tie-breaking stays chronological.
         for (int i = auditRows.size() - 1; i >= 0; i--) {
             AuditTrailQuery.AuditEntry row = auditRows.get(i);
-            if (row.afterJson() == null || !row.afterJson().contains("SUCCESS")) {
+            if (!isSuccessfulAudit(row.afterJson())) {
                 continue; // failed attempts (e.g. claim conflicts) are not part of the story
             }
             String action = row.action();
@@ -145,9 +232,7 @@ public class SupportTimelineService {
 
         entries.sort(Comparator.comparing(Entry::at, Comparator.nullsLast(Comparator.naturalOrder()))
                 .thenComparingLong(Entry::seq));
-        return entries.stream()
-                .map(e -> new TimelineItem(e.at(), e.action(), e.label(), e.actorType(), e.actorName(), e.detail()))
-                .toList();
+        return entries;
     }
 
     private String operatorName(AuditTrailQuery.AuditEntry row) {
@@ -218,4 +303,9 @@ public class SupportTimelineService {
     /** One timeline entry. Reader views only contain reader-safe labels and generic actor names. */
     public record TimelineItem(
             Instant at, String action, String label, String actorType, String actorName, String detail) {}
+
+    /** One cursor page of timeline entries; {@code nextCursor} is null when there is no more. */
+    public record TimelinePage(List<TimelineItem> items, String nextCursor) {}
+
+    private record Cursor(long atMs, long seq) {}
 }

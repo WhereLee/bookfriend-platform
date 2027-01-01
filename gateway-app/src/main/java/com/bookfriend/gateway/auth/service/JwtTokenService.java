@@ -86,6 +86,15 @@ public class JwtTokenService {
     }
 
     public AuthPrincipal verify(String token) {
+        return verify(token, null);
+    }
+
+    /**
+     * Verifies an access token for a concrete request path. A temporary password issued by ops
+     * ({@code must_change_password=1}) only grants access to the change-password / logout / refresh
+     * endpoints until the reader replaces it (AUTH-NEW-3 / OPS-6 / D5).
+     */
+    public AuthPrincipal verify(String token, String requestPath) {
         try {
             SignedJWT parsed = SignedJWT.parse(token);
             String kid = parsed.getHeader().getKeyID();
@@ -114,12 +123,30 @@ public class JwtTokenService {
             if (tokenVersion != user.getTokenVersion()) {
                 throw new ApiException(ErrorCode.TOKEN_REVOKED, "访问令牌已失效，请重新登录");
             }
+            if (user.isMustChangePassword()) {
+                if (user.getPwdExpiresAt() != null && user.getPwdExpiresAt().isBefore(clock.instant())) {
+                    throw new ApiException(ErrorCode.TOKEN_REVOKED, "临时密码已过期，请联系运营重新重置");
+                }
+                if (!allowedWhilePasswordChange(requestPath)) {
+                    throw new ApiException(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码");
+                }
+            }
             return new AuthPrincipal(userId, user.getEmail(), user.getRole(), AuthPrincipal.TOKEN_TYPE_JWT, null);
         } catch (ApiException e) {
             throw e;
         } catch (JwtException | java.text.ParseException | IllegalArgumentException e) {
             throw new ApiException(ErrorCode.TOKEN_INVALID, "访问令牌无效或已过期");
         }
+    }
+
+    private static boolean allowedWhilePasswordChange(String requestPath) {
+        if (requestPath == null) {
+            return true;
+        }
+        return requestPath.equals("/api/me/password")
+                || requestPath.equals("/api/me")
+                || requestPath.equals("/api/auth/logout")
+                || requestPath.equals("/api/auth/refresh");
     }
 
     public long accessTtlSeconds() {

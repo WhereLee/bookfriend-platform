@@ -47,9 +47,12 @@ public class ReaderTicketController {
 
     @GetMapping("/{ticketNo}/timeline")
     @Operation(summary = "读者可见的处理时间线（提交/补充/工作人员回复/结论/结案/评价；不暴露内部派发与分诊）")
-    public java.util.List<SupportTimelineService.TimelineItem> timeline(
-            @AuthenticationPrincipal AuthPrincipal principal, @PathVariable String ticketNo) {
-        return timelineService.forReader(principal.userId(), ticketNo);
+    public SupportTimelineService.TimelinePage timeline(
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable String ticketNo,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(required = false) Integer limit) {
+        return timelineService.forReader(principal.userId(), ticketNo, cursor, limit);
     }
 
     @PostMapping

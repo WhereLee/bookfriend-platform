@@ -79,7 +79,7 @@ public class AuthService {
                 StructuredArguments.kv("userId", user.getId()),
                 StructuredArguments.kv("email", LogMasking.maskEmail(email)));
         IssuedTokens tokens = refreshTokenService.startFamily(user);
-        return new SessionResult(user.getId(), user.getEmail(), user.getRole(), tokens);
+        return new SessionResult(user.getId(), user.getEmail(), user.getRole(), tokens, user.isMustChangePassword());
     }
 
     /** Password login without device metadata (kept for internal callers/tests). */
@@ -104,6 +104,17 @@ public class AuthService {
                     StructuredArguments.kv("reason", "bad_credentials"));
             throw new ApiException(ErrorCode.INVALID_CREDENTIALS);
         }
+        if (user.isMustChangePassword()
+                && user.getPwdExpiresAt() != null
+                && user.getPwdExpiresAt().isBefore(clock.instant())) {
+            log.warn(
+                    "user login failed",
+                    StructuredArguments.kv("event", "user_login_failed"),
+                    StructuredArguments.kv("outcome", "rejected"),
+                    StructuredArguments.kv("userId", user.getId()),
+                    StructuredArguments.kv("reason", "temporary_password_expired"));
+            throw new ApiException(ErrorCode.INVALID_CREDENTIALS, "临时密码已过期，请联系运营重新重置");
+        }
         if (!STATUS_ACTIVE.equals(user.getStatus())) {
             log.warn(
                     "user login failed",
@@ -120,7 +131,7 @@ public class AuthService {
                 StructuredArguments.kv("userId", user.getId()),
                 StructuredArguments.kv("email", LogMasking.maskEmail(email)));
         IssuedTokens tokens = refreshTokenService.startFamily(user, clientName, userAgent);
-        return new SessionResult(user.getId(), user.getEmail(), user.getRole(), tokens);
+        return new SessionResult(user.getId(), user.getEmail(), user.getRole(), tokens, user.isMustChangePassword());
     }
 
     /**

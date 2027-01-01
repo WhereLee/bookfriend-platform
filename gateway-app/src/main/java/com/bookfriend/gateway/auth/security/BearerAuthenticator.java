@@ -24,12 +24,16 @@ public class BearerAuthenticator {
     }
 
     public AuthPrincipal authenticate(String token, boolean allowServiceToken) {
+        return authenticate(token, allowServiceToken, null);
+    }
+
+    public AuthPrincipal authenticate(String token, boolean allowServiceToken, String requestPath) {
         if (token.startsWith(serviceTokenPrefix)) {
             if (!allowServiceToken) {
                 throw new ApiException(ErrorCode.TOKEN_INVALID, "该接口仅接受访问令牌");
             }
             return serviceTokenService.authenticate(token);
         }
-        return jwtTokenService.verify(token);
+        return jwtTokenService.verify(token, requestPath);
     }
 }

@@ -75,7 +75,7 @@ public class BearerTokenAuthFilter extends OncePerRequestFilter {
             return;
         }
         try {
-            AuthPrincipal principal = authenticator.authenticate(token, allowServiceToken);
+            AuthPrincipal principal = authenticator.authenticate(token, allowServiceToken, request.getRequestURI());
             SecurityContextHolder.getContext().setAuthentication(new AuthPrincipalAuthenticationToken(principal));
             filterChain.doFilter(request, response);
         } catch (ApiException e) {

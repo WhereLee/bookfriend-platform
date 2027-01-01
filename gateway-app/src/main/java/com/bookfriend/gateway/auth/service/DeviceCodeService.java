@@ -163,7 +163,8 @@ public class DeviceCodeService {
                         StructuredArguments.kv("event", "device_token_issued"),
                         StructuredArguments.kv("outcome", "ok"),
                         StructuredArguments.kv("userId", user.getId()));
-                return new SessionResult(user.getId(), user.getEmail(), user.getRole(), tokens);
+                return new SessionResult(
+                        user.getId(), user.getEmail(), user.getRole(), tokens, user.isMustChangePassword());
             }
             case "EXPIRED" -> throw new ApiException(ErrorCode.DEVICE_CODE_EXPIRED);
             default -> throw new ApiException(ErrorCode.DEVICE_CODE_INVALID, "设备码已使用");

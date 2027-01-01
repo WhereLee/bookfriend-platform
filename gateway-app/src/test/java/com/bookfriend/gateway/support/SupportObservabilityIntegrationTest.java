@@ -141,7 +141,7 @@ class SupportObservabilityIntegrationTest {
         HttpResponse<String> opsTimeline =
                 get(port, "/api/ops/tickets/" + ticketNo + "/timeline", ops.accessToken(), null);
         assertThat(opsTimeline.statusCode()).isEqualTo(200);
-        JsonNode opsItems = json(opsTimeline.body());
+        JsonNode opsItems = json(opsTimeline.body()).get("items");
         List<String> opsActions = new ArrayList<>();
         for (JsonNode item : opsItems) {
             opsActions.add(item.get("action").asText());
@@ -160,7 +160,7 @@ class SupportObservabilityIntegrationTest {
         HttpResponse<String> readerTimeline =
                 get(port, "/api/me/tickets/" + ticketNo + "/timeline", reader.accessToken(), null);
         assertThat(readerTimeline.statusCode()).isEqualTo(200);
-        JsonNode readerItems = json(readerTimeline.body());
+        JsonNode readerItems = json(readerTimeline.body()).get("items");
         List<String> readerActions = new ArrayList<>();
         for (JsonNode item : readerItems) {
             readerActions.add(item.get("action").asText());
@@ -186,6 +186,45 @@ class SupportObservabilityIntegrationTest {
                     .doesNotContain(ops.email())
                     .doesNotContain(opsId);
         }
+
+        // D6: cursor pagination — page size is honoured, nextCursor walks the rest without gaps
+        // or duplicates, and an invalid cursor is rejected.
+        HttpResponse<String> firstPage =
+                get(port, "/api/me/tickets/" + ticketNo + "/timeline?limit=2", reader.accessToken(), null);
+        assertThat(firstPage.statusCode()).isEqualTo(200);
+        JsonNode firstPageJson = json(firstPage.body());
+        assertThat(firstPageJson.get("items")).hasSize(2);
+        assertThat(firstPageJson.get("nextCursor").isNull()).isFalse();
+        List<String> walked = new ArrayList<>();
+        JsonNode pageNode = firstPageJson;
+        while (pageNode != null) {
+            for (JsonNode item : pageNode.get("items")) {
+                walked.add(item.get("action").asText() + "@" + item.get("at").asText());
+            }
+            String next = pageNode.get("nextCursor").isNull()
+                    ? null
+                    : pageNode.get("nextCursor").asText();
+            pageNode = next == null
+                    ? null
+                    : json(get(
+                                    port,
+                                    "/api/me/tickets/" + ticketNo + "/timeline?limit=2&cursor="
+                                            + java.net.URLEncoder.encode(next, java.nio.charset.StandardCharsets.UTF_8),
+                                    reader.accessToken(),
+                                    null)
+                            .body());
+        }
+        assertThat(walked).hasSize(readerItems.size()).doesNotHaveDuplicates();
+        assertThat(get(
+                                port,
+                                "/api/me/tickets/" + ticketNo + "/timeline?cursor=not-a-cursor",
+                                reader.accessToken(),
+                                null)
+                        .statusCode())
+                .isEqualTo(400);
+        assertThat(get(port, "/api/me/tickets/" + ticketNo + "/timeline?limit=500", reader.accessToken(), null)
+                        .statusCode())
+                .isEqualTo(400);
 
         // Scope guards: only the owner reads the reader timeline; ops endpoints require OPS.
         assertThat(get(port, "/api/me/tickets/" + ticketNo + "/timeline", other.accessToken(), null)

@@ -17,6 +17,7 @@ public enum ErrorCode {
     DEVICE_CODE_INVALID(HttpStatus.BAD_REQUEST, "设备码或配对码无效", false, "invalid_request_error"),
     DEVICE_CODE_EXPIRED(HttpStatus.BAD_REQUEST, "设备码已过期，请重新发起配对", false, "invalid_request_error"),
     FORBIDDEN(HttpStatus.FORBIDDEN, "没有权限执行该操作", false, "permission_error"),
+    PASSWORD_CHANGE_REQUIRED(HttpStatus.FORBIDDEN, "请先修改初始密码", false, "permission_error"),
     NOT_FOUND(HttpStatus.NOT_FOUND, "资源不存在", false, "invalid_request_error"),
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "请求方法不支持", false, "invalid_request_error"),
     CONFLICT(HttpStatus.CONFLICT, "资源状态冲突", false, "invalid_request_error"),
