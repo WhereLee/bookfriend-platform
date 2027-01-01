@@ -16,6 +16,7 @@ public class PlanRow {
     private int tpmLimit;
     private String allowedModelsJson;
     private String status;
+    private int version;
     private Instant createdAt;
 
     public Long getId() {
@@ -112,5 +113,13 @@ public class PlanRow {
 
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public int getVersion() {
+        return version;
+    }
+
+    public void setVersion(int version) {
+        this.version = version;
     }
 }

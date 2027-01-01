@@ -48,6 +48,12 @@
       AND e.created_at &lt; #{to}
   </select>
 
+  <select id="sumAdjustmentsSince" resultType="long">
+    SELECT COALESCE(SUM(amount_micros), 0)
+    FROM ledger_entries
+    WHERE entry_type = 'ADJUST' AND amount_micros &gt; 0 AND created_at &gt;= #{from}
+  </select>
+
   <select id="countUserEntries" resultType="long">
     SELECT COUNT(*)
     FROM ledger_entries e

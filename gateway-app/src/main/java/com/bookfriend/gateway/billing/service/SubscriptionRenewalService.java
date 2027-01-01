@@ -455,7 +455,12 @@ public class SubscriptionRenewalService {
             if (sub == null || !STATUS_ACTIVE.equals(sub.getStatus())) {
                 return;
             }
-            subscriptionMapper.markRenewalFailure(decision.subscriptionId(), decision.graceUntil(), now);
+            int marked = subscriptionMapper.markRenewalFailure(
+                    decision.subscriptionId(), decision.graceUntil(), now, now.minusSeconds(60));
+            if (marked != 1) {
+                // PAY-14: another instance already recorded this failed attempt; do not double count.
+                return;
+            }
             int failures = sub.getRenewalFailures() + 1;
             notificationService.renewalFailed(
                     decision.subscriptionId(),

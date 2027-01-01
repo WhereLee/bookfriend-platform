@@ -1,6 +1,8 @@
 package com.bookfriend.gateway.payment.job;
 
+import com.bookfriend.gateway.jobs.JobLock;
 import com.bookfriend.gateway.payment.service.PaymentMaintenanceService;
+import java.time.Duration;
 import net.logstash.logback.argument.StructuredArguments;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,13 +22,26 @@ public class PaymentCloseJob {
     private static final Logger log = LoggerFactory.getLogger(PaymentCloseJob.class);
 
     private final PaymentMaintenanceService maintenanceService;
+    private final JobLock jobLock;
 
-    public PaymentCloseJob(PaymentMaintenanceService maintenanceService) {
+    public PaymentCloseJob(PaymentMaintenanceService maintenanceService, JobLock jobLock) {
         this.maintenanceService = maintenanceService;
+        this.jobLock = jobLock;
     }
 
     @Scheduled(fixedDelayString = "${bf.gateway.jobs.payment-close-interval-ms:60000}")
     public void run() {
+        if (!jobLock.tryLock("payment_close", Duration.ofSeconds(120))) {
+            return;
+        }
+        try {
+            runLocked();
+        } finally {
+            jobLock.unlock("payment_close");
+        }
+    }
+
+    private void runLocked() {
         try {
             int processed = maintenanceService.runClose();
             if (processed > 0) {

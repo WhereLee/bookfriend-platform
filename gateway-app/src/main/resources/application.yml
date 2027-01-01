@@ -28,8 +28,8 @@ spring:
     timeout-per-shutdown-phase: 30s
   datasource:
     url: ${GATEWAY_DB_URL:jdbc:mysql://127.0.0.1:3306/bookfriend_gateway?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8&rewriteBatchedStatements=true}
-    username: ${GATEWAY_DB_USER:root}
-    password: ${GATEWAY_DB_PASSWORD:root}
+    username: ${GATEWAY_DB_USER:gateway_app}
+    password: ${GATEWAY_DB_PASSWORD:GatewayDev_2026}
     driver-class-name: com.mysql.cj.jdbc.Driver
     hikari:
       pool-name: gateway-hikari
@@ -129,6 +129,7 @@ bf:
       max-adjustment-micros: ${GATEWAY_OPS_MAX_ADJUSTMENT_MICROS:100000000}
       max-price-micros-per-million: ${GATEWAY_OPS_MAX_PRICE_MICROS_PER_MILLION:1000000000000}
       upstream-allowed-hosts: ${GATEWAY_UPSTREAM_ALLOWED_HOSTS:127.0.0.1,localhost}
+      daily-adjustment-limit-micros: ${GATEWAY_OPS_DAILY_ADJUSTMENT_LIMIT_MICROS:1000000000}
     log:
       slow-sql-ms: 200
     stream:

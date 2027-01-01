@@ -9,6 +9,7 @@ import com.bookfriend.gateway.billing.model.SubscriptionRow;
 import com.bookfriend.gateway.common.api.ErrorAction;
 import com.bookfriend.gateway.common.api.ErrorActionProvider;
 import com.bookfriend.gateway.common.security.AuthPrincipal;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.security.core.Authentication;
@@ -25,12 +26,17 @@ public class ErrorActionService implements ErrorActionProvider {
     private final PlanMapper planMapper;
     private final CreditPackMapper creditPackMapper;
     private final SubscriptionMapper subscriptionMapper;
+    private final Clock clock;
 
     public ErrorActionService(
-            PlanMapper planMapper, CreditPackMapper creditPackMapper, SubscriptionMapper subscriptionMapper) {
+            PlanMapper planMapper,
+            CreditPackMapper creditPackMapper,
+            SubscriptionMapper subscriptionMapper,
+            Clock clock) {
         this.planMapper = planMapper;
         this.creditPackMapper = creditPackMapper;
         this.subscriptionMapper = subscriptionMapper;
+        this.clock = clock;
     }
 
     /** Same as {@link #insufficientBalanceActions(long)} for the authenticated caller, or empty. */
@@ -52,7 +58,7 @@ public class ErrorActionService implements ErrorActionProvider {
         if (!packCodes.isEmpty()) {
             actions.add(ErrorAction.topUp(packCodes));
         }
-        SubscriptionRow active = subscriptionMapper.selectActiveByUserId(userId);
+        SubscriptionRow active = subscriptionMapper.selectActiveByUserId(userId, clock.instant());
         String currentPlanCode = null;
         if (active != null) {
             PlanRow current = planMapper.selectById(active.getPlanId());

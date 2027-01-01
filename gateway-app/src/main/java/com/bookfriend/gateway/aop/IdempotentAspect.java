@@ -79,6 +79,7 @@ public class IdempotentAspect {
         Reservation reservation =
                 requiresNew.execute(status -> reserveOrLoad(userId, scope, keyHash, requestHash, expiresAt, now));
         if (reservation.replay()) {
+            IdempotentContext.markReplayed();
             return replay(reservation.responseJson(), signature.getReturnType());
         }
         try {

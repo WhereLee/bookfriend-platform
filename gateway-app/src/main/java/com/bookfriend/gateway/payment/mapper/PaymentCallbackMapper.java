@@ -21,4 +21,12 @@ public interface PaymentCallbackMapper {
             @Param("processedAt") Instant processedAt);
 
     PaymentCallbackRow selectByNotifyId(@Param("channel") String channel, @Param("notifyId") String notifyId);
+
+    /** PAY-10: promotes an earlier rejected row to PROCESSED when a verified callback arrives. */
+    int promoteRejected(
+            @Param("channel") String channel,
+            @Param("notifyId") String notifyId,
+            @Param("payloadHash") String payloadHash,
+            @Param("payloadJson") String payloadJson,
+            @Param("processedAt") Instant processedAt);
 }

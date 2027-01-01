@@ -1,6 +1,7 @@
 package com.bookfriend.gateway.jobs;
 
 import com.bookfriend.gateway.billing.service.SubscriptionRenewalService;
+import java.time.Duration;
 import net.logstash.logback.argument.StructuredArguments;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,13 +21,26 @@ public class SubscriptionRenewalJob {
     private static final Logger log = LoggerFactory.getLogger(SubscriptionRenewalJob.class);
 
     private final SubscriptionRenewalService renewalService;
+    private final JobLock jobLock;
 
-    public SubscriptionRenewalJob(SubscriptionRenewalService renewalService) {
+    public SubscriptionRenewalJob(SubscriptionRenewalService renewalService, JobLock jobLock) {
         this.renewalService = renewalService;
+        this.jobLock = jobLock;
     }
 
     @Scheduled(fixedDelayString = "${bf.gateway.jobs.subscription-renewal-interval-ms:300000}")
     public void run() {
+        if (!jobLock.tryLock("subscription_renewal", Duration.ofSeconds(600))) {
+            return;
+        }
+        try {
+            runLocked();
+        } finally {
+            jobLock.unlock("subscription_renewal");
+        }
+    }
+
+    private void runLocked() {
         try {
             int reminders = renewalService.sendUpcomingReminders();
             int processed = renewalService.processDue();

@@ -1,0 +1,23 @@
+spring:
+  config:
+    activate:
+      on-profile: prod
+bf:
+  gateway:
+    env: prod
+    openapi:
+      public-docs: false
+    actuator:
+      public-metrics: false
+    dev-seed:
+      enabled: false
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus

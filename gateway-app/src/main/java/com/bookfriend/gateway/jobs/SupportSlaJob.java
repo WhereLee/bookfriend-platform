@@ -1,6 +1,7 @@
 package com.bookfriend.gateway.jobs;
 
 import com.bookfriend.gateway.support.service.SupportSlaService;
+import java.time.Duration;
 import net.logstash.logback.argument.StructuredArguments;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,13 +21,26 @@ public class SupportSlaJob {
     private static final Logger log = LoggerFactory.getLogger(SupportSlaJob.class);
 
     private final SupportSlaService slaService;
+    private final JobLock jobLock;
 
-    public SupportSlaJob(SupportSlaService slaService) {
+    public SupportSlaJob(SupportSlaService slaService, JobLock jobLock) {
         this.slaService = slaService;
+        this.jobLock = jobLock;
     }
 
     @Scheduled(fixedDelayString = "${bf.gateway.jobs.support-sla-interval-ms:60000}")
     public void run() {
+        if (!jobLock.tryLock("support_sla", Duration.ofSeconds(120))) {
+            return;
+        }
+        try {
+            runLocked();
+        } finally {
+            jobLock.unlock("support_sla");
+        }
+    }
+
+    private void runLocked() {
         try {
             SupportSlaService.ScanResult result = slaService.scan();
             int autoClosed = slaService.autoCloseResolved();

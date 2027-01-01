@@ -141,6 +141,10 @@ public class GatewayProperties {
         /** Host allowlist for upstream channel base URLs; exact hosts or {@code *.suffix} wildcards. */
         private List<String> upstreamAllowedHosts = new ArrayList<>(List.of("127.0.0.1", "localhost"));
 
+        /** OPS-5: cumulative absolute adjustment volume allowed per business day across all operators. */
+        @Min(1)
+        private long dailyAdjustmentLimitMicros = 1_000_000_000L;
+
         public long getMaxAdjustmentMicros() {
             return maxAdjustmentMicros;
         }
@@ -155,6 +159,14 @@ public class GatewayProperties {
 
         public void setMaxPriceMicrosPerMillion(long maxPriceMicrosPerMillion) {
             this.maxPriceMicrosPerMillion = maxPriceMicrosPerMillion;
+        }
+
+        public long getDailyAdjustmentLimitMicros() {
+            return dailyAdjustmentLimitMicros;
+        }
+
+        public void setDailyAdjustmentLimitMicros(long dailyAdjustmentLimitMicros) {
+            this.dailyAdjustmentLimitMicros = dailyAdjustmentLimitMicros;
         }
 
         public List<String> getUpstreamAllowedHosts() {

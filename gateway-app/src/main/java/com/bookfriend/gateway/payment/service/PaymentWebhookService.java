@@ -15,6 +15,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.HexFormat;
 import java.util.Map;
+import java.util.Set;
 import net.logstash.logback.argument.StructuredArguments;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,6 +40,8 @@ public class PaymentWebhookService {
     private static final String RESULT_REJECTED_SIGNATURE = "REJECTED_SIGNATURE";
     private static final int FIELD_MAX = 64;
     private static final int PAYLOAD_MAX_CHARS = 8192;
+    private static final Set<String> UNVERIFIED_EVENT_TYPES =
+            Set.of("TRADE_PAID", "TRADE_CLOSED", "REFUND_SUCCESS", "REFUND_FAILED");
 
     private final PaymentChannelRegistry channelRegistry;
     private final PaymentFulfillmentService fulfillmentService;
@@ -153,10 +156,10 @@ public class PaymentWebhookService {
         if (notifyId.isBlank()) {
             notifyId = "invalid_" + payloadHash.substring(0, 24);
         }
-        String eventType = cap(node == null ? "UNKNOWN" : node.path("eventType").asText("UNKNOWN"), FIELD_MAX);
-        if (eventType.isBlank()) {
-            eventType = "UNKNOWN";
-        }
+        // PAY-NEW-1: the event type of an unverified body is only kept when it is a known constant;
+        // anything else collapses to UNKNOWN so an anonymous caller cannot write arbitrary values.
+        String rawEventType = node == null ? "" : node.path("eventType").asText("");
+        String eventType = UNVERIFIED_EVENT_TYPES.contains(rawEventType) ? rawEventType : "UNKNOWN";
         String tradeNo = cap(node == null ? "" : node.path("tradeNo").asText(""), FIELD_MAX);
         // Oversized unverified payloads are not retained: the payload hash is the audit anchor and
         // without this cap an unauthenticated caller could push unbounded JSON into one column.

@@ -176,8 +176,16 @@ public class ChatOrchestrator {
                     StructuredArguments.kv("promptEstimate", promptEstimate),
                     StructuredArguments.kv("holdMicros", holdMicros.amount()),
                     StructuredArguments.kv("priceRuleId", price.priceRuleId()));
-            actualTokens =
-                    runUpstream(requestId, principal, request, spec, price, promptEstimate, response, startedNanos);
+            actualTokens = runUpstream(
+                    requestId,
+                    principal,
+                    request,
+                    spec,
+                    price,
+                    promptEstimate,
+                    response,
+                    startedNanos,
+                    catalog.channelsForModel(request.model()));
         } finally {
             admissionGate.release(lease, actualTokens);
         }
@@ -191,9 +199,10 @@ public class ChatOrchestrator {
             PriceSnapshot price,
             long promptEstimate,
             HttpServletResponse response,
-            long startedNanos)
+            long startedNanos,
+            List<ChannelBinding> candidates)
             throws IOException {
-        List<ChannelBinding> ordered = router.order(catalog.channelsForModel(request.model()));
+        List<ChannelBinding> ordered = router.order(candidates);
         if (ordered.isEmpty()) {
             // All channels were removed between admission and dispatch: release the hold and fail
             // cleanly instead of ArithmeticException (modulo by zero) leaving the request stuck.
@@ -402,6 +411,7 @@ public class ChatOrchestrator {
         Micros cost = CostCalculator.cost(
                 usage.promptTokens(), usage.completionTokens(), price.inputUnitPrice(), price.outputUnitPrice());
         int totalMs = elapsedMs(startedNanos);
+        Integer tokensUsed = tokenTotal(usage.promptTokens(), usage.completionTokens());
         boolean charged = settleWithGuard(
                 requestId,
                 principal.userId(),
@@ -430,7 +440,7 @@ public class ChatOrchestrator {
                 StructuredArguments.kv("usageSource", usage.usageSource()),
                 StructuredArguments.kv("costMicros", cost.amount()),
                 StructuredArguments.kv("totalMs", totalMs));
-        return (int) (usage.promptTokens() + usage.completionTokens());
+        return tokensUsed;
     }
 
     private Integer relayStream(
@@ -546,9 +556,11 @@ public class ChatOrchestrator {
                         usage.completionTokens(),
                         price.inputUnitPrice(),
                         price.outputUnitPrice());
+                // MONEY-12: record the TPM-return count before settlement so a failed settlement still
+                // returns the real token usage instead of null (which refunds the full reservation).
+                actualTokens = tokenTotal(usage.promptTokens(), usage.completionTokens());
                 boolean charged = settleWithGuard(
                         requestId, principal.userId(), usage, cost, terminalStatus, failureCode, 200, ttftMs, totalMs);
-                actualTokens = (int) (usage.promptTokens() + usage.completionTokens());
                 if (ChatRequestRecorder.STATUS_COMPLETED.equals(terminalStatus)) {
                     metrics.requestCompleted(request.model(), terminalStatus, charged ? null : "SETTLE_FAILED");
                     log.info(
@@ -608,6 +620,12 @@ public class ChatOrchestrator {
         } finally {
             metrics.streamFinished(channel.getId());
         }
+    }
+
+    /** MONEY-12: overflows clamp to {@link Integer#MAX_VALUE} instead of wrapping negative. */
+    private static int tokenTotal(long promptTokens, long completionTokens) {
+        long total = Math.max(0L, promptTokens) + Math.max(0L, completionTokens);
+        return (int) Math.min(Integer.MAX_VALUE, total);
     }
 
     private boolean settleWithGuard(

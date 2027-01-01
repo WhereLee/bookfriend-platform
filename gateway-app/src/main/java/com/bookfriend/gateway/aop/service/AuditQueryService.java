@@ -1,5 +1,6 @@
 package com.bookfriend.gateway.aop.service;
 
+import com.bookfriend.gateway.aop.AuditJsonMasker;
 import com.bookfriend.gateway.aop.AuditMapper;
 import com.bookfriend.gateway.aop.model.AuditLogRow;
 import com.bookfriend.gateway.common.api.ApiException;
@@ -41,8 +42,8 @@ public class AuditQueryService {
                         row.getAction(),
                         row.getTargetType(),
                         row.getTargetId(),
-                        row.getBeforeJson(),
-                        row.getAfterJson(),
+                        AuditJsonMasker.mask(row.getBeforeJson()),
+                        AuditJsonMasker.mask(row.getAfterJson()),
                         row.getTraceId(),
                         row.getCreatedAt()))
                 .toList();

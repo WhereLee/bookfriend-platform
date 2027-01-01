@@ -463,6 +463,22 @@ class OpsManagementIntegrationTest {
         assertThat(jdbc.queryForObject(
                         "SELECT COUNT(*) FROM ledger_entries WHERE entry_group = ?", Integer.class, group))
                 .isEqualTo(2);
+        // OPS-4: the replay is audited as REPLAYED, never as a second SUCCESS.
+        assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM audit_logs WHERE action = 'WALLET_ADJUST' AND target_id = ? "
+                                + "AND CAST(after_json AS CHAR) LIKE '%REPLAYED%'",
+                        Integer.class, Long.toString(reader.userId())))
+                .isEqualTo(1);
+
+        // OPS-5: an operator cannot adjust their own wallet.
+        HttpResponse<String> self = postJson(
+                port,
+                "/api/ops/wallet-adjustments",
+                ops.token(),
+                "{\"userId\":" + ops.userId() + ",\"bucket\":\"PACK\",\"amountMicros\":1000,\"reason\":\"给自己加款\"}",
+                Map.of("Idempotency-Key", "adj-self-" + unique()));
+        assertThat(self.statusCode()).isEqualTo(409);
+        assertThat(json(self.body()).get("error").get("code").asText()).isEqualTo("SELF_ADJUSTMENT_FORBIDDEN");
 
         // OPS-4: reusing the same Idempotency-Key for a different payload is rejected.
         HttpResponse<String> reusedKey = postJson(

@@ -86,7 +86,7 @@ public class ReaderSubscriptionService {
     }
 
     public SubscriptionView view(long userId) {
-        SubscriptionRow active = subscriptionMapper.selectActiveByUserId(userId);
+        SubscriptionRow active = subscriptionMapper.selectActiveByUserId(userId, clock.instant());
         SubscriptionRow sub = active != null ? active : subscriptionMapper.selectLatestByUserId(userId);
         if (sub == null) {
             return new SubscriptionView(
@@ -151,7 +151,7 @@ public class ReaderSubscriptionService {
 
     public SubscriptionView cancelRenewal(long userId) {
         Instant now = clock.instant();
-        SubscriptionRow sub = subscriptionMapper.selectActiveByUserId(userId);
+        SubscriptionRow sub = subscriptionMapper.selectActiveByUserIdForLifecycle(userId);
         if (sub == null) {
             throw new ApiException(ErrorCode.NOT_FOUND, "暂无生效中的订阅");
         }

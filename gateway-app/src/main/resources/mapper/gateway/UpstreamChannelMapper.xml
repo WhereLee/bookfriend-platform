@@ -13,12 +13,13 @@
     <result property="weight" column="weight"/>
     <result property="maxConcurrency" column="max_concurrency"/>
     <result property="status" column="status"/>
+    <result property="version" column="version"/>
     <result property="createdAt" column="created_at"/>
   </resultMap>
 
   <sql id="channelColumns">
     id, provider, base_url, api_key_ciphertext, api_key_kid, api_key_last4, models_json, weight,
-    max_concurrency, status, created_at
+    max_concurrency, status, created_at, version
   </sql>
 
   <select id="selectActive" resultMap="UpstreamChannelRowMap">
@@ -58,8 +59,9 @@
         models_json = #{modelsJson},
         weight = #{weight},
         max_concurrency = #{maxConcurrency},
-        status = #{status}
-    WHERE id = #{id}
+        status = #{status},
+        version = version + 1
+    WHERE id = #{id} AND version = #{version}
   </update>
 
 </mapper>

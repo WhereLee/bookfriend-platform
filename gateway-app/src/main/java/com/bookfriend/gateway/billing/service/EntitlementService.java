@@ -6,6 +6,7 @@ import com.bookfriend.gateway.billing.model.PlanRow;
 import com.bookfriend.gateway.billing.model.SubscriptionRow;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Clock;
 import org.springframework.stereotype.Service;
 
 /** Resolves a reader's active plan and the entitlement derived from it (limits, allowed models). */
@@ -17,16 +18,19 @@ public class EntitlementService {
     private final SubscriptionMapper subscriptionMapper;
     private final PlanMapper planMapper;
     private final ObjectMapper objectMapper;
+    private final Clock clock;
 
-    public EntitlementService(SubscriptionMapper subscriptionMapper, PlanMapper planMapper, ObjectMapper objectMapper) {
+    public EntitlementService(
+            SubscriptionMapper subscriptionMapper, PlanMapper planMapper, ObjectMapper objectMapper, Clock clock) {
         this.subscriptionMapper = subscriptionMapper;
         this.planMapper = planMapper;
         this.objectMapper = objectMapper;
+        this.clock = clock;
     }
 
     /** Returns the active plan of the reader, or {@code null} when there is no active subscription. */
     public PlanRow findActivePlan(long userId) {
-        SubscriptionRow subscription = subscriptionMapper.selectActiveByUserId(userId);
+        SubscriptionRow subscription = subscriptionMapper.selectActiveByUserId(userId, clock.instant());
         if (subscription == null) {
             return null;
         }

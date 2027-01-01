@@ -71,6 +71,10 @@ public class SupportStaffService {
         if (cap < 1 || cap > MAX_MAX_OPEN) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "最大同时处理数需为 1–200");
         }
+        if (userId == operatorId && cap > DEFAULT_MAX_OPEN) {
+            // SUP-2: an operator may not raise their own capacity above the default roster ceiling.
+            throw new ApiException(ErrorCode.FORBIDDEN, "不能将自己的同时处理上限设得超过 " + DEFAULT_MAX_OPEN);
+        }
         boolean duty = onDuty == null || onDuty;
         Instant now = clock.instant();
         SupportStaffRow row = new SupportStaffRow();

@@ -157,7 +157,8 @@ public class OpsCatalogService {
         validatePlan(row);
         int updated = planMapper.update(row);
         if (updated != 1) {
-            throw new IllegalStateException("plan update affected " + updated);
+            // OPS-8: version mismatch means another operator edited the plan concurrently.
+            throw new ApiException(ErrorCode.VERSION_CONFLICT);
         }
         log.info(
                 "plan updated",
@@ -229,7 +230,7 @@ public class OpsCatalogService {
         validatePack(row);
         int updated = creditPackMapper.update(row);
         if (updated != 1) {
-            throw new IllegalStateException("credit pack update affected " + updated);
+            throw new ApiException(ErrorCode.VERSION_CONFLICT);
         }
         log.info(
                 "credit pack updated",

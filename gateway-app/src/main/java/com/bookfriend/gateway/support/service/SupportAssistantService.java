@@ -98,6 +98,9 @@ public class SupportAssistantService {
         if (ticket == null) {
             throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
         }
+        if (ticket.getAssignedOpsId() != null && ticket.getAssignedOpsId().longValue() != operatorId) {
+            throw new ApiException(ErrorCode.CONFLICT, "该工单已由其他工作人员受理，不能代为操作");
+        }
         if (SupportTicketService.STATUS_CLOSED.equals(ticket.getStatus())) {
             throw new ApiException(ErrorCode.CONFLICT, "工单已结案，无需再生成助手建议");
         }

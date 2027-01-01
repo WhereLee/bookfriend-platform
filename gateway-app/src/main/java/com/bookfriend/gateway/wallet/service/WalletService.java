@@ -135,6 +135,9 @@ public class WalletService {
         requireActiveTransaction();
         long started = System.nanoTime();
         Instant now = clock.instant();
+        // MONEY-9: uniform lock order across hold()/settle()/release()/expiry: wallet row first,
+        // then the hold row, so concurrent settlement and sweeping cannot deadlock.
+        walletMapper.selectForUpdate(userId);
         HoldRow hold = holdMapper.selectByRequestId(requestId);
         if (hold == null) {
             throw new SettleInvariantViolationException(requestId, userId, "hold row missing");
@@ -218,6 +221,7 @@ public class WalletService {
     public boolean release(long userId, String requestId) {
         requireActiveTransaction();
         Instant now = clock.instant();
+        walletMapper.selectForUpdate(userId);
         HoldRow hold = holdMapper.selectByRequestId(requestId);
         if (hold == null) {
             return false;
@@ -252,6 +256,7 @@ public class WalletService {
         List<HoldRow> overdue = holdMapper.selectExpiredForUpdate(now, batchSize);
         List<ExpiredHold> expired = new ArrayList<>();
         for (HoldRow hold : overdue) {
+            walletMapper.selectForUpdate(hold.getUserId());
             int marked = holdMapper.markExpired(hold.getRequestId(), now);
             if (marked == 0) {
                 continue;
@@ -262,6 +267,11 @@ public class WalletService {
             expired.add(new ExpiredHold(hold.getRequestId(), hold.getUserId(), releasedMicros));
         }
         return expired;
+    }
+
+    /** OPS-5: absolute adjustment volume booked in the wallet ledger since {@code from}. */
+    public long adjustmentsSince(Instant from) {
+        return ledgerMapper.sumAdjustmentsSince(from);
     }
 
     /** Overdue-hold candidates for the sweeper (read-only; each hold is claimed separately). */
@@ -281,6 +291,7 @@ public class WalletService {
         if (hold == null || !"HELD".equals(hold.getStatus())) {
             return null;
         }
+        walletMapper.selectForUpdate(hold.getUserId());
         if (holdMapper.markExpired(requestId, now) == 0) {
             return null;
         }

@@ -1,6 +1,7 @@
 package com.bookfriend.gateway.jobs;
 
 import com.bookfriend.gateway.gateway.service.HoldSweeper;
+import java.time.Duration;
 import net.logstash.logback.argument.StructuredArguments;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,13 +21,26 @@ public class HoldSweepJob {
     private static final Logger log = LoggerFactory.getLogger(HoldSweepJob.class);
 
     private final HoldSweeper holdSweeper;
+    private final JobLock jobLock;
 
-    public HoldSweepJob(HoldSweeper holdSweeper) {
+    public HoldSweepJob(HoldSweeper holdSweeper, JobLock jobLock) {
         this.holdSweeper = holdSweeper;
+        this.jobLock = jobLock;
     }
 
     @Scheduled(fixedDelayString = "${bf.gateway.jobs.hold-sweep-interval-ms:30000}")
     public void run() {
+        if (!jobLock.tryLock("hold_sweep", Duration.ofSeconds(60))) {
+            return;
+        }
+        try {
+            runLocked();
+        } finally {
+            jobLock.unlock("hold_sweep");
+        }
+    }
+
+    private void runLocked() {
         try {
             int processed = holdSweeper.sweepExpired();
             if (processed > 0) {

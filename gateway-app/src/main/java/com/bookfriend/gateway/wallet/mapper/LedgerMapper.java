@@ -29,6 +29,9 @@ public interface LedgerMapper {
 
     long countUserEntries(@Param("userId") long userId);
 
+    /** Absolute adjustment volume booked since {@code from} (sum of positive ADJUST entries). */
+    long sumAdjustmentsSince(@Param("from") Instant from);
+
     long sumConsumption(
             @Param("userId") long userId,
             @Param("accountType") String accountType,

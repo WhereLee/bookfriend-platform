@@ -1,5 +1,6 @@
 package com.bookfriend.gateway.aop.service;
 
+import com.bookfriend.gateway.aop.AuditJsonMasker;
 import com.bookfriend.gateway.aop.AuditMapper;
 import com.bookfriend.gateway.port.AuditTrailQuery;
 import java.util.ArrayList;
@@ -28,7 +29,7 @@ public class AuditTrailQueryImpl implements AuditTrailQuery {
                         row.getAction(),
                         row.getTargetType(),
                         row.getTargetId(),
-                        row.getAfterJson(),
+                        AuditJsonMasker.mask(row.getAfterJson()),
                         row.getCreatedAt())));
         return entries;
     }

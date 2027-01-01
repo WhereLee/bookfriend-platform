@@ -1,6 +1,7 @@
 package com.bookfriend.gateway.jobs;
 
 import com.bookfriend.gateway.outbox.OutboxRelay;
+import java.time.Duration;
 import net.logstash.logback.argument.StructuredArguments;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,11 +19,15 @@ public class OutboxRelayJob {
 
     private final OutboxRelay outboxRelay;
     private final boolean relayEnabled;
+    private final JobLock jobLock;
 
     public OutboxRelayJob(
-            OutboxRelay outboxRelay, @Value("${bf.gateway.jobs.outbox-relay-enabled:true}") boolean relayEnabled) {
+            OutboxRelay outboxRelay,
+            @Value("${bf.gateway.jobs.outbox-relay-enabled:true}") boolean relayEnabled,
+            JobLock jobLock) {
         this.outboxRelay = outboxRelay;
         this.relayEnabled = relayEnabled;
+        this.jobLock = jobLock;
     }
 
     @Scheduled(fixedDelayString = "${bf.gateway.jobs.outbox-relay-interval-ms:2000}")
@@ -30,6 +35,17 @@ public class OutboxRelayJob {
         if (!relayEnabled) {
             return;
         }
+        if (!jobLock.tryLock("outbox_relay", Duration.ofSeconds(30))) {
+            return;
+        }
+        try {
+            runLocked();
+        } finally {
+            jobLock.unlock("outbox_relay");
+        }
+    }
+
+    private void runLocked() {
         try {
             int published = outboxRelay.relayDue();
             if (published > 0) {

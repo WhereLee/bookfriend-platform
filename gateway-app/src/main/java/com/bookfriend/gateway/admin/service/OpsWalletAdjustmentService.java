@@ -5,6 +5,7 @@ import com.bookfriend.gateway.aop.AuditWriter;
 import com.bookfriend.gateway.aop.Idempotent;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
+import com.bookfriend.gateway.common.time.BusinessCalendar;
 import com.bookfriend.gateway.common.trace.TraceContext;
 import com.bookfriend.gateway.config.GatewayProperties;
 import com.bookfriend.gateway.port.UserLookup;
@@ -15,6 +16,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.stereotype.Service;
@@ -38,6 +41,8 @@ public class OpsWalletAdjustmentService {
     private final AuditWriter auditWriter;
     private final GatewayProperties properties;
     private final ObjectMapper objectMapper;
+    private final BusinessCalendar calendar;
+    private final Clock clock;
 
     public OpsWalletAdjustmentService(
             UserLookup userLookup,
@@ -45,13 +50,17 @@ public class OpsWalletAdjustmentService {
             ReconciliationService reconciliationService,
             AuditWriter auditWriter,
             GatewayProperties properties,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            BusinessCalendar calendar,
+            Clock clock) {
         this.userLookup = userLookup;
         this.walletService = walletService;
         this.reconciliationService = reconciliationService;
         this.auditWriter = auditWriter;
         this.properties = properties;
         this.objectMapper = objectMapper;
+        this.calendar = calendar;
+        this.clock = clock;
     }
 
     @Idempotent(scope = "ops_adjust", key = "#idempotencyKey", userId = "#operatorId")
@@ -73,6 +82,19 @@ public class OpsWalletAdjustmentService {
         long max = properties.getOps().getMaxAdjustmentMicros();
         if (abs > max) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "单次调整金额超过上限 " + max + " micros");
+        }
+        if (request.userId() == operatorId) {
+            // OPS-5: an operator can never credit or debit their own wallet.
+            throw new ApiException(ErrorCode.SELF_ADJUSTMENT_FORBIDDEN);
+        }
+        long dailyLimit = properties.getOps().getDailyAdjustmentLimitMicros();
+        if (dailyLimit > 0) {
+            Instant now = clock.instant();
+            Instant dayStart = calendar.startOfDay(calendar.bizDate(now));
+            long bookedToday = walletService.adjustmentsSince(dayStart);
+            if (bookedToday + abs > dailyLimit) {
+                throw new ApiException(ErrorCode.ADJUSTMENT_DAILY_LIMIT_EXCEEDED);
+            }
         }
         String reason = request.reason() == null ? "" : request.reason().trim();
         if (reason.isEmpty() || reason.length() > REASON_MAX) {

@@ -22,4 +22,9 @@ public interface DeviceCodeMapper {
     int markPolled(@Param("deviceCodeHash") String deviceCodeHash, @Param("now") Instant now);
 
     int revokeApprovedByUser(@Param("userId") long userId, @Param("now") Instant now);
+
+    /** Marks pending/approved codes past their expiry as EXPIRED (retention job). */
+    int markExpired(@Param("now") Instant now);
+
+    int deleteStale(@Param("before") Instant before);
 }

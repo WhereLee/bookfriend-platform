@@ -11,6 +11,7 @@ public class CreditPackRow {
     private long priceCents;
     private long includedMicros;
     private String status;
+    private int version;
     private Instant createdAt;
 
     public Long getId() {
@@ -67,5 +68,13 @@ public class CreditPackRow {
 
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public int getVersion() {
+        return version;
+    }
+
+    public void setVersion(int version) {
+        this.version = version;
     }
 }

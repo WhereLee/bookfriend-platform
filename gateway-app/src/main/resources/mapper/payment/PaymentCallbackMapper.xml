@@ -16,4 +16,11 @@
     WHERE channel = #{channel} AND notify_id = #{notifyId}
   </select>
 
+  <update id="promoteRejected">
+    UPDATE payment_callbacks
+    SET result = 'PROCESSED', signature_valid = 1, payload_hash = #{payloadHash},
+        payload_json = #{payloadJson}, processed_at = #{processedAt}
+    WHERE channel = #{channel} AND notify_id = #{notifyId} AND result &lt;&gt; 'PROCESSED'
+  </update>
+
 </mapper>

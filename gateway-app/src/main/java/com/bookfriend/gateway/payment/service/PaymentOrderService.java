@@ -96,7 +96,8 @@ public class PaymentOrderService {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Idempotency-Key 过长");
         }
         ResolvedProduct product = resolveProduct(productCode);
-        if (TYPE_PLAN.equals(product.productType()) && subscriptionMapper.selectActiveByUserId(userId) != null) {
+        if (TYPE_PLAN.equals(product.productType())
+                && subscriptionMapper.selectActiveByUserId(userId, clock.instant()) != null) {
             throw new ApiException(ErrorCode.CONFLICT, "已有生效中的订阅套餐");
         }
         Instant now = clock.instant();

@@ -3,7 +3,7 @@
 <mapper namespace="com.bookfriend.gateway.billing.mapper.CreditPackMapper">
 
   <sql id="packColumns">
-    id, code, name, price_cents, included_micros, status, created_at
+    id, code, name, price_cents, included_micros, status, created_at, version
   </sql>
 
   <insert id="insert" parameterType="com.bookfriend.gateway.billing.model.CreditPackRow"
@@ -42,8 +42,9 @@
     SET name = #{name},
         price_cents = #{priceCents},
         included_micros = #{includedMicros},
-        status = #{status}
-    WHERE id = #{id}
+        status = #{status},
+        version = version + 1
+    WHERE id = #{id} AND version = #{version}
   </update>
 
 </mapper>

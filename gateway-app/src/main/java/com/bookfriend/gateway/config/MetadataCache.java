@@ -13,6 +13,9 @@ import org.springframework.stereotype.Component;
 @Component
 public class MetadataCache {
 
+    /** Sentinel stored for "loader returned null" so misses are negatively cached too (OPS-7). */
+    private static final Object NEGATIVE = new Object();
+
     private final Cache<String, Object> cache;
 
     public MetadataCache(GatewayProperties properties) {
@@ -32,12 +35,10 @@ public class MetadataCache {
         }
         Object cached = cache.getIfPresent(key);
         if (cached != null) {
-            return (T) cached;
+            return cached == NEGATIVE ? null : (T) cached;
         }
         T loaded = loader.get();
-        if (loaded != null) {
-            cache.put(key, loaded);
-        }
+        cache.put(key, loaded == null ? NEGATIVE : loaded);
         return loaded;
     }
 

@@ -4,7 +4,7 @@
 
   <sql id="planColumns">
     id, code, name, price_cents, period_days, included_micros, max_concurrency, rpm_limit, tpm_limit,
-    allowed_models_json, status, created_at
+    allowed_models_json, status, created_at, version
   </sql>
 
   <insert id="insert" parameterType="com.bookfriend.gateway.billing.model.PlanRow"
@@ -50,8 +50,9 @@
         rpm_limit = #{rpmLimit},
         tpm_limit = #{tpmLimit},
         allowed_models_json = #{allowedModelsJson},
-        status = #{status}
-    WHERE id = #{id}
+        status = #{status},
+        version = version + 1
+    WHERE id = #{id} AND version = #{version}
   </update>
 
 </mapper>

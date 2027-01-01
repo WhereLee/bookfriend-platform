@@ -85,7 +85,7 @@ public class SubscriptionService {
     public SubscriptionRow subscribe(long userId, String planCode, String agreementNo) {
         PlanRow plan = requirePlan(planCode);
         Instant now = clock.instant();
-        if (subscriptionMapper.selectActiveByUserId(userId) != null) {
+        if (subscriptionMapper.selectActiveByUserId(userId, clock.instant()) != null) {
             throw new ApiException(ErrorCode.CONFLICT, "已有生效中的订阅");
         }
         SubscriptionRow subscription = new SubscriptionRow();
@@ -170,7 +170,7 @@ public class SubscriptionService {
         Instant now = clock.instant();
         if (plan != null
                 && STATUS_ACTIVE.equals(plan.getStatus())
-                && subscriptionMapper.selectActiveByUserId(userId) == null) {
+                && subscriptionMapper.selectActiveByUserId(userId, clock.instant()) == null) {
             SubscriptionRow subscription = new SubscriptionRow();
             subscription.setUserId(userId);
             subscription.setPlanId(plan.getId());
@@ -207,7 +207,7 @@ public class SubscriptionService {
      */
     /** True when {@code paidAt} falls inside the user's currently ACTIVE subscription period. */
     public boolean isCurrentPeriodOrder(long userId, Instant paidAt) {
-        SubscriptionRow active = subscriptionMapper.selectActiveByUserId(userId);
+        SubscriptionRow active = subscriptionMapper.selectActiveByUserId(userId, clock.instant());
         if (active == null || paidAt == null) {
             return false;
         }

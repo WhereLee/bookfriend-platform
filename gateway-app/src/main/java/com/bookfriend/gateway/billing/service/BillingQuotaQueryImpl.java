@@ -5,6 +5,7 @@ import com.bookfriend.gateway.billing.mapper.SubscriptionMapper;
 import com.bookfriend.gateway.billing.model.PlanRow;
 import com.bookfriend.gateway.billing.model.SubscriptionRow;
 import com.bookfriend.gateway.port.BillingQuotaQuery;
+import java.time.Clock;
 import org.springframework.stereotype.Service;
 
 /** Billing-owned adapter for {@link BillingQuotaQuery}. */
@@ -13,15 +14,17 @@ public class BillingQuotaQueryImpl implements BillingQuotaQuery {
 
     private final SubscriptionMapper subscriptionMapper;
     private final PlanMapper planMapper;
+    private final Clock clock;
 
-    public BillingQuotaQueryImpl(SubscriptionMapper subscriptionMapper, PlanMapper planMapper) {
+    public BillingQuotaQueryImpl(SubscriptionMapper subscriptionMapper, PlanMapper planMapper, Clock clock) {
         this.subscriptionMapper = subscriptionMapper;
         this.planMapper = planMapper;
+        this.clock = clock;
     }
 
     @Override
     public QuotaSnapshot activeQuota(long userId) {
-        SubscriptionRow subscription = subscriptionMapper.selectActiveByUserId(userId);
+        SubscriptionRow subscription = subscriptionMapper.selectActiveByUserId(userId, clock.instant());
         if (subscription == null) {
             return null;
         }

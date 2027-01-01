@@ -4,6 +4,7 @@ import com.bookfriend.gateway.common.time.BusinessCalendar;
 import com.bookfriend.gateway.payment.service.PaymentReconciliationService;
 import com.bookfriend.gateway.reconciliation.service.ReconciliationService;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
 import net.logstash.logback.argument.StructuredArguments;
@@ -31,20 +32,34 @@ public class ReconciliationJob {
     private final PaymentReconciliationService paymentReconciliationService;
     private final BusinessCalendar calendar;
     private final Clock clock;
+    private final JobLock jobLock;
 
     public ReconciliationJob(
             ReconciliationService reconciliationService,
             PaymentReconciliationService paymentReconciliationService,
             BusinessCalendar calendar,
-            Clock clock) {
+            Clock clock,
+            JobLock jobLock) {
         this.reconciliationService = reconciliationService;
         this.paymentReconciliationService = paymentReconciliationService;
         this.calendar = calendar;
         this.clock = clock;
+        this.jobLock = jobLock;
     }
 
     @Scheduled(fixedDelayString = "${bf.gateway.jobs.reconciliation-interval-ms:300000}")
     public void run() {
+        if (!jobLock.tryLock("reconciliation", Duration.ofSeconds(600))) {
+            return;
+        }
+        try {
+            runLocked();
+        } finally {
+            jobLock.unlock("reconciliation");
+        }
+    }
+
+    private void runLocked() {
         LocalDate bizDate = calendar.bizDate(clock.instant()).minusDays(1);
         try {
             List<ReconciliationService.RunResult> results = reconciliationService.runDailyFor(bizDate);

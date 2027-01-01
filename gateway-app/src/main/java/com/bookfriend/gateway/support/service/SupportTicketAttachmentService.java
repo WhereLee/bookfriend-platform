@@ -81,6 +81,9 @@ public class SupportTicketAttachmentService {
         if (ticket == null) {
             throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
         }
+        if (ticket.getAssignedOpsId() != null && ticket.getAssignedOpsId().longValue() != operatorId) {
+            throw new ApiException(ErrorCode.CONFLICT, "该工单已由其他工作人员受理，不能代为操作");
+        }
         return store(ticket, ticketNo, "OPS", operatorId, rawFileName, rawContentType, content);
     }
 

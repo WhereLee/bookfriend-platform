@@ -370,6 +370,9 @@
     var amount = el('input', { type: 'number', placeholder: '金额 micros，正加负减' });
     var reason = el('input', { type: 'text', placeholder: '原因（必填）', maxlength: '255' });
     var itemId = el('input', { type: 'number', placeholder: '关联差异单 ID（可选）' });
+    // OPS-13: the key is generated once per attempted adjustment and reused on retries, so a
+    // double click or timeouts never turn into two real ledger adjustments.
+    var pendingKey = null;
     async function submit() {
       var body = {
         userId: numberValue(userId),
@@ -380,14 +383,18 @@
       if (itemId.value) {
         body.reconciliationItemId = numberValue(itemId);
       }
+      if (!pendingKey) {
+        pendingKey = BF.randomKey();
+      }
       BF.setStatus(status, '提交中…');
       try {
         var result = await BF.api('POST', '/api/ops/wallet-adjustments', body, {
-          'Idempotency-Key': BF.randomKey()
+          'Idempotency-Key': pendingKey
         });
+        pendingKey = null;
         BF.setStatus(status, '调账成功，分录组 ' + result.entryGroup, 'ok');
       } catch (error) {
-        BF.setStatus(status, error.message, 'error');
+        BF.setStatus(status, error.message + '（重试将复用同一幂等键）', 'error');
       }
     }
     return el('section', { className: 'card' },

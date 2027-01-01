@@ -59,4 +59,9 @@
     ORDER BY lastSeenAt DESC
   </select>
 
+  <delete id="deleteStale">
+    DELETE FROM refresh_tokens
+    WHERE expires_at &lt; #{before} OR (revoked_at IS NOT NULL AND revoked_at &lt; #{before})
+  </delete>
+
 </mapper>

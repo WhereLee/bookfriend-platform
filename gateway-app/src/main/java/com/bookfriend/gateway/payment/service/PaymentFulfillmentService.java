@@ -129,6 +129,16 @@ public class PaymentFulfillmentService {
             throw new CallbackRejectedException(
                     "REJECTED_AMOUNT_MISMATCH", ErrorCode.PAYMENT_AMOUNT_MISMATCH, "回调金额与订单不一致");
         }
+        if (order.getChannelTradeNo() != null
+                && !order.getChannelTradeNo().isBlank()
+                && event.tradeNo() != null
+                && !order.getChannelTradeNo().equals(event.tradeNo())) {
+            // PAY-10: the order is already bound to a different channel trade — record the mismatch
+            // as a PAYMENT diff for ops instead of silently overwriting the binding.
+            recordTradeMismatch(order, event);
+            throw new CallbackRejectedException(
+                    "REJECTED_TRADE_MISMATCH", ErrorCode.PAYMENT_AMOUNT_MISMATCH, "回调交易号与订单不一致");
+        }
         if (!recordCallback(channel, event, payloadHash, payloadJson)) {
             return CallbackOutcome.IDEMPOTENT;
         }
@@ -142,6 +152,11 @@ public class PaymentFulfillmentService {
         PaymentOrderRow order = orderMapper.selectByOrderNoForUpdate(event.outTradeNo());
         if (order == null) {
             throw new CallbackRejectedException("REJECTED_ORDER_NOT_FOUND", ErrorCode.PAYMENT_ORDER_NOT_FOUND, "订单不存在");
+        }
+        // PAY-10: TRADE_CLOSED must agree on the amount when the channel sends one.
+        if (event.amountFen() > 0 && event.amountFen() != order.getAmountFen()) {
+            throw new CallbackRejectedException(
+                    "REJECTED_AMOUNT_MISMATCH", ErrorCode.PAYMENT_AMOUNT_MISMATCH, "关单回调金额与订单不一致");
         }
         if (!recordCallback(channel, event, payloadHash, payloadJson)) {
             return CallbackOutcome.IDEMPOTENT;
@@ -208,6 +223,12 @@ public class PaymentFulfillmentService {
             if (RESULT_PROCESSED.equals(existing.getResult())) {
                 return false;
             }
+            // PAY-10: a genuinely verified callback may supersede an earlier rejected record for the
+            // same notify id (e.g. a forged bad-signature request that squatted the id first).
+            if (callbackMapper.promoteRejected(channel, event.notifyId(), payloadHash, payloadJson, clock.instant())
+                    == 1) {
+                return true;
+            }
             throw new CallbackRejectedException(
                     existing.getResult(), mapRejectedResult(existing.getResult()), "该回调此前已被拒绝");
         }
@@ -252,6 +273,36 @@ public class PaymentFulfillmentService {
                     "REJECTED_AMOUNT_MISMATCH", ErrorCode.PAYMENT_AMOUNT_MISMATCH, "查单金额与订单不一致");
         }
         return applyTradePaid(order, channelTradeNo, amountFen, paidAt, source, agreementNo);
+    }
+
+    /** PAY-10: records a trade-number mismatch as an OPEN PAYMENT reconciliation diff (deduped). */
+    private void recordTradeMismatch(PaymentOrderRow order, PaymentChannel.CallbackEvent event) {
+        Instant now = clock.instant();
+        long runId = reconciliationSink.ensureRun("PAYMENT", calendar.bizDate(now), now);
+        String dedupeKey = "trade_mismatch:" + order.getOrderNo();
+        if (dedupeKey.length() > 64) {
+            dedupeKey = dedupeKey.substring(0, 64);
+        }
+        if (reconciliationSink.countByDedupe(runId, dedupeKey) > 0) {
+            return;
+        }
+        try {
+            reconciliationSink.insertItem(new ReconciliationSink.NewReconItem(
+                    runId,
+                    "PAYMENT",
+                    null,
+                    order.getOrderNo(),
+                    0L,
+                    0L,
+                    0L,
+                    "TRADE_NO_MISMATCH",
+                    "OPEN",
+                    "callback tradeNo=" + event.tradeNo() + " != bound " + order.getChannelTradeNo(),
+                    now,
+                    dedupeKey));
+        } catch (DuplicateKeyException ignored) {
+            // concurrent callback already recorded the same mismatch
+        }
     }
 
     /** Marks the order PAID and grants credits; returns false when the order was already PAID-family. */

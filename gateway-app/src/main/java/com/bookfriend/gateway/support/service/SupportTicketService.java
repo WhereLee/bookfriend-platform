@@ -457,7 +457,12 @@ public class SupportTicketService {
         // creates a second refund for the same dispute.
         RefundService.RefundView refund = opsRefundService.applyRefund(
                 operatorId, ticket.getOrderNo(), "工单 " + ticketNo + "：" + reason, idempotencyKey);
-        ticketMapper.setRefundNo(ticket.getId(), refund.refundNo(), clock.instant());
+        // SUP-8: the refund number is written with a compare-and-set on the old value so a concurrent
+        // ticket update can never be silently overwritten by a stale write.
+        String previousRefundNo = ticket.getRefundNo();
+        if (ticketMapper.setRefundNo(ticket.getId(), refund.refundNo(), previousRefundNo, clock.instant()) != 1) {
+            throw new ApiException(ErrorCode.CONFLICT, "工单退款信息已被并发更新，请刷新后核对");
+        }
         log.info(
                 "support ticket refund applied",
                 StructuredArguments.kv("event", "support_ticket_refund_applied"),
@@ -482,6 +487,7 @@ public class SupportTicketService {
         if (ticket == null) {
             throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
         }
+        requireAssignedOperator(ticket, operatorId);
         requireDispatchable(ticket);
         SupportStaffRow staff = staffService.findById(staffId);
         if (staff == null) {
@@ -547,6 +553,7 @@ public class SupportTicketService {
         if (ticket == null) {
             throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
         }
+        requireAssignedOperator(ticket, operatorId);
         requireDispatchable(ticket);
         SupportStaffService.SuggestView suggest = staffService.suggest(ticket.getCategory());
         SupportStaffService.CandidateView picked = null;

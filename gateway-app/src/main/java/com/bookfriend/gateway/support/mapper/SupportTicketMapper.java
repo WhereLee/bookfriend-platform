@@ -55,7 +55,11 @@ public interface SupportTicketMapper {
 
     int markFirstResponded(@Param("id") long id, @Param("now") Instant now);
 
-    int setRefundNo(@Param("id") long id, @Param("refundNo") String refundNo, @Param("now") Instant now);
+    int setRefundNo(
+            @Param("id") long id,
+            @Param("refundNo") String refundNo,
+            @Param("previousRefundNo") String previousRefundNo,
+            @Param("now") Instant now);
 
     List<SupportTicketRow> listFirstResponseOverdue(@Param("now") Instant now, @Param("limit") int limit);
 

@@ -16,7 +16,13 @@ public interface SubscriptionMapper {
 
     SubscriptionRow selectByIdForUpdate(@Param("id") long id);
 
-    SubscriptionRow selectActiveByUserId(@Param("userId") long userId);
+    SubscriptionRow selectActiveByUserId(@Param("userId") long userId, @Param("now") Instant now);
+
+    /**
+     * Status-only ACTIVE lookup (no period_end filter) for lifecycle flows (manual renewal, cancel)
+     * that must still find a subscription whose period just ended and is awaiting settlement.
+     */
+    SubscriptionRow selectActiveByUserIdForLifecycle(@Param("userId") long userId);
 
     SubscriptionRow selectActiveByUserIdForUpdate(@Param("userId") long userId);
 
@@ -49,7 +55,11 @@ public interface SubscriptionMapper {
 
     int enterGrace(@Param("id") long id, @Param("graceUntil") Instant graceUntil, @Param("now") Instant now);
 
-    int markRenewalFailure(@Param("id") long id, @Param("graceUntil") Instant graceUntil, @Param("now") Instant now);
+    int markRenewalFailure(
+            @Param("id") long id,
+            @Param("graceUntil") Instant graceUntil,
+            @Param("now") Instant now,
+            @Param("staleBefore") Instant staleBefore);
 
     int expire(@Param("id") long id, @Param("now") Instant now);
 

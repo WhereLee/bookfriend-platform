@@ -1,5 +1,6 @@
 package com.bookfriend.gateway.gateway.service;
 
+import com.bookfriend.gateway.config.MetadataCache;
 import com.bookfriend.gateway.gateway.upstream.mapper.UpstreamChannelMapper;
 import com.bookfriend.gateway.gateway.upstream.model.UpstreamChannelRow;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -15,20 +16,34 @@ import org.springframework.stereotype.Service;
 @Service
 public class ChannelCatalog {
 
+    private static final String CACHE_KEY = "channel:catalog";
+
     private final UpstreamChannelMapper channelMapper;
     private final ObjectMapper objectMapper;
+    private final MetadataCache metadataCache;
 
-    public ChannelCatalog(UpstreamChannelMapper channelMapper, ObjectMapper objectMapper) {
+    public ChannelCatalog(UpstreamChannelMapper channelMapper, ObjectMapper objectMapper, MetadataCache metadataCache) {
         this.channelMapper = channelMapper;
         this.objectMapper = objectMapper;
+        this.metadataCache = metadataCache;
     }
 
+    /** MONEY-7: the active-channel list is cached for the metadata TTL (ops writes evict it). */
     public List<ChannelBinding> activeBindings() {
+        return metadataCache.getOrLoad(CACHE_KEY, this::loadBindings);
+    }
+
+    private List<ChannelBinding> loadBindings() {
         List<ChannelBinding> bindings = new ArrayList<>();
         for (UpstreamChannelRow row : channelMapper.selectActive()) {
             bindings.add(new ChannelBinding(row, parseModels(row)));
         }
-        return bindings;
+        return List.copyOf(bindings);
+    }
+
+    /** Drops the cached catalog so channel writes are visible to every request path immediately. */
+    public void evict() {
+        metadataCache.invalidate(CACHE_KEY);
     }
 
     public List<ChannelBinding> channelsForModel(String modelId) {

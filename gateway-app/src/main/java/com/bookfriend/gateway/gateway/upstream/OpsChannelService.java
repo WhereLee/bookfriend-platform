@@ -5,6 +5,7 @@ import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.crypto.Keyring;
 import com.bookfriend.gateway.config.GatewayProperties;
+import com.bookfriend.gateway.gateway.service.ChannelCatalog;
 import com.bookfriend.gateway.gateway.upstream.mapper.UpstreamChannelMapper;
 import com.bookfriend.gateway.gateway.upstream.model.UpstreamChannelRow;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -50,6 +51,7 @@ public class OpsChannelService {
     private final ObjectMapper objectMapper;
     private final GatewayProperties properties;
     private final ChannelGuard channelGuard;
+    private final ChannelCatalog channelCatalog;
     private final Clock clock;
 
     public OpsChannelService(
@@ -58,12 +60,14 @@ public class OpsChannelService {
             ObjectMapper objectMapper,
             GatewayProperties properties,
             ChannelGuard channelGuard,
+            ChannelCatalog channelCatalog,
             Clock clock) {
         this.channelMapper = channelMapper;
         this.keyring = keyring;
         this.objectMapper = objectMapper;
         this.properties = properties;
         this.channelGuard = channelGuard;
+        this.channelCatalog = channelCatalog;
         this.clock = clock;
     }
 
@@ -138,6 +142,7 @@ public class OpsChannelService {
         row.setStatus(STATUS_ACTIVE);
         row.setCreatedAt(now);
         channelMapper.insert(row);
+        channelCatalog.evict();
         log.info(
                 "upstream channel created",
                 StructuredArguments.kv("event", "channel_created"),
@@ -198,8 +203,9 @@ public class OpsChannelService {
         }
         int updated = channelMapper.update(row);
         if (updated != 1) {
-            throw new IllegalStateException("channel update affected " + updated);
+            throw new ApiException(ErrorCode.VERSION_CONFLICT);
         }
+        channelCatalog.evict();
         log.info(
                 "upstream channel updated",
                 StructuredArguments.kv("event", "channel_updated"),

@@ -109,6 +109,7 @@
     SET status = #{status}, resolution = NULL, resolution_note = NULL, resolved_at = NULL,
         closed_at = NULL, reopen_count = reopen_count + 1,
         resolve_due_at = #{resolveDueAt}, resolve_breached_at = NULL, escalated_at = NULL,
+        satisfaction = NULL, satisfaction_note = NULL, rated_at = NULL,
         updated_at = #{now}
     WHERE id = #{id} AND status = 'RESOLVED'
   </update>
@@ -131,6 +132,7 @@
     UPDATE support_tickets
     SET refund_no = #{refundNo}, updated_at = #{now}
     WHERE id = #{id}
+      AND (refund_no IS NULL OR refund_no = #{previousRefundNo})
   </update>
 
   <select id="listFirstResponseOverdue" resultType="com.bookfriend.gateway.support.model.SupportTicketRow">

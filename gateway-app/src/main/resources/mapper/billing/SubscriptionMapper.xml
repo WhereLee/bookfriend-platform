@@ -40,6 +40,15 @@
     SELECT <include refid="subscriptionColumns"/>
     FROM subscriptions
     WHERE user_id = #{userId} AND status = 'ACTIVE'
+      AND (period_end &gt; #{now} OR (grace_until IS NOT NULL AND grace_until &gt; #{now}))
+    ORDER BY id DESC
+    LIMIT 1
+  </select>
+
+  <select id="selectActiveByUserIdForLifecycle" resultType="com.bookfriend.gateway.billing.model.SubscriptionRow">
+    SELECT <include refid="subscriptionColumns"/>
+    FROM subscriptions
+    WHERE user_id = #{userId} AND status = 'ACTIVE'
     ORDER BY id DESC
     LIMIT 1
   </select>
@@ -137,6 +146,7 @@
         grace_until = COALESCE(grace_until, #{graceUntil}),
         updated_at = #{now}
     WHERE id = #{id} AND status = 'ACTIVE'
+      AND (renewal_last_attempt_at IS NULL OR renewal_last_attempt_at &lt; #{staleBefore})
   </update>
 
   <update id="expire">
@@ -185,7 +195,9 @@
   <update id="bindAutoRenew">
     UPDATE subscriptions
     SET auto_renew = 1, auto_debit_agreement_no = #{agreementNo},
-        grace_until = NULL, renewal_failures = 0, renewal_last_attempt_at = NULL, updated_at = #{now}
+        grace_until = NULL, renewal_failures = 0, renewal_last_attempt_at = NULL,
+        cancel_requested_at = NULL, agreement_cancelled_at = NULL, agreement_cancel_attempts = 0,
+        agreement_cancel_last_attempt_at = NULL, updated_at = #{now}
     WHERE id = #{id} AND status = 'ACTIVE'
   </update>
 

@@ -18,4 +18,6 @@ public interface PasswordResetCodeMapper {
     int incrementAttempts(@Param("id") long id);
 
     int consume(@Param("id") long id, @Param("now") Instant now);
+
+    int deleteStale(@Param("before") Instant before);
 }

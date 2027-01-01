@@ -58,14 +58,20 @@ public class AuditLogAspect {
         String beforeJson = evaluateBefore(context, auditLog.before());
         Actor actor = currentActor();
         String traceId = TraceContext.currentTraceId();
+        IdempotentContext.clear();
         try {
             Object result = joinPoint.proceed();
             String resolvedTargetId = resolveTargetId(context, auditLog, result);
-            writeAudit(actor, auditLog, resolvedTargetId, beforeJson, successJson(), traceId);
+            // OPS-4: a replayed idempotent call is recorded as REPLAYED (not a second SUCCESS) so the
+            // trail shows retries without pretending work happened twice.
+            String afterJson = IdempotentContext.wasReplayed() ? replayedJson() : successJson();
+            writeAudit(actor, auditLog, resolvedTargetId, beforeJson, afterJson, traceId);
             return result;
         } catch (Throwable failure) {
             writeAudit(actor, auditLog, targetId, beforeJson, failureJson(failure), traceId);
             throw failure;
+        } finally {
+            IdempotentContext.clear();
         }
     }
 
@@ -118,51 +124,19 @@ public class AuditLogAspect {
             Map<String, Object> snapshot = new LinkedHashMap<>();
             snapshot.put("value", value);
             com.fasterxml.jackson.databind.JsonNode tree = objectMapper.valueToTree(snapshot);
-            maskSensitive(tree);
+            AuditJsonMasker.maskNode(tree, 0);
             return objectMapper.writeValueAsString(tree);
         } catch (RuntimeException | com.fasterxml.jackson.core.JsonProcessingException e) {
             return null;
         }
     }
 
-    /** Masks credential-like fields before audit snapshots are persisted (never store key material). */
-    private static void maskSensitive(com.fasterxml.jackson.databind.JsonNode node) {
-        if (node == null) {
-            return;
-        }
-        if (node.isObject()) {
-            com.fasterxml.jackson.databind.node.ObjectNode object =
-                    (com.fasterxml.jackson.databind.node.ObjectNode) node;
-            java.util.Iterator<String> names = object.fieldNames();
-            java.util.List<String> fields = new java.util.ArrayList<>();
-            names.forEachRemaining(fields::add);
-            for (String field : fields) {
-                if (isSensitiveField(field)) {
-                    object.put(field, "***");
-                } else {
-                    maskSensitive(object.get(field));
-                }
-            }
-        } else if (node.isArray()) {
-            for (com.fasterxml.jackson.databind.JsonNode child : node) {
-                maskSensitive(child);
-            }
-        }
-    }
-
-    private static boolean isSensitiveField(String field) {
-        String lower = field.toLowerCase(java.util.Locale.ROOT);
-        return lower.contains("password")
-                || lower.contains("secret")
-                || lower.contains("apikey")
-                || lower.contains("privatekey")
-                || lower.contains("credential")
-                || lower.equals("authorization")
-                || lower.endsWith("token");
-    }
-
     private String successJson() {
         return "{\"result\":\"SUCCESS\"}";
+    }
+
+    private String replayedJson() {
+        return "{\"result\":\"REPLAYED\"}";
     }
 
     private String failureJson(Throwable failure) {

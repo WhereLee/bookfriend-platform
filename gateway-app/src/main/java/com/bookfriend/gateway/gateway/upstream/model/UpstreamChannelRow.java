@@ -15,6 +15,7 @@ public class UpstreamChannelRow {
     private int weight;
     private int maxConcurrency;
     private String status;
+    private int version;
     private Instant createdAt;
 
     public Long getId() {
@@ -103,5 +104,13 @@ public class UpstreamChannelRow {
 
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public int getVersion() {
+        return version;
+    }
+
+    public void setVersion(int version) {
+        this.version = version;
     }
 }

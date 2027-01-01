@@ -22,6 +22,8 @@ public interface RefreshTokenMapper {
     int revokeFamilyForUser(
             @Param("userId") long userId, @Param("familyId") String familyId, @Param("now") Instant now);
 
+    int deleteStale(@Param("before") Instant before);
+
     java.util.List<com.bookfriend.gateway.auth.model.RefreshTokenSessionRow> selectActiveSessions(
             @Param("userId") long userId, @Param("now") Instant now);
 }

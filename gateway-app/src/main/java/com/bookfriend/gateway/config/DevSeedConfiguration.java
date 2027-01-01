@@ -129,8 +129,8 @@ public class DevSeedConfiguration {
             if (entitlementService.findActivePlan(user.getId()) == null) {
                 subscriptionService.subscribe(user.getId(), DEMO_PLAN_CODE, DEMO_AGREEMENT_NO);
                 seededSubscription = true;
-            } else if (subscriptionMapper.selectActiveByUserId(user.getId()) != null) {
-                var activeSub = subscriptionMapper.selectActiveByUserId(user.getId());
+            } else if (subscriptionMapper.selectActiveByUserId(user.getId(), clock.instant()) != null) {
+                var activeSub = subscriptionMapper.selectActiveByUserId(user.getId(), clock.instant());
                 if (!activeSub.isAutoRenew()
                         || activeSub.getAutoDebitAgreementNo() == null
                         || activeSub.getAutoDebitAgreementNo().isBlank()) {

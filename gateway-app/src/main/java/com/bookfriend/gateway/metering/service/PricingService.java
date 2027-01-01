@@ -10,6 +10,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 /** Resolves the effective price version for a model at admission time; rules are append-only. */
@@ -17,21 +18,41 @@ import org.springframework.stereotype.Service;
 public class PricingService {
 
     private static final String CACHE_PREFIX = "pricing:";
-    private static final String BASELINE_KEY = CACHE_PREFIX + "baseline";
+    private static final String VERSION_KEY = "bf:gw:pricing:ver";
 
-    /** Evicts the cached effective price for a model (and the derived multiplier baseline). */
+    /**
+     * OPS-7: cross-instance invalidation. Bumping the shared version in Redis changes every cache
+     * key ({@code pricing:{ver}:{model}}), so no node keeps serving a stale price after an edit.
+     */
     public void evict(String model) {
-        metadataCache.invalidate(CACHE_PREFIX + model);
-        metadataCache.invalidate(BASELINE_KEY);
+        try {
+            redis.opsForValue().increment(VERSION_KEY);
+        } catch (RuntimeException e) {
+            // Redis unavailable: fall back to local invalidation (other nodes converge on TTL).
+            metadataCache.invalidate(CACHE_PREFIX + version() + ":" + model);
+            metadataCache.invalidate(CACHE_PREFIX + version() + ":baseline");
+        }
+    }
+
+    private String version() {
+        try {
+            String value = redis.opsForValue().get(VERSION_KEY);
+            return value == null ? "0" : value;
+        } catch (RuntimeException e) {
+            return "0";
+        }
     }
 
     private final PricingRuleMapper pricingRuleMapper;
     private final MetadataCache metadataCache;
+    private final StringRedisTemplate redis;
     private final Clock clock;
 
-    public PricingService(PricingRuleMapper pricingRuleMapper, MetadataCache metadataCache, Clock clock) {
+    public PricingService(
+            PricingRuleMapper pricingRuleMapper, MetadataCache metadataCache, StringRedisTemplate redis, Clock clock) {
         this.pricingRuleMapper = pricingRuleMapper;
         this.metadataCache = metadataCache;
+        this.redis = redis;
         this.clock = clock;
     }
 
@@ -47,7 +68,8 @@ public class PricingService {
         } catch (ApiException e) {
             return null;
         }
-        Long baseline = metadataCache.getOrLoad(BASELINE_KEY, () -> {
+        String cacheVersion = version();
+        Long baseline = metadataCache.getOrLoad(CACHE_PREFIX + cacheVersion + ":baseline", () -> {
             Instant now = clock.instant();
             Map<String, Long> latestPerModel = new HashMap<>();
             for (PricingRuleRow rule : pricingRuleMapper.selectAll(null)) {
@@ -69,7 +91,8 @@ public class PricingService {
 
     /** Returns the price snapshot effective at {@code now}, or throws 503 PRICING_UNAVAILABLE. */
     public PriceSnapshot resolveEffective(String model) {
-        PriceSnapshot cachedOrLoaded = metadataCache.getOrLoad(CACHE_PREFIX + model, () -> {
+        String cacheVersion = version();
+        PriceSnapshot cachedOrLoaded = metadataCache.getOrLoad(CACHE_PREFIX + cacheVersion + ":" + model, () -> {
             PricingRuleRow rule = pricingRuleMapper.selectEffective(model, clock.instant());
             return rule == null
                     ? null
