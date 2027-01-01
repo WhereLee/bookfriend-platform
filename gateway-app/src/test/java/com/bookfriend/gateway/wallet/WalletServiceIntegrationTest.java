@@ -247,6 +247,8 @@ class WalletServiceIntegrationTest {
         assertThat(late.outcome()).isEqualTo("ALREADY_CLOSED");
         assertThat(late.holdStatus()).isEqualTo("EXPIRED");
         reconciliationDiffService.recordLateUsage(requestId, userId, 80L, "test late usage");
+        // PAY-15: a repeated late-usage report in the same run is deduplicated by stable dedupe key.
+        reconciliationDiffService.recordLateUsage(requestId, userId, 80L, "duplicate late usage");
         assertThat(jdbc.queryForObject(
                         "SELECT COUNT(*) FROM reconciliation_items WHERE request_id = ? "
                                 + "AND type = 'LATE_USAGE_UNSETTLED' AND status = 'OPEN' AND diff_micros = 80",
@@ -417,6 +419,68 @@ class WalletServiceIntegrationTest {
                 "bfreq_" + UUID.randomUUID().toString().replace("-", "").substring(0, 26);
         requestIds.add(requestId);
         return requestId;
+    }
+
+    @Test
+    void renewingHoldExtendsExpirySoSweeperLeavesItHeld() {
+        long userId = newUser();
+        walletService.applyGrant(userId, Bucket.SUBSCRIPTION, Micros.of(1_000), "TEST_GRANT", "seed");
+        String requestId = newRequestId();
+        walletService.hold(userId, requestId, Micros.of(200), Instant.now().plusSeconds(2));
+        Instant extended = Instant.now().plusSeconds(900);
+        assertThat(walletService.renewHold(userId, requestId, extended)).isTrue();
+        assertThat(holdMapper.selectByRequestId(requestId).getExpiresAt())
+                .isAfter(Instant.now().plusSeconds(600));
+        // Renewal only ever moves the expiry forward, and only for the owning user.
+        assertThat(walletService.renewHold(userId, requestId, Instant.now().plusSeconds(10)))
+                .isFalse();
+        assertThat(walletService.renewHold(
+                        userId + 999_999L, requestId, Instant.now().plusSeconds(1_200)))
+                .isFalse();
+        holdSweeper.sweepExpired();
+        assertThat(holdMapper.selectByRequestId(requestId).getStatus()).isEqualTo("HELD");
+        assertThat(walletService.settle(userId, requestId, Micros.of(100)).settled())
+                .isTrue();
+    }
+
+    @Test
+    void concurrentSweepAndSettleRoundTheExpiryBoundary() throws Exception {
+        int rounds = 20;
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            for (int i = 0; i < rounds; i++) {
+                long userId = newUser();
+                walletService.applyGrant(userId, Bucket.SUBSCRIPTION, Micros.of(1_000), "TEST_GRANT", "seed");
+                String requestId = newRequestId();
+                insertHeldRequestRow(requestId, userId, 300);
+                walletService.hold(
+                        userId, requestId, Micros.of(300), Instant.now().minusSeconds(1));
+                CountDownLatch start = new CountDownLatch(1);
+                java.util.concurrent.Future<?> sweep = pool.submit(() -> {
+                    start.await();
+                    holdSweeper.sweepExpired();
+                    return null;
+                });
+                java.util.concurrent.Future<?> settle = pool.submit(() -> {
+                    start.await();
+                    walletService.settle(userId, requestId, Micros.of(250));
+                    return null;
+                });
+                start.countDown();
+                sweep.get(15, TimeUnit.SECONDS);
+                settle.get(15, TimeUnit.SECONDS);
+                String status = holdMapper.selectByRequestId(requestId).getStatus();
+                assertThat(status).isIn("SETTLED", "EXPIRED");
+                long balance = walletMapper
+                        .selectByUserId(userId)
+                        .getSubBalanceMicros()
+                        .amount();
+                assertThat(balance).isEqualTo("SETTLED".equals(status) ? 750L : 1_000L);
+                assertBalancedAndReconciled(userId);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     private void insertHeldRequestRow(String requestId, long userId, long holdMicros) {

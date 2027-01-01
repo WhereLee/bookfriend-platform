@@ -38,6 +38,7 @@ public class NotificationService {
     public static final String KIND_TICKET_REPLY = "TICKET_REPLY";
     public static final String KIND_TICKET_RESOLVED = "TICKET_RESOLVED";
     public static final String KIND_REFUND_OK = "REFUND_OK";
+    public static final String KIND_TICKET_CLOSE_SOON = "TICKET_CLOSE_SOON";
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT);
 
     private final NotificationMapper notificationMapper;
@@ -268,6 +269,14 @@ public class NotificationService {
                 title,
                 body,
                 "ticket_resolved:" + ticketId + ":" + resolvedAt.getEpochSecond());
+    }
+
+    /** SUP-10: reminds the reader 24h before a resolved ticket is auto-closed. */
+    public boolean ticketCloseSoon(long ticketId, long userId, String ticketNo, long closeInDays) {
+        String title = "工单即将自动结案：" + ticketNo;
+        String body = String.format(
+                Locale.ROOT, "工单 %s 已标记为已解决，若 %d 天内没有新的回复将自动结案；如问题仍未解决，请直接在工单里回复。", ticketNo, closeInDays);
+        return insert(KIND_TICKET_CLOSE_SOON, userId, title, body, "ticket_close_soon:" + ticketId);
     }
 
     private boolean insert(String kind, long userId, String title, String body, String dedupeKey) {

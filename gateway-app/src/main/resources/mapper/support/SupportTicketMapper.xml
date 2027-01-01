@@ -94,7 +94,7 @@
   <update id="resolve">
     UPDATE support_tickets
     SET status = 'RESOLVED', resolution = #{resolution}, resolution_note = #{note},
-        resolved_at = #{now}, updated_at = #{now}
+        resolved_at = #{now}, close_reminder_at = NULL, updated_at = #{now}
     WHERE id = #{id} AND status IN ('OPEN', 'IN_PROGRESS')
   </update>
 
@@ -107,11 +107,39 @@
   <update id="reopenResolved">
     UPDATE support_tickets
     SET status = #{status}, resolution = NULL, resolution_note = NULL, resolved_at = NULL,
-        closed_at = NULL, reopen_count = reopen_count + 1,
+        closed_at = NULL, close_reminder_at = NULL, reopen_count = reopen_count + 1,
         resolve_due_at = #{resolveDueAt}, resolve_breached_at = NULL, escalated_at = NULL,
         satisfaction = NULL, satisfaction_note = NULL, rated_at = NULL,
         updated_at = #{now}
     WHERE id = #{id} AND status = 'RESOLVED'
+  </update>
+
+  <update id="reopenClosed">
+    UPDATE support_tickets
+    SET status = #{status}, resolution = NULL, resolution_note = NULL, resolved_at = NULL,
+        closed_at = NULL, close_reminder_at = NULL, reopen_count = reopen_count + 1,
+        resolve_due_at = #{resolveDueAt}, resolve_breached_at = NULL, escalated_at = NULL,
+        satisfaction = NULL, satisfaction_note = NULL, rated_at = NULL,
+        updated_at = #{now}
+    WHERE id = #{id} AND status = 'CLOSED' AND closed_at IS NOT NULL AND closed_at &gt;= #{closedAfter}
+  </update>
+
+  <select id="listCloseSoon" resultType="com.bookfriend.gateway.support.model.SupportTicketRow">
+    SELECT id, ticket_no, user_id, status, resolved_at, closed_at, close_reminder_at
+    FROM support_tickets
+    WHERE status = 'RESOLVED'
+      AND resolved_at IS NOT NULL
+      AND close_reminder_at IS NULL
+      AND resolved_at &lt;= #{remindBefore}
+      AND resolved_at &gt; #{closeCutoff}
+    ORDER BY id
+    LIMIT #{limit}
+  </select>
+
+  <update id="markCloseReminder">
+    UPDATE support_tickets
+    SET close_reminder_at = #{now}
+    WHERE id = #{id} AND status = 'RESOLVED' AND close_reminder_at IS NULL
   </update>
 
   <select id="lockReader" resultType="int">

@@ -35,8 +35,10 @@ public class ModelsController {
 
     @GetMapping
     public ModelList list(@AuthenticationPrincipal AuthPrincipal principal) {
+        // MONEY-7: one entitlement snapshot per request instead of one lookup per model.
+        EntitlementQuery.EntitlementSnapshot snapshot = snapshot(principal);
         List<ModelObject> data = catalog.listModels().stream()
-                .map(spec -> toModel(spec, allowed(principal, spec)))
+                .map(spec -> toModel(spec, snapshot.allowsModel(spec.id())))
                 .toList();
         return new ModelList("list", data);
     }
@@ -47,15 +49,15 @@ public class ModelsController {
         if (spec == null) {
             throw new ApiException(ErrorCode.MODEL_NOT_FOUND, "模型不存在");
         }
-        return toModel(spec, allowed(principal, spec));
+        return toModel(spec, snapshot(principal).allowsModel(spec.id()));
     }
 
-    private boolean allowed(AuthPrincipal principal, ModelSpec spec) {
+    private EntitlementQuery.EntitlementSnapshot snapshot(AuthPrincipal principal) {
         if (principal == null) {
             // AUTH-12: fail closed — an unauthenticated caller never sees the catalog as allowed.
             throw new ApiException(ErrorCode.TOKEN_INVALID, "缺少访问令牌");
         }
-        return entitlementQuery.isModelAllowed(principal.userId(), spec.id());
+        return entitlementQuery.snapshot(principal.userId());
     }
 
     private ModelObject toModel(ModelSpec spec, boolean allowed) {

@@ -20,6 +20,11 @@ public class EntitlementQueryImpl implements EntitlementQuery {
     }
 
     @Override
+    public EntitlementSnapshot snapshot(long userId) {
+        return entitlementService.snapshot(userId);
+    }
+
+    @Override
     public PlanLimits activePlanLimits(long userId) {
         PlanRow plan = entitlementService.findActivePlan(userId);
         if (plan == null) {

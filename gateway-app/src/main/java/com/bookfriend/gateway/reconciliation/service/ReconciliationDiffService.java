@@ -98,6 +98,23 @@ public class ReconciliationDiffService {
             throw new IllegalStateException("reconciliation run missing after ensureRun");
         }
         long diffMicros = localMicros - externalMicros;
+        // PAY-15: USAGE diffs use the same stable dedupe key convention as PAYMENT diffs, so a
+        // re-recorded late-usage / settle-invariant item in the same run is idempotent instead of
+        // piling up duplicate OPEN rows.
+        String dedupeKey = type + ":" + requestId;
+        if (dedupeKey.length() > 64) {
+            dedupeKey = dedupeKey.substring(0, 64);
+        }
+        if (reconciliationMapper.countItemByDedupe(runId, dedupeKey) > 0) {
+            log.info(
+                    "reconciliation diff deduplicated",
+                    StructuredArguments.kv("event", "recon_diff_deduplicated"),
+                    StructuredArguments.kv("outcome", "ok"),
+                    StructuredArguments.kv("kind", KIND_USAGE),
+                    StructuredArguments.kv("itemType", type),
+                    StructuredArguments.kv("ref", requestId));
+            return;
+        }
         reconciliationMapper.insertItem(
                 runId,
                 KIND_USAGE,
@@ -110,7 +127,7 @@ public class ReconciliationDiffService {
                 "OPEN",
                 truncate(note),
                 now,
-                null);
+                dedupeKey);
         log.warn(
                 "reconciliation diff created",
                 StructuredArguments.kv("event", "recon_diff_created"),

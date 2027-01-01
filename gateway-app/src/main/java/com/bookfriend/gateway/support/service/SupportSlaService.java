@@ -2,6 +2,7 @@ package com.bookfriend.gateway.support.service;
 
 import com.bookfriend.gateway.common.metrics.GatewayMetrics;
 import com.bookfriend.gateway.config.SupportProperties;
+import com.bookfriend.gateway.notify.service.NotificationService;
 import com.bookfriend.gateway.notify.service.OutboundMessageService;
 import com.bookfriend.gateway.support.mapper.SupportTicketMapper;
 import com.bookfriend.gateway.support.model.SupportTicketRow;
@@ -26,6 +27,7 @@ public class SupportSlaService {
     private static final Logger log = LoggerFactory.getLogger(SupportSlaService.class);
     private static final int AUTO_CLOSE_BATCH = 200;
     private static final int AUTO_CLOSE_MAX_BATCHES = 50;
+    private static final long CLOSE_SOON_LEAD_SECONDS = 86400L;
     public static final String KIND_FIRST_RESPONSE = "FIRST_RESPONSE";
     public static final String KIND_RESOLVE = "RESOLVE";
     public static final String TEMPLATE = "SUPPORT_SLA_BREACH";
@@ -33,6 +35,7 @@ public class SupportSlaService {
 
     private final SupportTicketMapper ticketMapper;
     private final OutboundMessageService outboundMessageService;
+    private final NotificationService notificationService;
     private final GatewayMetrics metrics;
     private final SupportProperties supportProperties;
     private final Clock clock;
@@ -40,11 +43,13 @@ public class SupportSlaService {
     public SupportSlaService(
             SupportTicketMapper ticketMapper,
             OutboundMessageService outboundMessageService,
+            NotificationService notificationService,
             GatewayMetrics metrics,
             SupportProperties supportProperties,
             Clock clock) {
         this.ticketMapper = ticketMapper;
         this.outboundMessageService = outboundMessageService;
+        this.notificationService = notificationService;
         this.metrics = metrics;
         this.supportProperties = supportProperties;
         this.clock = clock;
@@ -86,6 +91,46 @@ public class SupportSlaService {
             }
         }
         return new ScanResult(firstResponse, resolve, released);
+    }
+
+    /**
+     * SUP-10: sends a {@code TICKET_CLOSE_SOON} in-app notice to the reader 24h before a resolved
+     * ticket is auto-closed. The {@code close_reminder_at} marker makes it once per resolve cycle.
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public int remindCloseSoon() {
+        Instant now = clock.instant();
+        long autoCloseSeconds = supportProperties.getAutoCloseDays() * 86400L;
+        Instant closeCutoff = now.minusSeconds(autoCloseSeconds);
+        Instant remindBefore = now.minusSeconds(Math.max(0L, autoCloseSeconds - CLOSE_SOON_LEAD_SECONDS));
+        int reminded = 0;
+        for (int batch = 0; batch < AUTO_CLOSE_MAX_BATCHES; batch++) {
+            List<SupportTicketRow> due = ticketMapper.listCloseSoon(remindBefore, closeCutoff, AUTO_CLOSE_BATCH);
+            if (due.isEmpty()) {
+                break;
+            }
+            for (SupportTicketRow ticket : due) {
+                if (ticketMapper.markCloseReminder(ticket.getId(), now) == 1) {
+                    reminded++;
+                    notificationService.ticketCloseSoon(
+                            ticket.getId(),
+                            ticket.getUserId(),
+                            ticket.getTicketNo(),
+                            supportProperties.getAutoCloseDays());
+                }
+            }
+            if (due.size() < AUTO_CLOSE_BATCH) {
+                break;
+            }
+        }
+        if (reminded > 0) {
+            log.info(
+                    "resolved tickets reminded before auto close",
+                    StructuredArguments.kv("event", "support_ticket_close_soon_reminded"),
+                    StructuredArguments.kv("outcome", "ok"),
+                    StructuredArguments.kv("reminded", reminded));
+        }
+        return reminded;
     }
 
     /** Auto-closes RESOLVED tickets the reader did not follow up within {@code auto-close-days}. */

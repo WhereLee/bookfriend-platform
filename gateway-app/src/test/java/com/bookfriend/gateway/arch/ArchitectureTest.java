@@ -332,6 +332,31 @@ class ArchitectureTest {
                 .check(productionClasses);
     }
 
+    /**
+     * AUTH-7 (tail): ops-facing services must declare an audit log on every transactional write
+     * method, so a newly added ops mutation cannot silently ship without an audit trail.
+     */
+    @Test
+    void opsWriteTransactionsDeclareAuditLog() {
+        java.util.List<String> violations = new java.util.ArrayList<>();
+        for (com.tngtech.archunit.core.domain.JavaClass javaClass : productionClasses) {
+            if (!javaClass.getSimpleName().matches("Ops.*Service")) {
+                continue;
+            }
+            for (com.tngtech.archunit.core.domain.JavaMethod method : javaClass.getMethods()) {
+                boolean writeTx =
+                        method.isAnnotatedWith(org.springframework.transaction.annotation.Transactional.class);
+                boolean hasAudit = method.isAnnotatedWith(com.bookfriend.gateway.aop.AuditLog.class);
+                if (writeTx && !hasAudit) {
+                    violations.add(javaClass.getName() + "#" + method.getName());
+                }
+            }
+        }
+        org.assertj.core.api.Assertions.assertThat(violations)
+                .as("ops service write transactions must be annotated with @AuditLog")
+                .isEmpty();
+    }
+
     @Test
     void webControllersNeverTouchPersistenceOrJdbcDirectly() {
         noClasses()

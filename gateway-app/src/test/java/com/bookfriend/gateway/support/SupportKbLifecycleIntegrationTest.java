@@ -235,6 +235,23 @@ class SupportKbLifecycleIntegrationTest {
                 port, "/api/me/tickets/" + ticketNo + "/satisfaction", reader.accessToken(), "{\"satisfied\":false}");
         assertThat(again.statusCode()).isEqualTo(409);
 
+        // SUP-10: 24h before auto-close the reader receives a TICKET_CLOSE_SOON notice once.
+        jdbc.update(
+                "UPDATE support_tickets SET resolved_at = ? WHERE ticket_no = ?",
+                Timestamp.from(Instant.now().minusSeconds(6 * 86400L + 12 * 3600L)),
+                ticketNo);
+        assertThat(slaService.remindCloseSoon()).isGreaterThanOrEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'TICKET_CLOSE_SOON'",
+                        Integer.class,
+                        reader.userId()))
+                .isEqualTo(1);
+        slaService.remindCloseSoon();
+        assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'TICKET_CLOSE_SOON'",
+                        Integer.class,
+                        reader.userId()))
+                .isEqualTo(1);
         // Auto-close only touches RESOLVED tickets older than the configured window.
         jdbc.update(
                 "UPDATE support_tickets SET resolved_at = ? WHERE ticket_no = ?",
@@ -245,6 +262,16 @@ class SupportKbLifecycleIntegrationTest {
         assertThat(jdbc.queryForObject(
                         "SELECT status FROM support_tickets WHERE ticket_no = ?", String.class, ticketNo))
                 .isEqualTo("CLOSED");
+        JsonNode metrics = json(
+                get(port, "/api/ops/support/metrics", ops.accessToken(), null).body());
+        assertThat(metrics.get("ratedCount").asInt()).isGreaterThanOrEqualTo(1);
+        assertThat(metrics.get("satisfactionRate").isNull()).isFalse();
+
+        // SUP-10: a reply more than 24h after closure is rejected; inside the window it reopens.
+        jdbc.update(
+                "UPDATE support_tickets SET closed_at = ? WHERE ticket_no = ?",
+                Timestamp.from(Instant.now().minusSeconds(25 * 3600L)),
+                ticketNo);
         assertThat(postJson(
                                 port,
                                 "/api/me/tickets/" + ticketNo + "/messages",
@@ -252,11 +279,23 @@ class SupportKbLifecycleIntegrationTest {
                                 "{\"body\":\"结案后还想追问\"}")
                         .statusCode())
                 .isEqualTo(409);
-
-        JsonNode metrics = json(
-                get(port, "/api/ops/support/metrics", ops.accessToken(), null).body());
-        assertThat(metrics.get("ratedCount").asInt()).isGreaterThanOrEqualTo(1);
-        assertThat(metrics.get("satisfactionRate").isNull()).isFalse();
+        jdbc.update(
+                "UPDATE support_tickets SET closed_at = ? WHERE ticket_no = ?",
+                Timestamp.from(Instant.now().minusSeconds(3600L)),
+                ticketNo);
+        assertThat(postJson(
+                                port,
+                                "/api/me/tickets/" + ticketNo + "/messages",
+                                reader.accessToken(),
+                                "{\"body\":\"结案 1 小时内补充说明\"}")
+                        .statusCode())
+                .isEqualTo(200);
+        assertThat(jdbc.queryForObject(
+                        "SELECT status FROM support_tickets WHERE ticket_no = ?", String.class, ticketNo))
+                .isNotEqualTo("CLOSED");
+        assertThat(jdbc.queryForObject(
+                        "SELECT reopen_count FROM support_tickets WHERE ticket_no = ?", Integer.class, ticketNo))
+                .isGreaterThanOrEqualTo(1);
     }
 
     // ---------- attachments: ops upload + EICAR ----------

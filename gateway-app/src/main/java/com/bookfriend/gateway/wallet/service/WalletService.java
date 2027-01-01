@@ -246,6 +246,17 @@ public class WalletService {
     }
 
     /**
+     * MONEY-4: extends the expiry of a still-held request while a long stream keeps producing
+     * output, so the sweeper never reclaims a hold mid-stream. Only moves {@code expires_at}
+     * forward and only for the owning user's {@code HELD} row; a closed/missing hold is a no-op.
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean renewHold(long userId, String requestId, Instant expiresAt) {
+        requireActiveTransaction();
+        return holdMapper.extendExpiry(requestId, userId, expiresAt) == 1;
+    }
+
+    /**
      * Claims overdue holds (SKIP LOCKED) and releases them inside the caller's transaction.
      * Callers are responsible for updating related request rows in the same transaction.
      */

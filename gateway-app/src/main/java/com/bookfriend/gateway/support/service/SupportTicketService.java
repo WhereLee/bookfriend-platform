@@ -46,6 +46,9 @@ public class SupportTicketService {
     public static final String STATUS_RESOLVED = "RESOLVED";
     public static final String STATUS_CLOSED = "CLOSED";
     private static final Set<String> STATUSES = Set.of(STATUS_OPEN, STATUS_IN_PROGRESS, STATUS_RESOLVED, STATUS_CLOSED);
+    /** SUP-10: a CLOSED ticket stays reopenable by the reader for this long after closure. */
+    private static final long CLOSED_REOPEN_WINDOW_SECONDS = 86400L;
+
     private static final Set<String> CATEGORIES = Set.of("BILLING", "USAGE", "ACCOUNT", "OTHER");
     private static final Set<String> PRIORITIES = Set.of("P1", "P2", "P3");
     private static final int MAX_TAGS = 6;
@@ -211,15 +214,25 @@ public class SupportTicketService {
         if (ticket == null || ticket.getUserId() != userId) {
             throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
         }
-        if (STATUS_CLOSED.equals(ticket.getStatus())) {
-            throw new ApiException(ErrorCode.CONFLICT, "工单已结案，如需继续请新开工单");
+        Instant closedAfter = now.minusSeconds(CLOSED_REOPEN_WINDOW_SECONDS);
+        boolean closedWithinWindow = STATUS_CLOSED.equals(ticket.getStatus())
+                && ticket.getClosedAt() != null
+                && !ticket.getClosedAt().isBefore(closedAfter);
+        if (STATUS_CLOSED.equals(ticket.getStatus()) && !closedWithinWindow) {
+            throw new ApiException(ErrorCode.CONFLICT, "工单已结案超过 24 小时，如需继续请新开工单");
         }
         insertMessage(ticket.getId(), "READER", userId, body, now);
-        if (STATUS_RESOLVED.equals(ticket.getStatus())) {
-            // The reader is not satisfied with the resolution: reopen so ops sees it again.
+        if (STATUS_RESOLVED.equals(ticket.getStatus()) || closedWithinWindow) {
+            // SUP-10: the reader is not satisfied (or replies inside the 24h post-close grace
+            // window): reopen so ops sees it again. Reopening a CLOSED ticket is conditional on
+            // closed_at still being inside the window, so a concurrent closure cannot be undone
+            // by a reply that arrived after the deadline.
             String reopened = ticket.getAssignedOpsId() != null ? STATUS_IN_PROGRESS : STATUS_OPEN;
             Instant newResolveDueAt = now.plusSeconds(supportProperties.getResolveMinutes() * 60L);
-            if (ticketMapper.reopenResolved(ticket.getId(), reopened, now, newResolveDueAt) != 1) {
+            int reopenedRows = closedWithinWindow
+                    ? ticketMapper.reopenClosed(ticket.getId(), reopened, now, newResolveDueAt, closedAfter)
+                    : ticketMapper.reopenResolved(ticket.getId(), reopened, now, newResolveDueAt);
+            if (reopenedRows != 1) {
                 throw new ApiException(ErrorCode.CONFLICT, "工单状态已变化，请刷新后重试");
             }
         } else {

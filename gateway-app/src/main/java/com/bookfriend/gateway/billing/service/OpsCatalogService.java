@@ -9,6 +9,7 @@ import com.bookfriend.gateway.billing.model.CreditPackRow;
 import com.bookfriend.gateway.billing.model.PlanRow;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
+import com.bookfriend.gateway.config.MetadataCache;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -44,6 +45,7 @@ public class OpsCatalogService {
     private final CreditPackMapper creditPackMapper;
     private final SubscriptionMapper subscriptionMapper;
     private final ObjectMapper objectMapper;
+    private final MetadataCache metadataCache;
     private final Clock clock;
 
     public OpsCatalogService(
@@ -51,11 +53,13 @@ public class OpsCatalogService {
             CreditPackMapper creditPackMapper,
             SubscriptionMapper subscriptionMapper,
             ObjectMapper objectMapper,
+            MetadataCache metadataCache,
             Clock clock) {
         this.planMapper = planMapper;
         this.creditPackMapper = creditPackMapper;
         this.subscriptionMapper = subscriptionMapper;
         this.objectMapper = objectMapper;
+        this.metadataCache = metadataCache;
         this.clock = clock;
     }
 
@@ -95,6 +99,7 @@ public class OpsCatalogService {
                 StructuredArguments.kv("planId", row.getId()),
                 StructuredArguments.kv("code", row.getCode()),
                 StructuredArguments.kv("operatorId", operatorId));
+        metadataCache.invalidate(ErrorActionService.CACHE_PLAN_CODES);
         return planView(row);
     }
 
@@ -179,6 +184,7 @@ public class OpsCatalogService {
                 StructuredArguments.kv("outcome", "ok"),
                 StructuredArguments.kv("planId", planId),
                 StructuredArguments.kv("operatorId", operatorId));
+        metadataCache.invalidate(ErrorActionService.CACHE_PLAN_CODES);
         return planView(row);
     }
 
@@ -215,6 +221,7 @@ public class OpsCatalogService {
                 StructuredArguments.kv("packId", row.getId()),
                 StructuredArguments.kv("code", row.getCode()),
                 StructuredArguments.kv("operatorId", operatorId));
+        metadataCache.invalidate(ErrorActionService.CACHE_PACK_CODES);
         return packView(row);
     }
 
@@ -258,6 +265,7 @@ public class OpsCatalogService {
                 StructuredArguments.kv("outcome", "ok"),
                 StructuredArguments.kv("packId", packId),
                 StructuredArguments.kv("operatorId", operatorId));
+        metadataCache.invalidate(ErrorActionService.CACHE_PACK_CODES);
         return packView(row);
     }
 

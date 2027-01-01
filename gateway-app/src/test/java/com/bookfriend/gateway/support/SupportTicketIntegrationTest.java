@@ -171,12 +171,17 @@ class SupportTicketIntegrationTest {
                 .contains("已说明")
                 .contains("预冻结不等于实扣");
 
-        // Close, then nothing moves: reader/ops replies and claims are explicit conflicts.
+        // Close. SUP-10: a reader may still reopen a CLOSED ticket inside the 24h grace window;
+        // once that window has passed, reader/ops replies and claims are explicit conflicts.
         HttpResponse<String> closed =
                 postJson(port, "/api/ops/tickets/" + ticketNo + "/close", ops.accessToken(), "{}");
         assertThat(closed.statusCode()).isEqualTo(200);
         assertThat(json(closed.body()).get("status").asText()).isEqualTo("CLOSED");
         assertThat(json(closed.body()).get("closedAt").isNull()).isFalse();
+        jdbc.update(
+                "UPDATE support_tickets SET closed_at = ? WHERE ticket_no = ?",
+                java.sql.Timestamp.from(java.time.Instant.now().minusSeconds(25 * 3600L)),
+                ticketNo);
         HttpResponse<String> afterClose = postJson(
                 port, "/api/me/tickets/" + ticketNo + "/messages", reader.accessToken(), "{\"body\":\"还想再问一句\"}");
         assertThat(afterClose.statusCode()).isEqualTo(409);

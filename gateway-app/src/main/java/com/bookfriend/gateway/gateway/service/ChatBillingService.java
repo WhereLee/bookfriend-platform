@@ -113,6 +113,15 @@ public class ChatBillingService {
     }
 
     /**
+     * MONEY-4: heartbeats the hold expiry while a stream is still producing output. Runs in its
+     * own short transaction so a renewal failure never touches the streaming connection state.
+     */
+    public boolean renewHold(long userId, String requestId, java.time.Instant expiresAt) {
+        return Boolean.TRUE.equals(
+                transactionTemplate.execute(status -> walletService.renewHold(userId, requestId, expiresAt)));
+    }
+
+    /**
      * Charges the settled cost and updates the request row. A late settlement (hold already
      * expired and released) is never auto-charged: it records a reconciliation diff item instead
      * and closes the request with usage recorded and zero cost.

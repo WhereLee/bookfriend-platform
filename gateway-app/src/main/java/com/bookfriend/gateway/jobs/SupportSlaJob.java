@@ -43,8 +43,13 @@ public class SupportSlaJob {
     private void runLocked() {
         try {
             SupportSlaService.ScanResult result = slaService.scan();
+            int reminded = slaService.remindCloseSoon();
             int autoClosed = slaService.autoCloseResolved();
-            if (result.firstResponse() > 0 || result.resolve() > 0 || result.released() > 0 || autoClosed > 0) {
+            if (result.firstResponse() > 0
+                    || result.resolve() > 0
+                    || result.released() > 0
+                    || reminded > 0
+                    || autoClosed > 0) {
                 log.info(
                         "support sla job finished",
                         StructuredArguments.kv("event", "job_finished"),
@@ -53,6 +58,7 @@ public class SupportSlaJob {
                         StructuredArguments.kv("firstResponse", result.firstResponse()),
                         StructuredArguments.kv("resolve", result.resolve()),
                         StructuredArguments.kv("released", result.released()),
+                        StructuredArguments.kv("reminded", reminded),
                         StructuredArguments.kv("autoClosed", autoClosed));
             }
         } catch (RuntimeException e) {

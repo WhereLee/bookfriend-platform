@@ -62,6 +62,15 @@
     LIMIT #{limit}
   </select>
 
+  <update id="extendExpiry">
+    UPDATE holds
+    SET expires_at = #{expiresAt}
+    WHERE request_id = #{requestId}
+      AND user_id = #{userId}
+      AND status = 'HELD'
+      AND expires_at &lt; #{expiresAt}
+  </update>
+
   <select id="selectExpiredForUpdate" resultMap="HoldRowMap">
     SELECT <include refid="holdColumns"/>
     FROM holds

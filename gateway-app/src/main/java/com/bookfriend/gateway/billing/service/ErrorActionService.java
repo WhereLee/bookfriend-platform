@@ -9,6 +9,7 @@ import com.bookfriend.gateway.billing.model.SubscriptionRow;
 import com.bookfriend.gateway.common.api.ErrorAction;
 import com.bookfriend.gateway.common.api.ErrorActionProvider;
 import com.bookfriend.gateway.common.security.AuthPrincipal;
+import com.bookfriend.gateway.config.MetadataCache;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
@@ -23,19 +24,27 @@ import org.springframework.stereotype.Service;
 @Service
 public class ErrorActionService implements ErrorActionProvider {
 
+    /** MONEY-7: catalog code lists are cached (invalidated by OpsCatalogService on any write). */
+    public static final String CACHE_PACK_CODES = "catalog:credit_packs:active";
+
+    public static final String CACHE_PLAN_CODES = "catalog:plans:active";
+
     private final PlanMapper planMapper;
     private final CreditPackMapper creditPackMapper;
     private final SubscriptionMapper subscriptionMapper;
+    private final MetadataCache metadataCache;
     private final Clock clock;
 
     public ErrorActionService(
             PlanMapper planMapper,
             CreditPackMapper creditPackMapper,
             SubscriptionMapper subscriptionMapper,
+            MetadataCache metadataCache,
             Clock clock) {
         this.planMapper = planMapper;
         this.creditPackMapper = creditPackMapper;
         this.subscriptionMapper = subscriptionMapper;
+        this.metadataCache = metadataCache;
         this.clock = clock;
     }
 
@@ -52,9 +61,11 @@ public class ErrorActionService implements ErrorActionProvider {
     @Override
     public List<ErrorAction> insufficientBalanceActions(long userId) {
         List<ErrorAction> actions = new ArrayList<>();
-        List<String> packCodes = creditPackMapper.selectActiveAll().stream()
-                .map(CreditPackRow::getCode)
-                .toList();
+        List<String> packCodes = metadataCache.getOrLoad(
+                CACHE_PACK_CODES,
+                () -> creditPackMapper.selectActiveAll().stream()
+                        .map(CreditPackRow::getCode)
+                        .toList());
         if (!packCodes.isEmpty()) {
             actions.add(ErrorAction.topUp(packCodes));
         }
@@ -65,10 +76,13 @@ public class ErrorActionService implements ErrorActionProvider {
             currentPlanCode = current == null ? null : current.getCode();
         }
         final String exclude = currentPlanCode;
-        List<String> planCodes = planMapper.selectActiveAll().stream()
-                .map(PlanRow::getCode)
-                .filter(code -> !code.equals(exclude))
-                .toList();
+        List<String> activePlanCodes = metadataCache.getOrLoad(
+                CACHE_PLAN_CODES,
+                () -> planMapper.selectActiveAll().stream()
+                        .map(PlanRow::getCode)
+                        .toList());
+        List<String> planCodes =
+                activePlanCodes.stream().filter(code -> !code.equals(exclude)).toList();
         if (!planCodes.isEmpty()) {
             actions.add(ErrorAction.upgrade(planCodes));
         }

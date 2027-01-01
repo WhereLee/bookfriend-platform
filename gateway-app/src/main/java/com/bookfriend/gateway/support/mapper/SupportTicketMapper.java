@@ -51,6 +51,22 @@ public interface SupportTicketMapper {
             @Param("now") Instant now,
             @Param("resolveDueAt") Instant resolveDueAt);
 
+    /** SUP-10: reopens a recently CLOSED ticket (within the grace window) back into the queue. */
+    int reopenClosed(
+            @Param("id") long id,
+            @Param("status") String status,
+            @Param("now") Instant now,
+            @Param("resolveDueAt") Instant resolveDueAt,
+            @Param("closedAfter") Instant closedAfter);
+
+    /** SUP-10: RESOLVED tickets entering the 24h close-soon window and not reminded yet. */
+    List<SupportTicketRow> listCloseSoon(
+            @Param("remindBefore") Instant remindBefore,
+            @Param("closeCutoff") Instant closeCutoff,
+            @Param("limit") int limit);
+
+    int markCloseReminder(@Param("id") long id, @Param("now") Instant now);
+
     int touch(@Param("id") long id, @Param("now") Instant now);
 
     int markFirstResponded(@Param("id") long id, @Param("now") Instant now);

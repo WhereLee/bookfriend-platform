@@ -134,6 +134,11 @@ class AdmissionGateIntegrationTest {
                 public PlanLimits activePlanLimits(long userId) {
                     return null;
                 }
+
+                @Override
+                public EntitlementSnapshot snapshot(long userId) {
+                    return new EntitlementSnapshot(null, null);
+                }
             };
             AdmissionGate brokenGate = new AdmissionGate(
                     brokenTemplate,

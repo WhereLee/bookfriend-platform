@@ -57,6 +57,14 @@ public class AdmissionGate {
 
     /** Atomically checks RPM, concurrency and TPM and reserves one slot plus {@code reservedTokens}. */
     public AdmissionLease acquire(long userId, long reservedTokens) {
+        return acquire(userId, reservedTokens, entitlementQuery.activePlanLimits(userId));
+    }
+
+    /**
+     * MONEY-7: same admission check with plan limits pre-resolved by the caller's entitlement
+     * snapshot, so a chat request reads subscription and plan only once.
+     */
+    public AdmissionLease acquire(long userId, long reservedTokens, EntitlementQuery.PlanLimits plan) {
         long reserve = Math.max(0L, reservedTokens);
         Instant now = clock.instant();
         long epochSecond = now.getEpochSecond();
@@ -64,7 +72,6 @@ public class AdmissionGate {
         int retryAfter = (int) Math.max(1L, 60L - Math.floorMod(epochSecond, 60L));
         String inflightKey = RedisKeys.inflightKey(userId);
         String tpmKey = RedisKeys.tpmKey(userId, minute);
-        EntitlementQuery.PlanLimits plan = entitlementQuery.activePlanLimits(userId);
         int rpmLimit = plan != null ? plan.rpmLimit() : admissionProperties.getRpmLimit();
         int concurrencyLimit = plan != null ? plan.maxConcurrency() : admissionProperties.getMaxConcurrency();
         int tpmLimit = plan != null ? plan.tpmLimit() : admissionProperties.getTpmLimit();

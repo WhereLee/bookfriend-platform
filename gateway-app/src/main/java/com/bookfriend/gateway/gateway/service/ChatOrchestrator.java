@@ -36,6 +36,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.Executors;
@@ -86,6 +87,7 @@ public class ChatOrchestrator {
     private final ObjectMapper objectMapper;
     private final GatewayProperties gatewayProperties;
     private final UpstreamProperties upstreamProperties;
+    private final Clock clock;
 
     public ChatOrchestrator(
             ChannelCatalog catalog,
@@ -102,7 +104,8 @@ public class ChatOrchestrator {
             GatewayMetrics metrics,
             ObjectMapper objectMapper,
             GatewayProperties gatewayProperties,
-            UpstreamProperties upstreamProperties) {
+            UpstreamProperties upstreamProperties,
+            Clock clock) {
         this.catalog = catalog;
         this.router = router;
         this.guard = guard;
@@ -118,6 +121,7 @@ public class ChatOrchestrator {
         this.objectMapper = objectMapper;
         this.gatewayProperties = gatewayProperties;
         this.upstreamProperties = upstreamProperties;
+        this.clock = clock;
     }
 
     public void handle(byte[] rawBody, AuthPrincipal principal, String rawClientFeature, HttpServletResponse response)
@@ -129,7 +133,10 @@ public class ChatOrchestrator {
             throw new ApiException(ErrorCode.MODEL_NOT_FOUND, "模型不存在");
         }
         ModelSpec spec = resolveModelSpec(candidates, request.model());
-        if (!entitlementQuery.isModelAllowed(principal.userId(), request.model())) {
+        // MONEY-7: one entitlement snapshot per request feeds both the model whitelist check and
+        // the admission limits (instead of re-reading subscription/plan at each check).
+        EntitlementQuery.EntitlementSnapshot entitlement = entitlementQuery.snapshot(principal.userId());
+        if (!entitlement.allowsModel(request.model())) {
             throw new ApiException(ErrorCode.MODEL_NOT_ALLOWED, "当前套餐不可使用该模型");
         }
         PriceSnapshot price = pricingService.resolveEffective(request.model());
@@ -146,7 +153,7 @@ public class ChatOrchestrator {
         String clientFeature = sanitizeClientFeature(rawClientFeature);
         String requestId = REQUEST_ID_PREFIX + Tokens.randomHex(13);
         long reservedTokens = promptEstimate + maxOutputTokens;
-        AdmissionLease lease = admissionGate.acquire(principal.userId(), reservedTokens);
+        AdmissionLease lease = admissionGate.acquire(principal.userId(), reservedTokens, entitlement.limits());
         Integer actualTokens = null;
         try {
             try {
@@ -412,7 +419,7 @@ public class ChatOrchestrator {
                 usage.promptTokens(), usage.completionTokens(), price.inputUnitPrice(), price.outputUnitPrice());
         int totalMs = elapsedMs(startedNanos);
         Integer tokensUsed = tokenTotal(usage.promptTokens(), usage.completionTokens());
-        boolean charged = settleWithGuard(
+        SettleOutcome settle = settleWithGuard(
                 requestId,
                 principal.userId(),
                 usage,
@@ -428,8 +435,7 @@ public class ChatOrchestrator {
         response.setHeader("X-BookFriend-Request-Id", requestId);
         response.getOutputStream().write(body);
         response.flushBuffer();
-        metrics.requestCompleted(
-                request.model(), ChatRequestRecorder.STATUS_COMPLETED, charged ? null : "SETTLE_FAILED");
+        metrics.requestCompleted(request.model(), ChatRequestRecorder.STATUS_COMPLETED, settle.metricsError());
         log.info(
                 "chat request completed",
                 StructuredArguments.kv("event", "chat_request_completed"),
@@ -476,10 +482,20 @@ public class ChatOrchestrator {
                 new StreamMonitor(out, upstream.body(), startedNanos, gatewayProperties, upstreamProperties)) {
             monitor.start();
             SseEventReader reader = new SseEventReader(upstream.body());
+            // MONEY-4: renew the hold expiry while the stream keeps producing output so the sweeper
+            // never reclaims a long-running request mid-stream.
+            long holdTtlSeconds = Math.max(1, gatewayProperties.getBilling().getHoldTtlSeconds());
+            long renewIntervalNanos = TimeUnit.SECONDS.toNanos(Math.max(1L, holdTtlSeconds / 3));
+            long lastRenewNanos = System.nanoTime();
             try {
                 byte[] event;
                 while ((event = reader.next()) != null) {
                     monitor.touchRead();
+                    long loopNanos = System.nanoTime();
+                    if (loopNanos - lastRenewNanos >= renewIntervalNanos) {
+                        lastRenewNanos = loopNanos;
+                        renewStreamHold(requestId, principal.userId(), holdTtlSeconds);
+                    }
                     if (SseEventInspector.isDoneMarker(event)) {
                         doneEvent = event;
                         sawDone = true;
@@ -559,10 +575,10 @@ public class ChatOrchestrator {
                 // MONEY-12: record the TPM-return count before settlement so a failed settlement still
                 // returns the real token usage instead of null (which refunds the full reservation).
                 actualTokens = tokenTotal(usage.promptTokens(), usage.completionTokens());
-                boolean charged = settleWithGuard(
+                SettleOutcome settle = settleWithGuard(
                         requestId, principal.userId(), usage, cost, terminalStatus, failureCode, 200, ttftMs, totalMs);
                 if (ChatRequestRecorder.STATUS_COMPLETED.equals(terminalStatus)) {
-                    metrics.requestCompleted(request.model(), terminalStatus, charged ? null : "SETTLE_FAILED");
+                    metrics.requestCompleted(request.model(), terminalStatus, settle.metricsError());
                     log.info(
                             "chat request completed",
                             StructuredArguments.kv("event", "chat_request_completed"),
@@ -622,13 +638,32 @@ public class ChatOrchestrator {
         }
     }
 
+    /** MONEY-4: best-effort hold heartbeat; a failed renewal must never break the stream. */
+    private void renewStreamHold(String requestId, long userId, long holdTtlSeconds) {
+        try {
+            billingService.renewHold(userId, requestId, clock.instant().plusSeconds(holdTtlSeconds));
+        } catch (RuntimeException e) {
+            log.warn(
+                    "stream hold renewal failed",
+                    StructuredArguments.kv("event", "hold_renew_failed"),
+                    StructuredArguments.kv("outcome", "failed"),
+                    StructuredArguments.kv("requestId", requestId),
+                    e);
+        }
+    }
+
     /** MONEY-12: overflows clamp to {@link Integer#MAX_VALUE} instead of wrapping negative. */
     private static int tokenTotal(long promptTokens, long completionTokens) {
         long total = Math.max(0L, promptTokens) + Math.max(0L, completionTokens);
         return (int) Math.min(Integer.MAX_VALUE, total);
     }
 
-    private boolean settleWithGuard(
+    /**
+     * MONEY-12: returns an explicit outcome so callers and metrics distinguish an idempotent replay
+     * of an already-settled request from usage that arrived after the hold expired (unsettled, a
+     * reconciliation diff is recorded) and from a genuine settlement failure.
+     */
+    private SettleOutcome settleWithGuard(
             String requestId,
             long userId,
             ResolvedUsage usage,
@@ -639,7 +674,7 @@ public class ChatOrchestrator {
             Integer ttftMs,
             int totalMs) {
         try {
-            billingService.settleAndRecord(
+            ChatBillingService.SettlementOutcome outcome = billingService.settleAndRecord(
                     requestId,
                     userId,
                     usage.promptTokens(),
@@ -651,14 +686,33 @@ public class ChatOrchestrator {
                     ttftMs,
                     totalMs,
                     cost);
-            return true;
+            if (outcome.charged()) {
+                return SettleOutcome.CHARGED;
+            }
+            return outcome.late() ? SettleOutcome.LATE : SettleOutcome.REPLAYED;
         } catch (SettleInvariantViolationException e) {
             handleSettleViolation(requestId, userId, cost, e);
-            return false;
+            return SettleOutcome.FAILED;
         } catch (org.springframework.dao.DataAccessException e) {
             handleSettlementPersistenceFailure(
                     requestId, userId, usage, cost, status, errorCode, upstreamStatus, ttftMs, totalMs, e);
-            return false;
+            return SettleOutcome.FAILED;
+        }
+    }
+
+    /** Explicit settlement outcome; {@link #metricsError()} maps it onto the completion error label. */
+    enum SettleOutcome {
+        CHARGED,
+        REPLAYED,
+        LATE,
+        FAILED;
+
+        String metricsError() {
+            return switch (this) {
+                case CHARGED, REPLAYED -> null;
+                case LATE -> "SETTLE_LATE";
+                case FAILED -> "SETTLE_FAILED";
+            };
         }
     }
 

@@ -20,6 +20,13 @@ public interface HoldMapper {
 
     int markExpired(@Param("requestId") String requestId, @Param("now") Instant now);
 
+    /**
+     * MONEY-4: extends the expiry of a still-held request while a long stream keeps producing
+     * output. Only ever moves {@code expires_at} forward, and only for the owning user's HELD row.
+     */
+    int extendExpiry(
+            @Param("requestId") String requestId, @Param("userId") long userId, @Param("expiresAt") Instant expiresAt);
+
     /** Claims expired holds for the sweeper; rows stay locked until the surrounding transaction ends. */
     List<HoldRow> selectExpiredForUpdate(@Param("now") Instant now, @Param("limit") int limit);
 
