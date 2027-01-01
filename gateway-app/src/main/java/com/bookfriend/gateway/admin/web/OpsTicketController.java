@@ -1,6 +1,6 @@
 package com.bookfriend.gateway.admin.web;
 
-import com.bookfriend.gateway.auth.model.AuthPrincipal;
+import com.bookfriend.gateway.common.security.AuthPrincipal;
 import com.bookfriend.gateway.support.service.SupportAssistantService;
 import com.bookfriend.gateway.support.service.SupportEvidenceService;
 import com.bookfriend.gateway.support.service.SupportTicketAttachmentService;

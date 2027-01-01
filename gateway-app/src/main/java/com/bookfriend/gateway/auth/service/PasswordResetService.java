@@ -7,7 +7,7 @@ import com.bookfriend.gateway.auth.model.UserRow;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.id.Tokens;
-import com.bookfriend.gateway.notify.service.OutboundMessageService;
+import com.bookfriend.gateway.port.PasswordResetNotifier;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -39,11 +39,10 @@ public class PasswordResetService {
     private static final int PASSWORD_MIN = 8;
     private static final int PASSWORD_MAX = 72;
     private static final String STATUS_ACTIVE = "ACTIVE";
-    private static final String TEMPLATE = "PASSWORD_RESET";
 
     private final UserMapper userMapper;
     private final PasswordResetCodeMapper codeMapper;
-    private final OutboundMessageService outboundMessageService;
+    private final PasswordResetNotifier passwordResetNotifier;
     private final PasswordEncoder passwordEncoder;
     private final RefreshTokenService refreshTokenService;
     private final Clock clock;
@@ -51,13 +50,13 @@ public class PasswordResetService {
     public PasswordResetService(
             UserMapper userMapper,
             PasswordResetCodeMapper codeMapper,
-            OutboundMessageService outboundMessageService,
+            PasswordResetNotifier passwordResetNotifier,
             PasswordEncoder passwordEncoder,
             RefreshTokenService refreshTokenService,
             Clock clock) {
         this.userMapper = userMapper;
         this.codeMapper = codeMapper;
-        this.outboundMessageService = outboundMessageService;
+        this.passwordResetNotifier = passwordResetNotifier;
         this.passwordEncoder = passwordEncoder;
         this.refreshTokenService = refreshTokenService;
         this.clock = clock;
@@ -85,18 +84,13 @@ public class PasswordResetService {
         PasswordResetCodeRow row = new PasswordResetCodeRow();
         row.setUserId(user.getId());
         row.setCodeHash(Tokens.sha256Hex(code));
-        row.setChannel(OutboundMessageService.CHANNEL_EMAIL);
+        row.setChannel("EMAIL");
         row.setRecipient(email);
         row.setAttempts(0);
         row.setExpiresAt(now.plusSeconds(CODE_TTL_MINUTES * 60L));
         row.setCreatedAt(now);
         codeMapper.insert(row);
-        outboundMessageService.sendEmail(
-                email,
-                TEMPLATE,
-                "BookFriend 找回密码验证码",
-                "你的 BookFriend 验证码是 " + code + "，" + CODE_TTL_MINUTES + " 分钟内有效；若非本人操作请忽略。",
-                code);
+        passwordResetNotifier.sendResetCode(email, code, CODE_TTL_MINUTES);
         log.info(
                 "password reset code issued",
                 StructuredArguments.kv("event", "password_reset_code_issued"),

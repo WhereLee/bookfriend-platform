@@ -17,7 +17,7 @@ import com.bookfriend.gateway.billing.service.SubscriptionService;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.money.Micros;
-import com.bookfriend.gateway.service.AdmissionGate;
+import com.bookfriend.gateway.gateway.admission.AdmissionGate;
 import com.bookfriend.gateway.support.DbCleanup;
 import com.bookfriend.gateway.wallet.mapper.WalletMapper;
 import com.bookfriend.gateway.wallet.model.WalletRow;

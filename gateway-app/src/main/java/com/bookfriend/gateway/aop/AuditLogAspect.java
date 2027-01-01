@@ -1,8 +1,8 @@
 package com.bookfriend.gateway.aop;
 
-import com.bookfriend.gateway.auth.model.AuthPrincipal;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.metrics.GatewayMetrics;
+import com.bookfriend.gateway.common.security.AuthPrincipal;
 import com.bookfriend.gateway.common.trace.TraceContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.lang.reflect.Method;

@@ -1,8 +1,8 @@
 package com.bookfriend.gateway.auth.security;
 
-import com.bookfriend.gateway.auth.model.AuthPrincipal;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
+import com.bookfriend.gateway.common.security.AuthPrincipal;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;

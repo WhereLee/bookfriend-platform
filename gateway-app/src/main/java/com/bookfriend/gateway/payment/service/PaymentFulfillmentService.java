@@ -8,16 +8,16 @@ import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.metrics.GatewayMetrics;
 import com.bookfriend.gateway.common.money.Micros;
 import com.bookfriend.gateway.common.time.BusinessCalendar;
+import com.bookfriend.gateway.outbox.OutboxAppender;
 import com.bookfriend.gateway.payment.channel.PaymentChannel;
 import com.bookfriend.gateway.payment.config.PaymentProperties;
-import com.bookfriend.gateway.payment.mapper.OutboxEventMapper;
 import com.bookfriend.gateway.payment.mapper.PaymentCallbackMapper;
 import com.bookfriend.gateway.payment.mapper.PaymentOrderMapper;
 import com.bookfriend.gateway.payment.mapper.RefundOrderMapper;
 import com.bookfriend.gateway.payment.model.PaymentCallbackRow;
 import com.bookfriend.gateway.payment.model.PaymentOrderRow;
 import com.bookfriend.gateway.payment.model.RefundOrderRow;
-import com.bookfriend.gateway.reconciliation.mapper.ReconciliationMapper;
+import com.bookfriend.gateway.port.ReconciliationSink;
 import com.bookfriend.gateway.wallet.mapper.WalletMapper;
 import com.bookfriend.gateway.wallet.model.WalletRow;
 import com.bookfriend.gateway.wallet.service.WalletService;
@@ -54,8 +54,8 @@ public class PaymentFulfillmentService {
     private final RefundOrderMapper refundOrderMapper;
     private final PaymentCallbackMapper callbackMapper;
     private final CreditGrantMapper creditGrantMapper;
-    private final OutboxEventMapper outboxEventMapper;
-    private final ReconciliationMapper reconciliationMapper;
+    private final OutboxAppender outboxAppender;
+    private final ReconciliationSink reconciliationSink;
     private final SubscriptionService subscriptionService;
     private final WalletService walletService;
     private final WalletMapper walletMapper;
@@ -70,8 +70,8 @@ public class PaymentFulfillmentService {
             RefundOrderMapper refundOrderMapper,
             PaymentCallbackMapper callbackMapper,
             CreditGrantMapper creditGrantMapper,
-            OutboxEventMapper outboxEventMapper,
-            ReconciliationMapper reconciliationMapper,
+            OutboxAppender outboxAppender,
+            ReconciliationSink reconciliationSink,
             SubscriptionService subscriptionService,
             WalletService walletService,
             WalletMapper walletMapper,
@@ -84,8 +84,8 @@ public class PaymentFulfillmentService {
         this.refundOrderMapper = refundOrderMapper;
         this.callbackMapper = callbackMapper;
         this.creditGrantMapper = creditGrantMapper;
-        this.outboxEventMapper = outboxEventMapper;
-        this.reconciliationMapper = reconciliationMapper;
+        this.outboxAppender = outboxAppender;
+        this.reconciliationSink = reconciliationSink;
         this.subscriptionService = subscriptionService;
         this.walletService = walletService;
         this.walletMapper = walletMapper;
@@ -426,12 +426,8 @@ public class PaymentFulfillmentService {
     private void recordRefundShortfall(PaymentOrderRow order, RefundOrderRow refund, long refundMicros) {
         Instant now = clock.instant();
         LocalDate bizDate = calendar.bizDate(now);
-        reconciliationMapper.ensureRun("PAYMENT", bizDate, "COMPLETED", now);
-        Long runId = reconciliationMapper.selectRunId("PAYMENT", bizDate);
-        if (runId == null) {
-            throw new IllegalStateException("reconciliation run missing after ensureRun");
-        }
-        reconciliationMapper.insertItem(
+        long runId = reconciliationSink.ensureRun("PAYMENT", bizDate, now);
+        reconciliationSink.insertItem(new ReconciliationSink.NewReconItem(
                 runId,
                 "PAYMENT",
                 null,
@@ -443,7 +439,7 @@ public class PaymentFulfillmentService {
                 "OPEN",
                 "refundNo=" + refund.getRefundNo() + "; credits were used/held at refund confirmation",
                 now,
-                null);
+                null));
         metrics.reconDiffOpen("PAYMENT", "REFUND_CREDITS_SHORTFALL");
         log.error(
                 "refund succeeded at channel but credits could not be clawed back",
@@ -456,8 +452,7 @@ public class PaymentFulfillmentService {
     private void writeOutbox(String eventType, String orderNo, Map<String, Object> payload, Instant now) {
         payload.put("eventType", eventType);
         try {
-            outboxEventMapper.insert(
-                    eventType, "PAYMENT_ORDER", orderNo, objectMapper.writeValueAsString(payload), now, now);
+            outboxAppender.append(eventType, "PAYMENT_ORDER", orderNo, objectMapper.writeValueAsString(payload), now);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("cannot serialize outbox payload", e);
         }

@@ -1,7 +1,6 @@
 package com.bookfriend.gateway.common.api;
 
 import com.bookfriend.gateway.common.trace.TraceContext;
-import com.bookfriend.gateway.service.ErrorActionService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import java.util.List;
@@ -34,7 +33,7 @@ public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
-    private final ErrorActionService errorActionService;
+    private final ErrorActionProvider errorActionProvider;
 
     /** Kept for lightweight unit tests that exercise envelope formatting without the catalog. */
     public GlobalExceptionHandler() {
@@ -42,8 +41,8 @@ public class GlobalExceptionHandler {
     }
 
     @Autowired
-    public GlobalExceptionHandler(ErrorActionService errorActionService) {
-        this.errorActionService = errorActionService;
+    public GlobalExceptionHandler(ErrorActionProvider errorActionProvider) {
+        this.errorActionProvider = errorActionProvider;
     }
 
     @ExceptionHandler(ApiException.class)
@@ -57,10 +56,10 @@ public class GlobalExceptionHandler {
     }
 
     private List<ErrorAction> actionsFor(ErrorCode code) {
-        if (code != ErrorCode.INSUFFICIENT_BALANCE || errorActionService == null) {
+        if (code != ErrorCode.INSUFFICIENT_BALANCE || errorActionProvider == null) {
             return null;
         }
-        List<ErrorAction> actions = errorActionService.insufficientBalanceActionsForCurrentUser();
+        List<ErrorAction> actions = errorActionProvider.insufficientBalanceActionsForCurrentUser();
         return actions.isEmpty() ? null : actions;
     }
 
@@ -126,6 +125,17 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Object> handleNoResource(NoResourceFoundException ex, HttpServletRequest request) {
         logByStatus(ErrorCode.NOT_FOUND, "no resource");
         return response(request, ErrorCode.NOT_FOUND, ErrorCode.NOT_FOUND.defaultMessage(), null, null);
+    }
+
+    /**
+     * Method-security denials ({@code @PreAuthorize}) surface here instead of the filter chain, so they
+     * must map to the same 403 envelope rather than falling through to the generic 500 handler.
+     */
+    @ExceptionHandler(org.springframework.security.access.AccessDeniedException.class)
+    public ResponseEntity<Object> handleAccessDenied(
+            org.springframework.security.access.AccessDeniedException ex, HttpServletRequest request) {
+        logByStatus(ErrorCode.FORBIDDEN, "access denied");
+        return response(request, ErrorCode.FORBIDDEN, ErrorCode.FORBIDDEN.defaultMessage(), null, null);
     }
 
     @ExceptionHandler(Exception.class)

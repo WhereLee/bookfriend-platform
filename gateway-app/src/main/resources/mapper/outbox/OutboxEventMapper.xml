@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.outbox.mapper.OutboxEventMapper">
+
+  <insert id="insert">
+    INSERT INTO outbox_events (event_type, aggregate_type, aggregate_id, payload_json, status, attempts,
+                               next_attempt_at, created_at)
+    VALUES (#{eventType}, #{aggregateType}, #{aggregateId}, CAST(#{payloadJson} AS JSON), 'PENDING', 0,
+            #{nextAttemptAt}, #{createdAt})
+  </insert>
+
+  <select id="selectByAggregate" resultType="com.bookfriend.gateway.outbox.model.OutboxEventRow">
+    SELECT id, event_type, aggregate_type, aggregate_id, CAST(payload_json AS CHAR) AS payload_json, status,
+           attempts, next_attempt_at, last_error, created_at, published_at
+    FROM outbox_events
+    WHERE aggregate_type = #{aggregateType} AND aggregate_id = #{aggregateId}
+    ORDER BY id
+  </select>
+
+  <select id="selectDueForUpdate" resultType="com.bookfriend.gateway.outbox.model.OutboxEventRow">
+    SELECT id, event_type, aggregate_type, aggregate_id, CAST(payload_json AS CHAR) AS payload_json, status,
+           attempts, next_attempt_at, last_error, created_at, published_at
+    FROM outbox_events
+    WHERE status = 'PENDING' AND next_attempt_at &lt;= #{now}
+    ORDER BY id
+    LIMIT #{limit}
+    FOR UPDATE SKIP LOCKED
+  </select>
+
+  <update id="markPublished">
+    UPDATE outbox_events
+    SET status = 'PUBLISHED', published_at = #{now}, last_error = NULL
+    WHERE id = #{id} AND status = 'PENDING'
+  </update>
+
+  <update id="markRetry">
+    UPDATE outbox_events
+    SET attempts = #{attempts}, next_attempt_at = #{nextAttemptAt}, last_error = #{lastError}
+    WHERE id = #{id} AND status = 'PENDING'
+  </update>
+
+  <update id="markFailed">
+    UPDATE outbox_events
+    SET status = 'FAILED', attempts = #{attempts}, last_error = #{lastError}
+    WHERE id = #{id} AND status = 'PENDING'
+  </update>
+
+</mapper>

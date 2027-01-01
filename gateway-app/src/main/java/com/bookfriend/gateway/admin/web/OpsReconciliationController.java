@@ -1,7 +1,7 @@
 package com.bookfriend.gateway.admin.web;
 
 import com.bookfriend.gateway.admin.service.OpsReconciliationService;
-import com.bookfriend.gateway.auth.model.AuthPrincipal;
+import com.bookfriend.gateway.common.security.AuthPrincipal;
 import com.bookfriend.gateway.reconciliation.model.ReconciliationItemRow;
 import com.bookfriend.gateway.reconciliation.model.ReconciliationRunRow;
 import com.bookfriend.gateway.reconciliation.service.ReconciliationService;

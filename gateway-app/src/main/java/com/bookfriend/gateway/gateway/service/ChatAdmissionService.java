@@ -1,7 +1,7 @@
 package com.bookfriend.gateway.gateway.service;
 
-import com.bookfriend.gateway.auth.model.AuthPrincipal;
 import com.bookfriend.gateway.common.money.Micros;
+import com.bookfriend.gateway.common.security.AuthPrincipal;
 import com.bookfriend.gateway.config.GatewayProperties;
 import com.bookfriend.gateway.metering.model.PriceSnapshot;
 import com.bookfriend.gateway.metering.service.TokenEstimator;

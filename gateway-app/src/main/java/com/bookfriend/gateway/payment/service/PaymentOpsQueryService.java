@@ -1,0 +1,128 @@
+package com.bookfriend.gateway.payment.service;
+
+import com.bookfriend.gateway.common.api.ApiException;
+import com.bookfriend.gateway.common.api.ErrorCode;
+import com.bookfriend.gateway.payment.mapper.PaymentOrderMapper;
+import com.bookfriend.gateway.payment.mapper.RefundOrderMapper;
+import com.bookfriend.gateway.payment.model.PaymentOrderRow;
+import com.bookfriend.gateway.payment.model.RefundOrderRow;
+import java.time.Instant;
+import java.util.List;
+import org.springframework.stereotype.Service;
+
+/** Read-only ops queries owned by the payment domain: orders and refunds (keyset paginated). */
+@Service
+public class PaymentOpsQueryService {
+
+    private static final int DEFAULT_LIMIT = 50;
+    private static final int MAX_LIMIT = 200;
+
+    private final PaymentOrderMapper paymentOrderMapper;
+    private final RefundOrderMapper refundOrderMapper;
+
+    public PaymentOpsQueryService(PaymentOrderMapper paymentOrderMapper, RefundOrderMapper refundOrderMapper) {
+        this.paymentOrderMapper = paymentOrderMapper;
+        this.refundOrderMapper = refundOrderMapper;
+    }
+
+    public Page<OrderAdminView> orders(String status, Long userId, Long beforeId, Integer limit) {
+        int size = normalizeLimit(limit);
+        List<PaymentOrderRow> rows = paymentOrderMapper.selectForOps(blankToNull(status), userId, beforeId, size + 1);
+        boolean hasMore = rows.size() > size;
+        List<PaymentOrderRow> page = hasMore ? rows.subList(0, size) : rows;
+        List<OrderAdminView> items =
+                page.stream().map(PaymentOpsQueryService::orderView).toList();
+        Long next = hasMore ? items.get(items.size() - 1).id() : null;
+        return new Page<>(items, next);
+    }
+
+    public Page<RefundAdminView> refunds(String orderNo, String status, Long beforeId, Integer limit) {
+        int size = normalizeLimit(limit);
+        List<RefundOrderRow> rows =
+                refundOrderMapper.selectForOps(blankToNull(orderNo), blankToNull(status), beforeId, size + 1);
+        boolean hasMore = rows.size() > size;
+        List<RefundOrderRow> page = hasMore ? rows.subList(0, size) : rows;
+        List<RefundAdminView> items =
+                page.stream().map(PaymentOpsQueryService::refundView).toList();
+        Long next = hasMore ? items.get(items.size() - 1).id() : null;
+        return new Page<>(items, next);
+    }
+
+    private static OrderAdminView orderView(PaymentOrderRow row) {
+        return new OrderAdminView(
+                row.getId(),
+                row.getOrderNo(),
+                row.getUserId(),
+                row.getProductType(),
+                row.getProductCode(),
+                row.getAmountFen(),
+                row.getIncludedMicros(),
+                row.getStatus(),
+                row.getChannel(),
+                row.getChannelTradeNo(),
+                row.getPayUrl(),
+                row.getPaidAt(),
+                row.getClosedAt(),
+                row.getCreatedAt());
+    }
+
+    private static RefundAdminView refundView(RefundOrderRow row) {
+        return new RefundAdminView(
+                row.getId(),
+                row.getRefundNo(),
+                row.getOrderNo(),
+                row.getUserId(),
+                row.getAmountFen(),
+                row.getReason(),
+                row.getStatus(),
+                row.getChannelRefundNo(),
+                row.getFailReason(),
+                row.getCreatedAt(),
+                row.getFinishedAt());
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private static int normalizeLimit(Integer limit) {
+        if (limit == null) {
+            return DEFAULT_LIMIT;
+        }
+        if (limit < 1 || limit > MAX_LIMIT) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "limit 必须在 1 到 " + MAX_LIMIT + " 之间");
+        }
+        return limit;
+    }
+
+    public record Page<T>(List<T> items, Long nextBeforeId) {}
+
+    public record OrderAdminView(
+            Long id,
+            String orderNo,
+            long userId,
+            String productType,
+            String productCode,
+            long amountFen,
+            long includedMicros,
+            String status,
+            String channel,
+            String channelTradeNo,
+            String payUrl,
+            Instant paidAt,
+            Instant closedAt,
+            Instant createdAt) {}
+
+    public record RefundAdminView(
+            Long id,
+            String refundNo,
+            String orderNo,
+            long userId,
+            long amountFen,
+            String reason,
+            String status,
+            String channelRefundNo,
+            String failReason,
+            Instant createdAt,
+            Instant finishedAt) {}
+}

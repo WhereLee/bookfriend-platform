@@ -1,6 +1,6 @@
 package com.bookfriend.gateway.auth.web;
 
-import com.bookfriend.gateway.auth.model.AuthPrincipal;
+import com.bookfriend.gateway.common.security.AuthPrincipal;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;

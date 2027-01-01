@@ -3,6 +3,7 @@ package com.bookfriend.gateway.query.service;
 import com.bookfriend.gateway.billing.service.ReaderSubscriptionService;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorAction;
+import com.bookfriend.gateway.common.api.ErrorActionProvider;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.time.BusinessCalendar;
 import com.bookfriend.gateway.metering.service.PricingService;
@@ -11,7 +12,6 @@ import com.bookfriend.gateway.query.model.UsageClientRow;
 import com.bookfriend.gateway.query.model.UsageDailyRow;
 import com.bookfriend.gateway.query.model.UsageFailedRow;
 import com.bookfriend.gateway.query.model.UsageModelRow;
-import com.bookfriend.gateway.service.ErrorActionService;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -34,7 +34,7 @@ public class UsageSummaryService {
     private final ReaderStatsMapper statsMapper;
     private final ReaderQueryService readerQueryService;
     private final ReaderSubscriptionService subscriptionService;
-    private final ErrorActionService errorActionService;
+    private final ErrorActionProvider errorActionProvider;
     private final PricingService pricingService;
     private final BusinessCalendar calendar;
     private final Clock clock;
@@ -43,14 +43,14 @@ public class UsageSummaryService {
             ReaderStatsMapper statsMapper,
             ReaderQueryService readerQueryService,
             ReaderSubscriptionService subscriptionService,
-            ErrorActionService errorActionService,
+            ErrorActionProvider errorActionProvider,
             PricingService pricingService,
             BusinessCalendar calendar,
             Clock clock) {
         this.statsMapper = statsMapper;
         this.readerQueryService = readerQueryService;
         this.subscriptionService = subscriptionService;
-        this.errorActionService = errorActionService;
+        this.errorActionProvider = errorActionProvider;
         this.pricingService = pricingService;
         this.calendar = calendar;
         this.clock = clock;
@@ -109,7 +109,7 @@ public class UsageSummaryService {
         if (dailyBurnMicros > 0) {
             estimatedDaysRemaining = wallet.totalAvailableMicros() / dailyBurnMicros;
         }
-        List<ErrorAction> actions = errorActionService.insufficientBalanceActions(userId);
+        List<ErrorAction> actions = errorActionProvider.insufficientBalanceActions(userId);
         return new UsageSummaryView(
                 from,
                 to,

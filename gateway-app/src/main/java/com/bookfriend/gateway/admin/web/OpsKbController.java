@@ -1,6 +1,6 @@
 package com.bookfriend.gateway.admin.web;
 
-import com.bookfriend.gateway.auth.model.AuthPrincipal;
+import com.bookfriend.gateway.common.security.AuthPrincipal;
 import com.bookfriend.gateway.support.service.SupportKbService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;

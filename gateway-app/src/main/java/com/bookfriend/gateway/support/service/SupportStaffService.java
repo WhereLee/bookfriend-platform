@@ -1,10 +1,9 @@
 package com.bookfriend.gateway.support.service;
 
 import com.bookfriend.gateway.aop.AuditLog;
-import com.bookfriend.gateway.auth.mapper.UserMapper;
-import com.bookfriend.gateway.auth.model.UserRow;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
+import com.bookfriend.gateway.port.UserDirectory;
 import com.bookfriend.gateway.support.mapper.SupportStaffMapper;
 import com.bookfriend.gateway.support.model.StaffLoadRow;
 import com.bookfriend.gateway.support.model.SupportStaffRow;
@@ -39,12 +38,12 @@ public class SupportStaffService {
     private static final int MAX_MAX_OPEN = 200;
 
     private final SupportStaffMapper staffMapper;
-    private final UserMapper userMapper;
+    private final UserDirectory userDirectory;
     private final Clock clock;
 
-    public SupportStaffService(SupportStaffMapper staffMapper, UserMapper userMapper, Clock clock) {
+    public SupportStaffService(SupportStaffMapper staffMapper, UserDirectory userDirectory, Clock clock) {
         this.staffMapper = staffMapper;
-        this.userMapper = userMapper;
+        this.userDirectory = userDirectory;
         this.clock = clock;
     }
 
@@ -60,8 +59,7 @@ public class SupportStaffService {
         if (userId == null) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "请选择工作人员账号");
         }
-        UserRow user = userMapper.selectById(userId);
-        if (user == null || !"OPS".equals(user.getRole())) {
+        if (!userDirectory.isOps(userId)) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "只能为 OPS 角色的账号建立工作人员档案");
         }
         String displayName = trim(rawDisplayName);

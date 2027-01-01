@@ -46,19 +46,288 @@ class ArchitectureTest {
     }
 
     @Test
-    void commonPackageDoesNotDependOnFeaturePackages() {
+    void commonIsAPureLeafPackage() {
         noClasses()
                 .that()
                 .resideInAPackage("com.bookfriend.gateway.common..")
                 .should()
                 .dependOnClassesThat()
                 .resideInAnyPackage(
+                        "com.bookfriend.gateway.admin..",
+                        "com.bookfriend.gateway.aop..",
                         "com.bookfriend.gateway.auth..",
-                        "com.bookfriend.gateway.wallet..",
+                        "com.bookfriend.gateway.billing..",
+                        "com.bookfriend.gateway.config..",
                         "com.bookfriend.gateway.gateway..",
+                        "com.bookfriend.gateway.jobs..",
+                        "com.bookfriend.gateway.metering..",
                         "com.bookfriend.gateway.mock..",
-                        "com.bookfriend.gateway.config..")
-                .because("common is a leaf shared by all features")
+                        "com.bookfriend.gateway.mq..",
+                        "com.bookfriend.gateway.notify..",
+                        "com.bookfriend.gateway.outbox..",
+                        "com.bookfriend.gateway.payment..",
+                        "com.bookfriend.gateway.persistence..",
+                        "com.bookfriend.gateway.port..",
+                        "com.bookfriend.gateway.query..",
+                        "com.bookfriend.gateway.reconciliation..",
+                        "com.bookfriend.gateway.support..",
+                        "com.bookfriend.gateway.wallet..",
+                        "com.bookfriend.gateway.web..")
+                .because("common is a leaf shared by all features; cross-domain contracts live in ..port..")
+                .allowEmptyShould(true)
+                .check(productionClasses);
+    }
+
+    @Test
+    void aopOnlyDependsOnCommonAndPorts() {
+        noClasses()
+                .that()
+                .resideInAPackage("com.bookfriend.gateway.aop..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage(
+                        "com.bookfriend.gateway.admin..",
+                        "com.bookfriend.gateway.auth..",
+                        "com.bookfriend.gateway.billing..",
+                        "com.bookfriend.gateway.config..",
+                        "com.bookfriend.gateway.gateway..",
+                        "com.bookfriend.gateway.metering..",
+                        "com.bookfriend.gateway.notify..",
+                        "com.bookfriend.gateway.outbox..",
+                        "com.bookfriend.gateway.payment..",
+                        "com.bookfriend.gateway.query..",
+                        "com.bookfriend.gateway.reconciliation..",
+                        "com.bookfriend.gateway.support..",
+                        "com.bookfriend.gateway.wallet..")
+                .because("audit/idempotency aspects are platform infrastructure; they use ports, not domain internals")
+                .allowEmptyShould(true)
+                .check(productionClasses);
+    }
+
+    @Test
+    void walletOnlyDependsOnCommonAndPorts() {
+        noClasses()
+                .that()
+                .resideInAPackage("com.bookfriend.gateway.wallet..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage(
+                        "com.bookfriend.gateway.admin..",
+                        "com.bookfriend.gateway.aop..",
+                        "com.bookfriend.gateway.auth..",
+                        "com.bookfriend.gateway.billing..",
+                        "com.bookfriend.gateway.config..",
+                        "com.bookfriend.gateway.gateway..",
+                        "com.bookfriend.gateway.metering..",
+                        "com.bookfriend.gateway.notify..",
+                        "com.bookfriend.gateway.outbox..",
+                        "com.bookfriend.gateway.payment..",
+                        "com.bookfriend.gateway.query..",
+                        "com.bookfriend.gateway.reconciliation..",
+                        "com.bookfriend.gateway.support..")
+                .because("wallet is the money core: it exposes ports and never imports other domains")
+                .allowEmptyShould(true)
+                .check(productionClasses);
+    }
+
+    @Test
+    void notifyOnlyDependsOnCommonPortsAndItsOwnConfig() {
+        noClasses()
+                .that()
+                .resideInAPackage("com.bookfriend.gateway.notify..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage(
+                        "com.bookfriend.gateway.admin..",
+                        "com.bookfriend.gateway.aop..",
+                        "com.bookfriend.gateway.auth..",
+                        "com.bookfriend.gateway.billing..",
+                        "com.bookfriend.gateway.gateway..",
+                        "com.bookfriend.gateway.metering..",
+                        "com.bookfriend.gateway.outbox..",
+                        "com.bookfriend.gateway.payment..",
+                        "com.bookfriend.gateway.query..",
+                        "com.bookfriend.gateway.reconciliation..",
+                        "com.bookfriend.gateway.support..",
+                        "com.bookfriend.gateway.wallet..")
+                .because(
+                        "notify is a downstream channel: thresholds arrive through ports, never through other domains' tables")
+                .allowEmptyShould(true)
+                .check(productionClasses);
+    }
+
+    @Test
+    void reconciliationOnlyDependsOnCommonAopAndPorts() {
+        noClasses()
+                .that()
+                .resideInAPackage("com.bookfriend.gateway.reconciliation..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage(
+                        "com.bookfriend.gateway.admin..",
+                        "com.bookfriend.gateway.auth..",
+                        "com.bookfriend.gateway.billing..",
+                        "com.bookfriend.gateway.config..",
+                        "com.bookfriend.gateway.gateway..",
+                        "com.bookfriend.gateway.metering..",
+                        "com.bookfriend.gateway.notify..",
+                        "com.bookfriend.gateway.outbox..",
+                        "com.bookfriend.gateway.payment..",
+                        "com.bookfriend.gateway.query..",
+                        "com.bookfriend.gateway.support..",
+                        "com.bookfriend.gateway.wallet..")
+                .because("reconciliation reads domain tables via its own SQL and exposes ports for writers")
+                .allowEmptyShould(true)
+                .check(productionClasses);
+    }
+
+    @Test
+    void meteringStaysBelowMoneyAndRequestLayers() {
+        noClasses()
+                .that()
+                .resideInAPackage("com.bookfriend.gateway.metering..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage(
+                        "com.bookfriend.gateway.admin..",
+                        "com.bookfriend.gateway.auth..",
+                        "com.bookfriend.gateway.billing..",
+                        "com.bookfriend.gateway.gateway..",
+                        "com.bookfriend.gateway.notify..",
+                        "com.bookfriend.gateway.outbox..",
+                        "com.bookfriend.gateway.payment..",
+                        "com.bookfriend.gateway.query..",
+                        "com.bookfriend.gateway.reconciliation..",
+                        "com.bookfriend.gateway.support..",
+                        "com.bookfriend.gateway.wallet..")
+                .because("pricing/metering must stay independent of request orchestration and money mutation")
+                .allowEmptyShould(true)
+                .check(productionClasses);
+    }
+
+    @Test
+    void supportStaysWithinAllowedDependencies() {
+        noClasses()
+                .that()
+                .resideInAPackage("com.bookfriend.gateway.support..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage(
+                        "com.bookfriend.gateway.admin..",
+                        "com.bookfriend.gateway.auth..",
+                        "com.bookfriend.gateway.billing..",
+                        "com.bookfriend.gateway.gateway..",
+                        "com.bookfriend.gateway.metering..",
+                        "com.bookfriend.gateway.outbox..",
+                        "com.bookfriend.gateway.query..",
+                        "com.bookfriend.gateway.reconciliation..",
+                        "com.bookfriend.gateway.wallet..")
+                .because("support reads other domains only through ..port.. and calls payment services for refunds")
+                .allowEmptyShould(true)
+                .check(productionClasses);
+    }
+
+    @Test
+    void onlyAuthAndSeedTouchIdentityPersistence() {
+        noClasses()
+                .that()
+                .resideOutsideOfPackages("com.bookfriend.gateway.auth..", "com.bookfriend.gateway.config..")
+                .should()
+                .dependOnClassesThat()
+                .haveFullyQualifiedName("com.bookfriend.gateway.auth.mapper.UserMapper")
+                .because(
+                        "identity persistence is owned by auth; other domains use port.UserDirectory / port.UserLookup")
+                .allowEmptyShould(true)
+                .check(productionClasses);
+        noClasses()
+                .that()
+                .resideOutsideOfPackages("com.bookfriend.gateway.auth..", "com.bookfriend.gateway.config..")
+                .should()
+                .dependOnClassesThat()
+                .haveFullyQualifiedName("com.bookfriend.gateway.auth.mapper.RefreshTokenMapper")
+                .because("session persistence is owned by auth services")
+                .allowEmptyShould(true)
+                .check(productionClasses);
+        noClasses()
+                .that()
+                .resideOutsideOfPackages("com.bookfriend.gateway.auth..", "com.bookfriend.gateway.config..")
+                .should()
+                .dependOnClassesThat()
+                .haveFullyQualifiedName("com.bookfriend.gateway.auth.mapper.ServiceTokenMapper")
+                .because("service-token persistence is owned by auth services")
+                .allowEmptyShould(true)
+                .check(productionClasses);
+        noClasses()
+                .that()
+                .resideOutsideOfPackages("com.bookfriend.gateway.auth..", "com.bookfriend.gateway.config..")
+                .should()
+                .dependOnClassesThat()
+                .haveFullyQualifiedName("com.bookfriend.gateway.auth.model.UserRow")
+                .because("user rows stay inside auth; other domains consume port.UserDirectory snapshots")
+                .allowEmptyShould(true)
+                .check(productionClasses);
+    }
+
+    @Test
+    void adminServicesNeverTouchForeignMappers() {
+        noClasses()
+                .that()
+                .resideInAPackage("com.bookfriend.gateway.admin..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage(
+                        "com.bookfriend.gateway.auth.mapper..",
+                        "com.bookfriend.gateway.billing.mapper..",
+                        "com.bookfriend.gateway.gateway.mapper..",
+                        "com.bookfriend.gateway.gateway.upstream.mapper..",
+                        "com.bookfriend.gateway.metering.mapper..",
+                        "com.bookfriend.gateway.notify.mapper..",
+                        "com.bookfriend.gateway.payment.mapper..",
+                        "com.bookfriend.gateway.reconciliation.mapper..",
+                        "com.bookfriend.gateway.support.mapper..",
+                        "com.bookfriend.gateway.wallet.mapper..",
+                        "com.bookfriend.gateway.query.mapper..",
+                        "com.bookfriend.gateway.outbox.mapper..",
+                        "com.bookfriend.gateway.aop.AuditMapper")
+                .because(
+                        "ops is an application layer: it orchestrates domain services and ports, never foreign mappers")
+                .allowEmptyShould(true)
+                .check(productionClasses);
+    }
+
+    @Test
+    void noFeatureDependsOnAdminOrQueryReadModel() {
+        noClasses()
+                .that()
+                .resideOutsideOfPackage("com.bookfriend.gateway.admin..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAPackage("com.bookfriend.gateway.admin..")
+                .because("admin is the top application layer; domains must not depend on it")
+                .allowEmptyShould(true)
+                .check(productionClasses);
+        noClasses()
+                .that()
+                .resideOutsideOfPackage("com.bookfriend.gateway.query..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAPackage("com.bookfriend.gateway.query..")
+                .because("query is a top read-model layer; domains expose read ports instead of depending on it")
+                .allowEmptyShould(true)
+                .check(productionClasses);
+    }
+
+    @Test
+    void opsControllersMustDeclarePreAuthorize() {
+        com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes()
+                .that()
+                .resideInAPackage("com.bookfriend.gateway.admin.web..")
+                .and()
+                .areAnnotatedWith(org.springframework.web.bind.annotation.RestController.class)
+                .should()
+                .beAnnotatedWith(org.springframework.security.access.prepost.PreAuthorize.class)
+                .because(
+                        "every ops controller must carry an explicit role guard in addition to the /api/ops/** path rule")
                 .allowEmptyShould(true)
                 .check(productionClasses);
     }

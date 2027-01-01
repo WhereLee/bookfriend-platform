@@ -29,6 +29,12 @@ public interface LedgerMapper {
 
     long countUserEntries(@Param("userId") long userId);
 
+    long sumConsumption(
+            @Param("userId") long userId,
+            @Param("accountType") String accountType,
+            @Param("from") Instant from,
+            @Param("to") Instant to);
+
     java.util.List<com.bookfriend.gateway.wallet.model.LedgerEntryViewRow> selectByUser(
             @Param("userId") long userId, @Param("beforeId") Long beforeId, @Param("limit") int limit);
 }

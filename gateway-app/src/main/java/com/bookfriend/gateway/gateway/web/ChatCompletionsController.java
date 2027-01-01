@@ -1,8 +1,8 @@
 package com.bookfriend.gateway.gateway.web;
 
-import com.bookfriend.gateway.auth.model.AuthPrincipal;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
+import com.bookfriend.gateway.common.security.AuthPrincipal;
 import com.bookfriend.gateway.config.GatewayProperties;
 import com.bookfriend.gateway.gateway.service.ChatOrchestrator;
 import io.swagger.v3.oas.annotations.tags.Tag;

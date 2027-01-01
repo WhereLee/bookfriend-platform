@@ -1,8 +1,8 @@
 package com.bookfriend.gateway.payment.web;
 
-import com.bookfriend.gateway.auth.model.AuthPrincipal;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
+import com.bookfriend.gateway.common.security.AuthPrincipal;
 import com.bookfriend.gateway.payment.service.PaymentOrderService;
 import com.bookfriend.gateway.payment.service.RefundService;
 import io.swagger.v3.oas.annotations.tags.Tag;

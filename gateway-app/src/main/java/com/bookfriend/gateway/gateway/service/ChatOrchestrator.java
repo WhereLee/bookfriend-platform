@@ -1,15 +1,16 @@
 package com.bookfriend.gateway.gateway.service;
 
-import com.bookfriend.gateway.auth.model.AuthPrincipal;
-import com.bookfriend.gateway.billing.service.EntitlementService;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.api.OpenAiErrorResponse;
 import com.bookfriend.gateway.common.id.Tokens;
 import com.bookfriend.gateway.common.metrics.GatewayMetrics;
 import com.bookfriend.gateway.common.money.Micros;
+import com.bookfriend.gateway.common.security.AuthPrincipal;
 import com.bookfriend.gateway.common.trace.TraceContext;
 import com.bookfriend.gateway.config.GatewayProperties;
+import com.bookfriend.gateway.gateway.admission.AdmissionGate;
+import com.bookfriend.gateway.gateway.admission.AdmissionLease;
 import com.bookfriend.gateway.gateway.sse.SseEventInspector;
 import com.bookfriend.gateway.gateway.sse.SseEventReader;
 import com.bookfriend.gateway.gateway.upstream.ChannelGuard;
@@ -22,9 +23,8 @@ import com.bookfriend.gateway.metering.service.CompletionEstimator;
 import com.bookfriend.gateway.metering.service.CostCalculator;
 import com.bookfriend.gateway.metering.service.PricingService;
 import com.bookfriend.gateway.metering.service.TokenEstimator;
-import com.bookfriend.gateway.reconciliation.service.ReconciliationDiffService;
-import com.bookfriend.gateway.service.AdmissionGate;
-import com.bookfriend.gateway.service.AdmissionLease;
+import com.bookfriend.gateway.port.EntitlementQuery;
+import com.bookfriend.gateway.port.UsageDiffRecorder;
 import com.bookfriend.gateway.wallet.service.SettleInvariantViolationException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -79,9 +79,9 @@ public class ChatOrchestrator {
     private final ChatAdmissionService admissionService;
     private final ChatBillingService billingService;
     private final PricingService pricingService;
-    private final EntitlementService entitlementService;
+    private final EntitlementQuery entitlementQuery;
     private final AdmissionGate admissionGate;
-    private final ReconciliationDiffService diffService;
+    private final UsageDiffRecorder usageDiffRecorder;
     private final GatewayMetrics metrics;
     private final ObjectMapper objectMapper;
     private final GatewayProperties gatewayProperties;
@@ -96,9 +96,9 @@ public class ChatOrchestrator {
             ChatAdmissionService admissionService,
             ChatBillingService billingService,
             PricingService pricingService,
-            EntitlementService entitlementService,
+            EntitlementQuery entitlementQuery,
             AdmissionGate admissionGate,
-            ReconciliationDiffService diffService,
+            UsageDiffRecorder usageDiffRecorder,
             GatewayMetrics metrics,
             ObjectMapper objectMapper,
             GatewayProperties gatewayProperties,
@@ -111,9 +111,9 @@ public class ChatOrchestrator {
         this.admissionService = admissionService;
         this.billingService = billingService;
         this.pricingService = pricingService;
-        this.entitlementService = entitlementService;
+        this.entitlementQuery = entitlementQuery;
         this.admissionGate = admissionGate;
-        this.diffService = diffService;
+        this.usageDiffRecorder = usageDiffRecorder;
         this.metrics = metrics;
         this.objectMapper = objectMapper;
         this.gatewayProperties = gatewayProperties;
@@ -129,7 +129,7 @@ public class ChatOrchestrator {
             throw new ApiException(ErrorCode.MODEL_NOT_FOUND, "模型不存在");
         }
         ModelSpec spec = resolveModelSpec(candidates, request.model());
-        if (!entitlementService.isModelAllowed(principal.userId(), request.model())) {
+        if (!entitlementQuery.isModelAllowed(principal.userId(), request.model())) {
             throw new ApiException(ErrorCode.MODEL_NOT_ALLOWED, "当前套餐不可使用该模型");
         }
         PriceSnapshot price = pricingService.resolveEffective(request.model());
@@ -698,7 +698,7 @@ public class ChatOrchestrator {
                 StructuredArguments.kv("expected", cost.amount()),
                 StructuredArguments.kv("detail", e.getMessage()));
         try {
-            diffService.recordSettleInvariantViolation(requestId, userId, cost.amount(), e.getMessage());
+            usageDiffRecorder.recordSettleInvariantViolation(requestId, userId, cost.amount(), e.getMessage());
         } catch (RuntimeException diffError) {
             log.error(
                     "failed to record settlement invariant diff",

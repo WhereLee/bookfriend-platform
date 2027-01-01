@@ -116,6 +116,12 @@ public class ReconciliationService {
         return value == null || value.isBlank() ? null : value.trim();
     }
 
+    /** Read-only status probe used by ops adjustment before resolving an item. */
+    public boolean isItemOpen(long itemId) {
+        ReconciliationItemRow item = getItem(itemId);
+        return STATUS_OPEN.equals(item.getStatus());
+    }
+
     public ReconciliationItemRow getItem(long itemId) {
         ReconciliationItemRow item = reconciliationMapper.selectItemById(itemId);
         if (item == null) {

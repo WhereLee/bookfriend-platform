@@ -1,12 +1,12 @@
 package com.bookfriend.gateway.gateway.web;
 
-import com.bookfriend.gateway.auth.model.AuthPrincipal;
-import com.bookfriend.gateway.billing.service.EntitlementService;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
+import com.bookfriend.gateway.common.security.AuthPrincipal;
 import com.bookfriend.gateway.gateway.service.ChannelCatalog;
 import com.bookfriend.gateway.gateway.service.ModelSpec;
 import com.bookfriend.gateway.metering.service.PricingService;
+import com.bookfriend.gateway.port.EntitlementQuery;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -24,13 +24,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class ModelsController {
 
     private final ChannelCatalog catalog;
-    private final EntitlementService entitlementService;
+    private final EntitlementQuery entitlementQuery;
     private final PricingService pricingService;
 
-    public ModelsController(
-            ChannelCatalog catalog, EntitlementService entitlementService, PricingService pricingService) {
+    public ModelsController(ChannelCatalog catalog, EntitlementQuery entitlementQuery, PricingService pricingService) {
         this.catalog = catalog;
-        this.entitlementService = entitlementService;
+        this.entitlementQuery = entitlementQuery;
         this.pricingService = pricingService;
     }
 
@@ -52,7 +51,7 @@ public class ModelsController {
     }
 
     private boolean allowed(AuthPrincipal principal, ModelSpec spec) {
-        return principal == null || entitlementService.isModelAllowed(principal.userId(), spec.id());
+        return principal == null || entitlementQuery.isModelAllowed(principal.userId(), spec.id());
     }
 
     private ModelObject toModel(ModelSpec spec, boolean allowed) {

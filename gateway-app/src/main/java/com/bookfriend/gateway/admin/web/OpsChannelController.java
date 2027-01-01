@@ -1,7 +1,7 @@
 package com.bookfriend.gateway.admin.web;
 
-import com.bookfriend.gateway.admin.service.OpsChannelService;
-import com.bookfriend.gateway.auth.model.AuthPrincipal;
+import com.bookfriend.gateway.common.security.AuthPrincipal;
+import com.bookfriend.gateway.gateway.upstream.OpsChannelService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;

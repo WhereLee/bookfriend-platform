@@ -1,11 +1,11 @@
 package com.bookfriend.gateway.auth.security;
 
 import com.bookfriend.gateway.auth.config.AuthProperties;
-import com.bookfriend.gateway.auth.model.AuthPrincipal;
 import com.bookfriend.gateway.auth.service.JwtTokenService;
 import com.bookfriend.gateway.auth.service.ServiceTokenService;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
+import com.bookfriend.gateway.common.security.AuthPrincipal;
 import org.springframework.stereotype.Service;
 
 /** Dispatches a bearer credential to the service-token or JWT verifier. */

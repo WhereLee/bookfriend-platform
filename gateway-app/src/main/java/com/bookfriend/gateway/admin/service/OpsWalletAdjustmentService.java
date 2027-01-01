@@ -3,12 +3,11 @@ package com.bookfriend.gateway.admin.service;
 import com.bookfriend.gateway.aop.AuditLog;
 import com.bookfriend.gateway.aop.AuditWriter;
 import com.bookfriend.gateway.aop.Idempotent;
-import com.bookfriend.gateway.auth.mapper.UserMapper;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.trace.TraceContext;
 import com.bookfriend.gateway.config.GatewayProperties;
-import com.bookfriend.gateway.reconciliation.model.ReconciliationItemRow;
+import com.bookfriend.gateway.port.UserLookup;
 import com.bookfriend.gateway.reconciliation.service.ReconciliationService;
 import com.bookfriend.gateway.wallet.model.Bucket;
 import com.bookfriend.gateway.wallet.service.WalletService;
@@ -33,7 +32,7 @@ public class OpsWalletAdjustmentService {
     private static final int REASON_MAX = 255;
     private static final int KEY_MAX = 128;
 
-    private final UserMapper userMapper;
+    private final UserLookup userLookup;
     private final WalletService walletService;
     private final ReconciliationService reconciliationService;
     private final AuditWriter auditWriter;
@@ -41,13 +40,13 @@ public class OpsWalletAdjustmentService {
     private final ObjectMapper objectMapper;
 
     public OpsWalletAdjustmentService(
-            UserMapper userMapper,
+            UserLookup userLookup,
             WalletService walletService,
             ReconciliationService reconciliationService,
             AuditWriter auditWriter,
             GatewayProperties properties,
             ObjectMapper objectMapper) {
-        this.userMapper = userMapper;
+        this.userLookup = userLookup;
         this.walletService = walletService;
         this.reconciliationService = reconciliationService;
         this.auditWriter = auditWriter;
@@ -79,13 +78,12 @@ public class OpsWalletAdjustmentService {
         if (reason.isEmpty() || reason.length() > REASON_MAX) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "调账原因必填且不超过 " + REASON_MAX + " 字");
         }
-        if (userMapper.selectById(request.userId()) == null) {
+        if (!userLookup.exists(request.userId())) {
             throw new ApiException(ErrorCode.NOT_FOUND, "用户不存在");
         }
         Long reconItemId = request.reconciliationItemId();
         if (reconItemId != null) {
-            ReconciliationItemRow item = reconciliationService.getItem(reconItemId);
-            if (!ReconciliationService.STATUS_OPEN.equals(item.getStatus())) {
+            if (!reconciliationService.isItemOpen(reconItemId)) {
                 throw new ApiException(ErrorCode.RECON_ITEM_NOT_OPEN);
             }
         }

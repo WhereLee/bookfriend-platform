@@ -1,9 +1,9 @@
 package com.bookfriend.gateway.auth.web;
 
-import com.bookfriend.gateway.auth.model.AuthPrincipal;
 import com.bookfriend.gateway.auth.model.DeviceStartResult;
 import com.bookfriend.gateway.auth.service.AuthRateLimiter;
 import com.bookfriend.gateway.auth.service.DeviceCodeService;
+import com.bookfriend.gateway.common.security.AuthPrincipal;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;

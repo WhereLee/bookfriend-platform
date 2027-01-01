@@ -2,8 +2,8 @@ package com.bookfriend.gateway.outbox;
 
 import com.bookfriend.gateway.common.metrics.GatewayMetrics;
 import com.bookfriend.gateway.config.MqProperties;
-import com.bookfriend.gateway.payment.mapper.OutboxEventMapper;
-import com.bookfriend.gateway.payment.model.OutboxEventRow;
+import com.bookfriend.gateway.outbox.mapper.OutboxEventMapper;
+import com.bookfriend.gateway.outbox.model.OutboxEventRow;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;

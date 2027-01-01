@@ -1,7 +1,7 @@
 package com.bookfriend.gateway.auth.web;
 
-import com.bookfriend.gateway.auth.model.AuthPrincipal;
 import com.bookfriend.gateway.auth.service.ServiceTokenService;
+import com.bookfriend.gateway.common.security.AuthPrincipal;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;

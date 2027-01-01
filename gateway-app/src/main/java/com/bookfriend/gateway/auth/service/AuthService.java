@@ -8,9 +8,7 @@ import com.bookfriend.gateway.auth.model.UserRow;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.log.LogMasking;
-import com.bookfriend.gateway.common.money.Micros;
-import com.bookfriend.gateway.wallet.mapper.WalletMapper;
-import com.bookfriend.gateway.wallet.model.WalletRow;
+import com.bookfriend.gateway.port.WalletProvisioner;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Locale;
@@ -31,7 +29,7 @@ public class AuthService {
     private static final String STATUS_ACTIVE = "ACTIVE";
 
     private final UserMapper userMapper;
-    private final WalletMapper walletMapper;
+    private final WalletProvisioner walletProvisioner;
     private final PasswordEncoder passwordEncoder;
     private final RefreshTokenService refreshTokenService;
     private final Clock clock;
@@ -39,12 +37,12 @@ public class AuthService {
 
     public AuthService(
             UserMapper userMapper,
-            WalletMapper walletMapper,
+            WalletProvisioner walletProvisioner,
             PasswordEncoder passwordEncoder,
             RefreshTokenService refreshTokenService,
             Clock clock) {
         this.userMapper = userMapper;
-        this.walletMapper = walletMapper;
+        this.walletProvisioner = walletProvisioner;
         this.passwordEncoder = passwordEncoder;
         this.refreshTokenService = refreshTokenService;
         this.clock = clock;
@@ -70,15 +68,7 @@ public class AuthService {
         } catch (DuplicateKeyException e) {
             throw new ApiException(ErrorCode.EMAIL_ALREADY_REGISTERED);
         }
-        WalletRow wallet = new WalletRow();
-        wallet.setUserId(user.getId());
-        wallet.setSubBalanceMicros(Micros.ZERO);
-        wallet.setSubHeldMicros(Micros.ZERO);
-        wallet.setPackBalanceMicros(Micros.ZERO);
-        wallet.setPackHeldMicros(Micros.ZERO);
-        wallet.setVersion(0);
-        wallet.setUpdatedAt(now);
-        walletMapper.insert(wallet);
+        walletProvisioner.openWallet(user.getId());
         log.info(
                 "user registered",
                 StructuredArguments.kv("event", "user_registered"),

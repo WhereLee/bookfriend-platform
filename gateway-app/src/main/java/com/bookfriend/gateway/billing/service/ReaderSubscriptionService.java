@@ -14,9 +14,8 @@ import com.bookfriend.gateway.payment.channel.VirtualPayChannel;
 import com.bookfriend.gateway.payment.config.PaymentProperties;
 import com.bookfriend.gateway.payment.mapper.PaymentOrderMapper;
 import com.bookfriend.gateway.payment.model.PaymentOrderRow;
-import com.bookfriend.gateway.query.mapper.ReaderStatsMapper;
+import com.bookfriend.gateway.port.ConsumptionQuery;
 import com.bookfriend.gateway.wallet.mapper.WalletMapper;
-import com.bookfriend.gateway.wallet.model.Bucket;
 import com.bookfriend.gateway.wallet.model.WalletRow;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -51,7 +50,7 @@ public class ReaderSubscriptionService {
     private final SubscriptionMapper subscriptionMapper;
     private final PlanMapper planMapper;
     private final PaymentOrderMapper orderMapper;
-    private final ReaderStatsMapper statsMapper;
+    private final ConsumptionQuery consumptionQuery;
     private final WalletMapper walletMapper;
     private final PaymentChannelRegistry channelRegistry;
     private final PaymentProperties paymentProperties;
@@ -64,7 +63,7 @@ public class ReaderSubscriptionService {
             SubscriptionMapper subscriptionMapper,
             PlanMapper planMapper,
             PaymentOrderMapper orderMapper,
-            ReaderStatsMapper statsMapper,
+            ConsumptionQuery consumptionQuery,
             WalletMapper walletMapper,
             PaymentChannelRegistry channelRegistry,
             PaymentProperties paymentProperties,
@@ -75,7 +74,7 @@ public class ReaderSubscriptionService {
         this.subscriptionMapper = subscriptionMapper;
         this.planMapper = planMapper;
         this.orderMapper = orderMapper;
-        this.statsMapper = statsMapper;
+        this.consumptionQuery = consumptionQuery;
         this.walletMapper = walletMapper;
         this.channelRegistry = channelRegistry;
         this.paymentProperties = paymentProperties;
@@ -105,8 +104,7 @@ public class ReaderSubscriptionService {
         Instant now = clock.instant();
         long used = 0L;
         if (isActive) {
-            used = statsMapper.sumConsumption(
-                    userId, Bucket.SUBSCRIPTION.accountType(), sub.getPeriodStart(), now.plusSeconds(1));
+            used = consumptionQuery.subscriptionConsumption(userId, sub.getPeriodStart(), now.plusSeconds(1));
         }
         WalletRow wallet = walletMapper.selectByUserId(userId);
         long remaining = 0L;

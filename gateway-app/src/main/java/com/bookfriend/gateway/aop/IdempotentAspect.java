@@ -1,10 +1,10 @@
 package com.bookfriend.gateway.aop;
 
+import com.bookfriend.gateway.aop.mapper.IdempotencyMapper;
+import com.bookfriend.gateway.aop.model.IdempotencyRow;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.id.Tokens;
-import com.bookfriend.gateway.payment.mapper.IdempotencyMapper;
-import com.bookfriend.gateway.payment.model.IdempotencyRow;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.lang.reflect.Method;
 import java.time.Clock;

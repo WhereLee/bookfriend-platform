@@ -1,7 +1,7 @@
 package com.bookfriend.gateway.gateway.service;
 
-import com.bookfriend.gateway.auth.model.AuthPrincipal;
 import com.bookfriend.gateway.common.money.Micros;
+import com.bookfriend.gateway.common.security.AuthPrincipal;
 import com.bookfriend.gateway.gateway.mapper.ChatRequestMapper;
 import com.bookfriend.gateway.metering.model.PriceSnapshot;
 import java.time.Clock;

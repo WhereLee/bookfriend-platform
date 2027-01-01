@@ -11,7 +11,7 @@ import com.bookfriend.gateway.payment.mapper.PaymentOrderMapper;
 import com.bookfriend.gateway.payment.mapper.RefundOrderMapper;
 import com.bookfriend.gateway.payment.model.PaymentOrderRow;
 import com.bookfriend.gateway.payment.model.RefundOrderRow;
-import com.bookfriend.gateway.reconciliation.mapper.ReconciliationMapper;
+import com.bookfriend.gateway.port.ReconciliationSink;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -40,7 +40,7 @@ public class PaymentReconciliationService {
     private final PaymentOrderMapper orderMapper;
     private final RefundOrderMapper refundOrderMapper;
     private final PaymentFulfillmentService fulfillmentService;
-    private final ReconciliationMapper reconciliationMapper;
+    private final ReconciliationSink reconciliationSink;
     private final GatewayMetrics metrics;
     private final BusinessCalendar calendar;
     private final Clock clock;
@@ -50,7 +50,7 @@ public class PaymentReconciliationService {
             PaymentOrderMapper orderMapper,
             RefundOrderMapper refundOrderMapper,
             PaymentFulfillmentService fulfillmentService,
-            ReconciliationMapper reconciliationMapper,
+            ReconciliationSink reconciliationSink,
             GatewayMetrics metrics,
             BusinessCalendar calendar,
             Clock clock) {
@@ -58,7 +58,7 @@ public class PaymentReconciliationService {
         this.orderMapper = orderMapper;
         this.refundOrderMapper = refundOrderMapper;
         this.fulfillmentService = fulfillmentService;
-        this.reconciliationMapper = reconciliationMapper;
+        this.reconciliationSink = reconciliationSink;
         this.metrics = metrics;
         this.calendar = calendar;
         this.clock = clock;
@@ -76,11 +76,7 @@ public class PaymentReconciliationService {
         Instant now = clock.instant();
         Instant from = calendar.startOfDay(bizDate);
         Instant to = calendar.endOfDay(bizDate);
-        reconciliationMapper.ensureRun("PAYMENT", bizDate, "COMPLETED", now);
-        Long runId = reconciliationMapper.selectRunId("PAYMENT", bizDate);
-        if (runId == null) {
-            throw new IllegalStateException("reconciliation run missing after ensureRun");
-        }
+        long runId = reconciliationSink.ensureRun("PAYMENT", bizDate, now);
         int created = 0;
 
         Map<String, PaymentChannel.BillTrade> billTrades = new LinkedHashMap<>();
@@ -217,11 +213,11 @@ public class PaymentReconciliationService {
 
     private int diff(
             long runId, String orderNo, long localMicros, long externalMicros, String type, String note, Instant now) {
-        if (reconciliationMapper.countOpenItem(runId, orderNo, type) > 0) {
+        if (reconciliationSink.countOpenItems(runId, orderNo, type) > 0) {
             return 0;
         }
         String safeNote = note.length() <= NOTE_MAX ? note : note.substring(0, NOTE_MAX);
-        reconciliationMapper.insertItem(
+        reconciliationSink.insertItem(new ReconciliationSink.NewReconItem(
                 runId,
                 "PAYMENT",
                 null,
@@ -233,7 +229,7 @@ public class PaymentReconciliationService {
                 "OPEN",
                 safeNote,
                 now,
-                null);
+                null));
         metrics.reconDiffOpen("PAYMENT", type);
         log.warn(
                 "payment reconciliation diff created",

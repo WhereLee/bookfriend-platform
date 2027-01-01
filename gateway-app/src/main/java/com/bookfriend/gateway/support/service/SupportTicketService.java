@@ -1,16 +1,15 @@
 package com.bookfriend.gateway.support.service;
 
-import com.bookfriend.gateway.admin.service.OpsRefundService;
 import com.bookfriend.gateway.aop.AuditLog;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.id.Tokens;
 import com.bookfriend.gateway.config.SupportProperties;
-import com.bookfriend.gateway.gateway.mapper.ChatRequestMapper;
 import com.bookfriend.gateway.notify.service.NotificationService;
-import com.bookfriend.gateway.payment.mapper.PaymentOrderMapper;
-import com.bookfriend.gateway.payment.model.PaymentOrderRow;
+import com.bookfriend.gateway.payment.service.OpsRefundService;
 import com.bookfriend.gateway.payment.service.RefundService;
+import com.bookfriend.gateway.port.OrderEvidenceQuery;
+import com.bookfriend.gateway.port.RequestEvidenceQuery;
 import com.bookfriend.gateway.support.mapper.AssistantRunMapper;
 import com.bookfriend.gateway.support.mapper.SupportTicketAttachmentMapper;
 import com.bookfriend.gateway.support.mapper.SupportTicketMapper;
@@ -59,8 +58,8 @@ public class SupportTicketService {
     private static final int EXCERPT_CHARS = 120;
 
     private final SupportTicketMapper ticketMapper;
-    private final ChatRequestMapper chatRequestMapper;
-    private final PaymentOrderMapper orderMapper;
+    private final RequestEvidenceQuery requestEvidenceQuery;
+    private final OrderEvidenceQuery orderEvidenceQuery;
     private final NotificationService notificationService;
     private final SupportTicketAttachmentMapper attachmentMapper;
     private final OpsRefundService opsRefundService;
@@ -72,8 +71,8 @@ public class SupportTicketService {
 
     public SupportTicketService(
             SupportTicketMapper ticketMapper,
-            ChatRequestMapper chatRequestMapper,
-            PaymentOrderMapper orderMapper,
+            RequestEvidenceQuery requestEvidenceQuery,
+            OrderEvidenceQuery orderEvidenceQuery,
             NotificationService notificationService,
             SupportTicketAttachmentMapper attachmentMapper,
             OpsRefundService opsRefundService,
@@ -83,8 +82,8 @@ public class SupportTicketService {
             AssistantRunMapper assistantRunMapper,
             Clock clock) {
         this.ticketMapper = ticketMapper;
-        this.chatRequestMapper = chatRequestMapper;
-        this.orderMapper = orderMapper;
+        this.requestEvidenceQuery = requestEvidenceQuery;
+        this.orderEvidenceQuery = orderEvidenceQuery;
         this.notificationService = notificationService;
         this.attachmentMapper = attachmentMapper;
         this.opsRefundService = opsRefundService;
@@ -123,7 +122,7 @@ public class SupportTicketService {
             if (!REQUEST_ID.matcher(requestId).matches()) {
                 throw new ApiException(ErrorCode.INVALID_REQUEST, "请求编号格式不正确");
             }
-            if (chatRequestMapper.selectDetailByRequestId(userId, requestId) == null) {
+            if (requestEvidenceQuery.findRequest(userId, requestId) == null) {
                 throw new ApiException(ErrorCode.INVALID_REQUEST, "请求编号不存在或不属于当前账号");
             }
         }
@@ -133,8 +132,8 @@ public class SupportTicketService {
             if (!ORDER_NO.matcher(orderNo).matches()) {
                 throw new ApiException(ErrorCode.INVALID_REQUEST, "订单号格式不正确");
             }
-            PaymentOrderRow order = orderMapper.selectByOrderNo(orderNo);
-            if (order == null || order.getUserId() != userId) {
+            OrderEvidenceQuery.OrderSnapshot order = orderEvidenceQuery.findOrder(orderNo);
+            if (order == null || order.userId() != userId) {
                 throw new ApiException(ErrorCode.INVALID_REQUEST, "订单号不存在或不属于当前账号");
             }
         }
@@ -653,8 +652,8 @@ public class SupportTicketService {
         if (ticket.getOrderNo() == null) {
             return false;
         }
-        PaymentOrderRow order = orderMapper.selectByOrderNo(ticket.getOrderNo());
-        return order != null && ("REFUNDED".equals(order.getStatus()) || "PARTIAL_REFUNDED".equals(order.getStatus()));
+        OrderEvidenceQuery.OrderSnapshot order = orderEvidenceQuery.findOrder(ticket.getOrderNo());
+        return order != null && ("REFUNDED".equals(order.status()) || "PARTIAL_REFUNDED".equals(order.status()));
     }
 
     private SupportTicketMessageRow insertMessage(long ticketId, String role, long authorId, String body, Instant now) {

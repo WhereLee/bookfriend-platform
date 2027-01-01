@@ -2,9 +2,9 @@ package com.bookfriend.gateway.gateway.service;
 
 import com.bookfriend.gateway.common.money.Micros;
 import com.bookfriend.gateway.metering.service.TokenEstimator;
-import com.bookfriend.gateway.notify.service.NotificationService;
-import com.bookfriend.gateway.payment.mapper.OutboxEventMapper;
-import com.bookfriend.gateway.reconciliation.service.ReconciliationDiffService;
+import com.bookfriend.gateway.outbox.OutboxAppender;
+import com.bookfriend.gateway.port.BillingAlertNotifier;
+import com.bookfriend.gateway.port.UsageDiffRecorder;
 import com.bookfriend.gateway.wallet.model.SettlementResult;
 import com.bookfriend.gateway.wallet.service.WalletGate;
 import com.bookfriend.gateway.wallet.service.WalletService;
@@ -36,9 +36,9 @@ public class ChatBillingService {
 
     private final WalletService walletService;
     private final ChatRequestRecorder recorder;
-    private final ReconciliationDiffService diffService;
-    private final NotificationService notificationService;
-    private final OutboxEventMapper outboxEventMapper;
+    private final UsageDiffRecorder usageDiffRecorder;
+    private final BillingAlertNotifier billingAlertNotifier;
+    private final OutboxAppender outboxAppender;
     private final ObjectMapper objectMapper;
     private final WalletGate walletGate;
     private final Clock clock;
@@ -47,18 +47,18 @@ public class ChatBillingService {
     public ChatBillingService(
             WalletService walletService,
             ChatRequestRecorder recorder,
-            ReconciliationDiffService diffService,
-            NotificationService notificationService,
-            OutboxEventMapper outboxEventMapper,
+            UsageDiffRecorder usageDiffRecorder,
+            BillingAlertNotifier billingAlertNotifier,
+            OutboxAppender outboxAppender,
             ObjectMapper objectMapper,
             WalletGate walletGate,
             Clock clock,
             PlatformTransactionManager transactionManager) {
         this.walletService = walletService;
         this.recorder = recorder;
-        this.diffService = diffService;
-        this.notificationService = notificationService;
-        this.outboxEventMapper = outboxEventMapper;
+        this.usageDiffRecorder = usageDiffRecorder;
+        this.billingAlertNotifier = billingAlertNotifier;
+        this.outboxAppender = outboxAppender;
         this.objectMapper = objectMapper;
         this.walletGate = walletGate;
         this.clock = clock;
@@ -154,8 +154,8 @@ public class ChatBillingService {
                     StructuredArguments.kv("estimated", ChatRequestRecorder.USAGE_SOURCE_ESTIMATED.equals(usageSource)),
                     StructuredArguments.kv("settleStatus", SETTLE_STATUS_SETTLED),
                     StructuredArguments.kv("status", status));
-            notificationService.maybeLowBalance(userId);
-            notificationService.maybeQuotaWarn(userId);
+            billingAlertNotifier.maybeLowBalance(userId);
+            billingAlertNotifier.maybeQuotaWarn(userId);
             return new SettlementOutcome(true, false, SETTLE_STATUS_SETTLED);
         }
         if (HOLD_SETTLED.equals(result.holdStatus())) {
@@ -164,7 +164,7 @@ public class ChatBillingService {
         }
         boolean late = HOLD_EXPIRED.equals(result.holdStatus());
         if (late) {
-            diffService.recordLateUsage(requestId, userId, cost.amount(), "settlement arrived after hold expiry");
+            usageDiffRecorder.recordLateUsage(requestId, userId, cost.amount(), "settlement arrived after hold expiry");
             log.warn(
                     "late usage arrived after hold expiry; not charged automatically",
                     StructuredArguments.kv("event", "late_usage_unsettled"),
@@ -254,12 +254,11 @@ public class ChatBillingService {
         payload.put("totalMs", totalMs);
         payload.put("costMicros", costMicros);
         try {
-            outboxEventMapper.insert(
+            outboxAppender.append(
                     "SETTLEMENT_RETRY",
                     "CHAT_REQUEST",
                     requestId,
                     objectMapper.writeValueAsString(payload),
-                    clock.instant(),
                     clock.instant());
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("cannot serialize settlement retry payload", e);

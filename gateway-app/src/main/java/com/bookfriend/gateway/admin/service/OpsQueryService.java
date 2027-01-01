@@ -4,18 +4,12 @@ import com.bookfriend.gateway.admin.mapper.OpsQueryMapper;
 import com.bookfriend.gateway.admin.model.AdminRequestRow;
 import com.bookfriend.gateway.admin.model.AdminUserRow;
 import com.bookfriend.gateway.admin.model.KindCountRow;
-import com.bookfriend.gateway.aop.AuditMapper;
-import com.bookfriend.gateway.aop.model.AuditLogRow;
+import com.bookfriend.gateway.aop.service.AuditQueryService;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.time.BusinessCalendar;
-import com.bookfriend.gateway.gateway.upstream.ChannelGuard;
-import com.bookfriend.gateway.gateway.upstream.mapper.UpstreamChannelMapper;
-import com.bookfriend.gateway.gateway.upstream.model.UpstreamChannelRow;
-import com.bookfriend.gateway.payment.mapper.PaymentOrderMapper;
-import com.bookfriend.gateway.payment.mapper.RefundOrderMapper;
-import com.bookfriend.gateway.payment.model.PaymentOrderRow;
-import com.bookfriend.gateway.payment.model.RefundOrderRow;
+import com.bookfriend.gateway.gateway.upstream.OpsChannelService;
+import com.bookfriend.gateway.payment.service.PaymentOpsQueryService;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -25,7 +19,14 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 
-/** Read-only ops queries: overview aggregates, orders, refunds, users, audit logs, requests. */
+/**
+ * Read-only ops queries: overview aggregates, orders, refunds, users, audit logs, requests.
+ *
+ * <p>This class is an application-level read composer: orders/refunds, audit logs and channel health
+ * are delegated to the owning domains ({@link PaymentOpsQueryService}, {@link AuditQueryService},
+ * {@link OpsChannelService}); only the admin-owned cross-domain read model ({@link OpsQueryMapper})
+ * stays here.
+ */
 @Service
 public class OpsQueryService {
 
@@ -33,29 +34,23 @@ public class OpsQueryService {
     private static final int MAX_LIMIT = 200;
 
     private final OpsQueryMapper opsQueryMapper;
-    private final PaymentOrderMapper paymentOrderMapper;
-    private final RefundOrderMapper refundOrderMapper;
-    private final AuditMapper auditMapper;
-    private final UpstreamChannelMapper channelMapper;
-    private final ChannelGuard channelGuard;
+    private final PaymentOpsQueryService paymentOpsQueryService;
+    private final AuditQueryService auditQueryService;
+    private final OpsChannelService opsChannelService;
     private final BusinessCalendar calendar;
     private final Clock clock;
 
     public OpsQueryService(
             OpsQueryMapper opsQueryMapper,
-            PaymentOrderMapper paymentOrderMapper,
-            RefundOrderMapper refundOrderMapper,
-            AuditMapper auditMapper,
-            UpstreamChannelMapper channelMapper,
-            ChannelGuard channelGuard,
+            PaymentOpsQueryService paymentOpsQueryService,
+            AuditQueryService auditQueryService,
+            OpsChannelService opsChannelService,
             BusinessCalendar calendar,
             Clock clock) {
         this.opsQueryMapper = opsQueryMapper;
-        this.paymentOrderMapper = paymentOrderMapper;
-        this.refundOrderMapper = refundOrderMapper;
-        this.auditMapper = auditMapper;
-        this.channelMapper = channelMapper;
-        this.channelGuard = channelGuard;
+        this.paymentOpsQueryService = paymentOpsQueryService;
+        this.auditQueryService = auditQueryService;
+        this.opsChannelService = opsChannelService;
         this.calendar = calendar;
         this.clock = clock;
     }
@@ -75,15 +70,15 @@ public class OpsQueryService {
             openReconByKind.put(row.getKind(), row.getCount());
         }
         List<ChannelHealth> channels = new ArrayList<>();
-        for (UpstreamChannelRow row : channelMapper.selectAll()) {
+        for (OpsChannelService.ChannelHealthView row : opsChannelService.health()) {
             channels.add(new ChannelHealth(
-                    row.getId(),
-                    row.getProvider(),
-                    row.getBaseUrl(),
-                    row.getStatus(),
-                    row.getWeight(),
-                    row.getMaxConcurrency(),
-                    channelGuard.breakerState(row.getId())));
+                    row.id(),
+                    row.provider(),
+                    row.baseUrl(),
+                    row.status(),
+                    row.weight(),
+                    row.maxConcurrency(),
+                    row.circuitState()));
         }
         return new OverviewView(
                 bizDate.toString(),
@@ -102,26 +97,46 @@ public class OpsQueryService {
     }
 
     public Page<OrderAdminView> orders(String status, Long userId, Long beforeId, Integer limit) {
-        int size = normalizeLimit(limit);
-        List<PaymentOrderRow> rows = paymentOrderMapper.selectForOps(blankToNull(status), userId, beforeId, size + 1);
-        boolean hasMore = rows.size() > size;
-        List<PaymentOrderRow> page = hasMore ? rows.subList(0, size) : rows;
-        List<OrderAdminView> items =
-                page.stream().map(OpsQueryService::orderView).toList();
-        Long next = hasMore ? items.get(items.size() - 1).id() : null;
-        return new Page<>(items, next);
+        PaymentOpsQueryService.Page<PaymentOpsQueryService.OrderAdminView> page =
+                paymentOpsQueryService.orders(status, userId, beforeId, limit);
+        List<OrderAdminView> items = page.items().stream()
+                .map(row -> new OrderAdminView(
+                        row.id(),
+                        row.orderNo(),
+                        row.userId(),
+                        row.productType(),
+                        row.productCode(),
+                        row.amountFen(),
+                        row.includedMicros(),
+                        row.status(),
+                        row.channel(),
+                        row.channelTradeNo(),
+                        row.payUrl(),
+                        row.paidAt(),
+                        row.closedAt(),
+                        row.createdAt()))
+                .toList();
+        return new Page<>(items, page.nextBeforeId());
     }
 
     public Page<RefundAdminView> refunds(String orderNo, String status, Long beforeId, Integer limit) {
-        int size = normalizeLimit(limit);
-        List<RefundOrderRow> rows =
-                refundOrderMapper.selectForOps(blankToNull(orderNo), blankToNull(status), beforeId, size + 1);
-        boolean hasMore = rows.size() > size;
-        List<RefundOrderRow> page = hasMore ? rows.subList(0, size) : rows;
-        List<RefundAdminView> items =
-                page.stream().map(OpsQueryService::refundView).toList();
-        Long next = hasMore ? items.get(items.size() - 1).id() : null;
-        return new Page<>(items, next);
+        PaymentOpsQueryService.Page<PaymentOpsQueryService.RefundAdminView> page =
+                paymentOpsQueryService.refunds(orderNo, status, beforeId, limit);
+        List<RefundAdminView> items = page.items().stream()
+                .map(row -> new RefundAdminView(
+                        row.id(),
+                        row.refundNo(),
+                        row.orderNo(),
+                        row.userId(),
+                        row.amountFen(),
+                        row.reason(),
+                        row.status(),
+                        row.channelRefundNo(),
+                        row.failReason(),
+                        row.createdAt(),
+                        row.finishedAt()))
+                .toList();
+        return new Page<>(items, page.nextBeforeId());
     }
 
     public Page<AdminUserRow> users(String query, Long beforeId, Integer limit) {
@@ -135,31 +150,22 @@ public class OpsQueryService {
 
     public Page<AuditLogView> auditLogs(
             String actorId, String action, String targetType, String targetId, Long beforeId, Integer limit) {
-        int size = normalizeLimit(limit);
-        List<AuditLogRow> rows = auditMapper.selectPage(
-                blankToNull(actorId),
-                blankToNull(action),
-                blankToNull(targetType),
-                blankToNull(targetId),
-                beforeId,
-                size + 1);
-        boolean hasMore = rows.size() > size;
-        List<AuditLogRow> page = hasMore ? rows.subList(0, size) : rows;
-        List<AuditLogView> items = page.stream()
+        AuditQueryService.Page<AuditQueryService.AuditLogView> page =
+                auditQueryService.auditLogs(actorId, action, targetType, targetId, beforeId, limit);
+        List<AuditLogView> items = page.items().stream()
                 .map(row -> new AuditLogView(
-                        row.getId(),
-                        row.getActorType(),
-                        row.getActorId(),
-                        row.getAction(),
-                        row.getTargetType(),
-                        row.getTargetId(),
-                        row.getBeforeJson(),
-                        row.getAfterJson(),
-                        row.getTraceId(),
-                        row.getCreatedAt()))
+                        row.id(),
+                        row.actorType(),
+                        row.actorId(),
+                        row.action(),
+                        row.targetType(),
+                        row.targetId(),
+                        row.beforeJson(),
+                        row.afterJson(),
+                        row.traceId(),
+                        row.createdAt()))
                 .toList();
-        Long next = hasMore ? items.get(items.size() - 1).id() : null;
-        return new Page<>(items, next);
+        return new Page<>(items, page.nextBeforeId());
     }
 
     public Page<RequestAdminView> requests(Long userId, String status, String model, Long beforeId, Integer limit) {
@@ -196,39 +202,6 @@ public class OpsQueryService {
                 .toList();
         Long next = hasMore ? items.get(items.size() - 1).id() : null;
         return new Page<>(items, next);
-    }
-
-    private static OrderAdminView orderView(PaymentOrderRow row) {
-        return new OrderAdminView(
-                row.getId(),
-                row.getOrderNo(),
-                row.getUserId(),
-                row.getProductType(),
-                row.getProductCode(),
-                row.getAmountFen(),
-                row.getIncludedMicros(),
-                row.getStatus(),
-                row.getChannel(),
-                row.getChannelTradeNo(),
-                row.getPayUrl(),
-                row.getPaidAt(),
-                row.getClosedAt(),
-                row.getCreatedAt());
-    }
-
-    private static RefundAdminView refundView(RefundOrderRow row) {
-        return new RefundAdminView(
-                row.getId(),
-                row.getRefundNo(),
-                row.getOrderNo(),
-                row.getUserId(),
-                row.getAmountFen(),
-                row.getReason(),
-                row.getStatus(),
-                row.getChannelRefundNo(),
-                row.getFailReason(),
-                row.getCreatedAt(),
-                row.getFinishedAt());
     }
 
     private static String blankToNull(String value) {

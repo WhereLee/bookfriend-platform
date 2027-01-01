@@ -1,7 +1,7 @@
 package com.bookfriend.gateway.admin.web;
 
-import com.bookfriend.gateway.admin.service.OpsAccountService;
-import com.bookfriend.gateway.auth.model.AuthPrincipal;
+import com.bookfriend.gateway.auth.service.OpsAccountService;
+import com.bookfriend.gateway.common.security.AuthPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.security.access.prepost.PreAuthorize;

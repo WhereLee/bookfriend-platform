@@ -1,11 +1,11 @@
 package com.bookfriend.gateway.auth.web;
 
-import com.bookfriend.gateway.auth.model.AuthPrincipal;
 import com.bookfriend.gateway.auth.model.IssuedTokens;
 import com.bookfriend.gateway.auth.service.AuthService;
 import com.bookfriend.gateway.auth.service.RefreshTokenService;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
+import com.bookfriend.gateway.common.security.AuthPrincipal;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;

@@ -7,6 +7,7 @@ import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.id.Tokens;
 import com.bookfriend.gateway.support.DbCleanup;
+import com.bookfriend.gateway.wallet.aop.WalletMutation;
 import com.bookfriend.gateway.wallet.service.WalletService;
 import java.time.Instant;
 import java.util.concurrent.atomic.AtomicInteger;

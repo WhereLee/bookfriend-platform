@@ -1,12 +1,12 @@
 package com.bookfriend.gateway.admin.web;
 
 import com.bookfriend.gateway.admin.service.OpsQueryService;
-import com.bookfriend.gateway.admin.service.OpsRefundService;
 import com.bookfriend.gateway.admin.service.OpsWalletAdjustmentService;
-import com.bookfriend.gateway.auth.model.AuthPrincipal;
 import com.bookfriend.gateway.billing.service.SubscriptionRenewalService;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
+import com.bookfriend.gateway.common.security.AuthPrincipal;
+import com.bookfriend.gateway.payment.service.OpsRefundService;
 import com.bookfriend.gateway.payment.service.RefundService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;

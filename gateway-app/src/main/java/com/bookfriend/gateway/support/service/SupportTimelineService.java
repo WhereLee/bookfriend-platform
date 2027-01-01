@@ -1,11 +1,9 @@
 package com.bookfriend.gateway.support.service;
 
-import com.bookfriend.gateway.aop.AuditMapper;
-import com.bookfriend.gateway.aop.model.AuditLogRow;
-import com.bookfriend.gateway.auth.mapper.UserMapper;
-import com.bookfriend.gateway.auth.model.UserRow;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
+import com.bookfriend.gateway.port.AuditTrailQuery;
+import com.bookfriend.gateway.port.UserDirectory;
 import com.bookfriend.gateway.support.mapper.SupportStaffMapper;
 import com.bookfriend.gateway.support.mapper.SupportTicketMapper;
 import com.bookfriend.gateway.support.model.SupportStaffRow;
@@ -30,18 +28,18 @@ public class SupportTimelineService {
     private static final int EXCERPT_CHARS = 80;
 
     private final SupportTicketMapper ticketMapper;
-    private final AuditMapper auditMapper;
-    private final UserMapper userMapper;
+    private final AuditTrailQuery auditTrailQuery;
+    private final UserDirectory userDirectory;
     private final SupportStaffMapper staffMapper;
 
     public SupportTimelineService(
             SupportTicketMapper ticketMapper,
-            AuditMapper auditMapper,
-            UserMapper userMapper,
+            AuditTrailQuery auditTrailQuery,
+            UserDirectory userDirectory,
             SupportStaffMapper staffMapper) {
         this.ticketMapper = ticketMapper;
-        this.auditMapper = auditMapper;
-        this.userMapper = userMapper;
+        this.auditTrailQuery = auditTrailQuery;
+        this.userDirectory = userDirectory;
         this.staffMapper = staffMapper;
     }
 
@@ -106,15 +104,15 @@ public class SupportTimelineService {
                     excerpt(message.getBody())));
         }
 
-        List<AuditLogRow> auditRows =
-                auditMapper.selectPage(null, null, "TICKET", ticket.getTicketNo(), null, AUDIT_PAGE_LIMIT);
+        List<AuditTrailQuery.AuditEntry> auditRows =
+                auditTrailQuery.latestForTarget("TICKET", ticket.getTicketNo(), AUDIT_PAGE_LIMIT);
         // selectPage is newest-first; reverse so tie-breaking stays chronological.
         for (int i = auditRows.size() - 1; i >= 0; i--) {
-            AuditLogRow row = auditRows.get(i);
-            if (row.getAfterJson() == null || !row.getAfterJson().contains("SUCCESS")) {
+            AuditTrailQuery.AuditEntry row = auditRows.get(i);
+            if (row.afterJson() == null || !row.afterJson().contains("SUCCESS")) {
                 continue; // failed attempts (e.g. claim conflicts) are not part of the story
             }
-            String action = row.getAction();
+            String action = row.action();
             String label = opsView ? opsLabel(action) : readerLabel(action);
             if (label == null) {
                 continue;
@@ -126,7 +124,7 @@ public class SupportTimelineService {
             } else {
                 actorName = "工作人员";
             }
-            entries.add(new Entry(seq++, row.getCreatedAt(), action, label, actorType, actorName, null));
+            entries.add(new Entry(seq++, row.createdAt(), action, label, actorType, actorName, null));
         }
 
         if (ticket.getRatedAt() != null) {
@@ -152,8 +150,8 @@ public class SupportTimelineService {
                 .toList();
     }
 
-    private String operatorName(AuditLogRow row) {
-        String raw = row.getActorId();
+    private String operatorName(AuditTrailQuery.AuditEntry row) {
+        String raw = row.actorId();
         if (raw == null || raw.isBlank()) {
             return "系统";
         }
@@ -165,9 +163,9 @@ public class SupportTimelineService {
                     && !staff.getDisplayName().isBlank()) {
                 return staff.getDisplayName();
             }
-            UserRow user = userMapper.selectById(userId);
-            if (user != null && user.getEmail() != null) {
-                return user.getEmail();
+            String email = userDirectory.emailOf(userId);
+            if (email != null) {
+                return email;
             }
             return "运营 #" + userId;
         } catch (NumberFormatException e) {

@@ -1,19 +1,12 @@
 package com.bookfriend.gateway.support.service;
 
-import com.bookfriend.gateway.billing.mapper.SubscriptionMapper;
-import com.bookfriend.gateway.billing.model.SubscriptionRow;
-import com.bookfriend.gateway.gateway.mapper.ChatRequestMapper;
-import com.bookfriend.gateway.gateway.model.ChatRequestViewRow;
-import com.bookfriend.gateway.payment.mapper.PaymentOrderMapper;
-import com.bookfriend.gateway.payment.mapper.RefundOrderMapper;
-import com.bookfriend.gateway.payment.model.PaymentOrderRow;
-import com.bookfriend.gateway.payment.model.RefundOrderRow;
-import com.bookfriend.gateway.reconciliation.mapper.ReconciliationMapper;
-import com.bookfriend.gateway.reconciliation.model.ReconciliationItemRow;
+import com.bookfriend.gateway.port.OrderEvidenceQuery;
+import com.bookfriend.gateway.port.ReconDiffQuery;
+import com.bookfriend.gateway.port.RequestEvidenceQuery;
+import com.bookfriend.gateway.port.SubscriptionEvidenceQuery;
+import com.bookfriend.gateway.port.WalletEvidenceQuery;
 import com.bookfriend.gateway.support.mapper.SupportTicketMapper;
 import com.bookfriend.gateway.support.model.SupportTicketRow;
-import com.bookfriend.gateway.wallet.mapper.WalletMapper;
-import com.bookfriend.gateway.wallet.model.WalletRow;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -26,32 +19,32 @@ import org.springframework.stereotype.Service;
  * snapshot, reconciliation differences and the reader's other recent tickets — all whitelisted
  * fields, all scoped to the ticket's own reader. Nothing here can change state; the pack is what
  * triage, the ops evidence card and the assistant see.
+ *
+ * <p>Every cross-domain fact is fetched through a read-only port ({@code com.bookfriend.gateway.port}):
+ * support never touches another domain's mappers or rows.
  */
 @Service
 public class SupportEvidenceService {
 
-    private final PaymentOrderMapper orderMapper;
-    private final RefundOrderMapper refundMapper;
-    private final ChatRequestMapper chatRequestMapper;
-    private final SubscriptionMapper subscriptionMapper;
-    private final WalletMapper walletMapper;
-    private final ReconciliationMapper reconciliationMapper;
+    private final OrderEvidenceQuery orderQuery;
+    private final RequestEvidenceQuery requestQuery;
+    private final SubscriptionEvidenceQuery subscriptionQuery;
+    private final WalletEvidenceQuery walletQuery;
+    private final ReconDiffQuery reconDiffQuery;
     private final SupportTicketMapper ticketMapper;
 
     public SupportEvidenceService(
-            PaymentOrderMapper orderMapper,
-            RefundOrderMapper refundMapper,
-            ChatRequestMapper chatRequestMapper,
-            SubscriptionMapper subscriptionMapper,
-            WalletMapper walletMapper,
-            ReconciliationMapper reconciliationMapper,
+            OrderEvidenceQuery orderQuery,
+            RequestEvidenceQuery requestQuery,
+            SubscriptionEvidenceQuery subscriptionQuery,
+            WalletEvidenceQuery walletQuery,
+            ReconDiffQuery reconDiffQuery,
             SupportTicketMapper ticketMapper) {
-        this.orderMapper = orderMapper;
-        this.refundMapper = refundMapper;
-        this.chatRequestMapper = chatRequestMapper;
-        this.subscriptionMapper = subscriptionMapper;
-        this.walletMapper = walletMapper;
-        this.reconciliationMapper = reconciliationMapper;
+        this.orderQuery = orderQuery;
+        this.requestQuery = requestQuery;
+        this.subscriptionQuery = subscriptionQuery;
+        this.walletQuery = walletQuery;
+        this.reconDiffQuery = reconDiffQuery;
         this.ticketMapper = ticketMapper;
     }
 
@@ -60,29 +53,29 @@ public class SupportEvidenceService {
         OrderEvidence order = null;
         RefundEvidence refund = null;
         if (ticket.getOrderNo() != null) {
-            PaymentOrderRow row = orderMapper.selectByOrderNo(ticket.getOrderNo());
+            OrderEvidenceQuery.OrderSnapshot row = orderQuery.findOrder(ticket.getOrderNo());
             if (row != null) {
                 order = new OrderEvidence(
-                        row.getOrderNo(),
-                        row.getProductType(),
-                        row.getProductCode(),
-                        row.getAmountFen(),
-                        row.getIncludedMicros(),
-                        row.getStatus(),
-                        row.getChannel(),
-                        row.getCreatedAt(),
-                        row.getPaidAt());
-                if (row.getUserId() == ticket.getUserId()) {
-                    refs.add("order:" + row.getOrderNo());
-                    RefundOrderRow refundRow = refundMapper.selectActiveByOrderNo(row.getOrderNo());
+                        row.orderNo(),
+                        row.productType(),
+                        row.productCode(),
+                        row.amountFen(),
+                        row.includedMicros(),
+                        row.status(),
+                        row.channel(),
+                        row.createdAt(),
+                        row.paidAt());
+                if (row.userId() == ticket.getUserId()) {
+                    refs.add("order:" + row.orderNo());
+                    OrderEvidenceQuery.RefundSnapshot refundRow = orderQuery.findActiveRefund(row.orderNo());
                     if (refundRow != null) {
                         refund = new RefundEvidence(
-                                refundRow.getRefundNo(),
-                                refundRow.getAmountFen(),
-                                refundRow.getStatus(),
-                                refundRow.getReason(),
-                                refundRow.getCreatedAt());
-                        refs.add("refund:" + refundRow.getRefundNo());
+                                refundRow.refundNo(),
+                                refundRow.amountFen(),
+                                refundRow.status(),
+                                refundRow.reason(),
+                                refundRow.createdAt());
+                        refs.add("refund:" + refundRow.refundNo());
                     }
                 } else {
                     order = null;
@@ -91,44 +84,44 @@ public class SupportEvidenceService {
         }
         RequestEvidence request = null;
         if (ticket.getRequestId() != null) {
-            ChatRequestViewRow row =
-                    chatRequestMapper.selectDetailByRequestId(ticket.getUserId(), ticket.getRequestId());
+            RequestEvidenceQuery.RequestSnapshot row =
+                    requestQuery.findRequest(ticket.getUserId(), ticket.getRequestId());
             if (row != null) {
                 request = new RequestEvidence(
-                        row.getRequestId(),
-                        row.getModel(),
-                        row.getStatus(),
-                        row.getSettleStatus(),
-                        row.getPromptTokens(),
-                        row.getCompletionTokens(),
-                        row.getCostMicros(),
-                        row.getUsageSource(),
-                        row.getErrorCode(),
-                        row.getCreatedAt());
-                refs.add("request:" + row.getRequestId());
+                        row.requestId(),
+                        row.model(),
+                        row.status(),
+                        row.settleStatus(),
+                        row.promptTokens(),
+                        row.completionTokens(),
+                        row.costMicros(),
+                        row.usageSource(),
+                        row.errorCode(),
+                        row.createdAt());
+                refs.add("request:" + row.requestId());
             }
         }
-        SubscriptionRow subscriptionRow = subscriptionMapper.selectLatestByUserId(ticket.getUserId());
+        SubscriptionEvidenceQuery.SubscriptionSnapshot subscriptionRow = subscriptionQuery.latest(ticket.getUserId());
         SubscriptionEvidence subscription = subscriptionRow == null
                 ? null
                 : new SubscriptionEvidence(
-                        subscriptionRow.getId(),
-                        subscriptionRow.getStatus(),
-                        subscriptionRow.isAutoRenew(),
-                        subscriptionRow.getPeriodStart(),
-                        subscriptionRow.getPeriodEnd(),
-                        subscriptionRow.getPendingPlanId());
+                        subscriptionRow.subscriptionId(),
+                        subscriptionRow.status(),
+                        subscriptionRow.autoRenew(),
+                        subscriptionRow.periodStart(),
+                        subscriptionRow.periodEnd(),
+                        subscriptionRow.pendingPlanId());
         if (subscription != null) {
             refs.add("subscription:" + ticket.getUserId());
         }
-        WalletRow walletRow = walletMapper.selectByUserId(ticket.getUserId());
+        WalletEvidenceQuery.WalletSnapshot walletRow = walletQuery.find(ticket.getUserId());
         WalletEvidence wallet = walletRow == null
                 ? null
                 : new WalletEvidence(
-                        walletRow.getSubBalanceMicros().amount(),
-                        walletRow.getSubHeldMicros().amount(),
-                        walletRow.getPackBalanceMicros().amount(),
-                        walletRow.getPackHeldMicros().amount());
+                        walletRow.subBalanceMicros(),
+                        walletRow.subHeldMicros(),
+                        walletRow.packBalanceMicros(),
+                        walletRow.packHeldMicros());
         if (wallet != null) {
             refs.add("wallet:" + ticket.getUserId());
         }
@@ -178,20 +171,18 @@ public class SupportEvidenceService {
     }
 
     private void collectDiffs(Map<Long, ReconDiffEvidence> target, String requestId, String orderNo) {
-        List<ReconciliationItemRow> items =
-                reconciliationMapper.selectItems(null, null, null, requestId, orderNo, null, null, 10);
-        for (ReconciliationItemRow item : items) {
+        for (ReconDiffQuery.ReconDiff item : reconDiffQuery.find(requestId, orderNo, 10)) {
             target.putIfAbsent(
-                    item.getId(),
+                    item.id(),
                     new ReconDiffEvidence(
-                            item.getId(),
-                            item.getKind(),
-                            item.getType(),
-                            item.getStatus(),
-                            item.getRequestId(),
-                            item.getOrderNo(),
-                            item.getDiffMicros(),
-                            item.getCreatedAt()));
+                            item.id(),
+                            item.kind(),
+                            item.type(),
+                            item.status(),
+                            item.requestId(),
+                            item.orderNo(),
+                            item.diffMicros(),
+                            item.createdAt()));
         }
     }
 

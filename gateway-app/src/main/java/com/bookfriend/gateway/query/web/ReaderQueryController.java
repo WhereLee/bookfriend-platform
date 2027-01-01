@@ -1,6 +1,6 @@
 package com.bookfriend.gateway.query.web;
 
-import com.bookfriend.gateway.auth.model.AuthPrincipal;
+import com.bookfriend.gateway.common.security.AuthPrincipal;
 import com.bookfriend.gateway.query.service.ReaderQueryService;
 import com.bookfriend.gateway.query.service.UsageSummaryService;
 import io.swagger.v3.oas.annotations.tags.Tag;

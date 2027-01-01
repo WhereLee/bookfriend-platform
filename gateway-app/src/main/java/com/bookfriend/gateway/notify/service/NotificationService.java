@@ -1,17 +1,12 @@
 package com.bookfriend.gateway.notify.service;
 
-import com.bookfriend.gateway.billing.mapper.PlanMapper;
-import com.bookfriend.gateway.billing.mapper.SubscriptionMapper;
-import com.bookfriend.gateway.billing.model.PlanRow;
-import com.bookfriend.gateway.billing.model.SubscriptionRow;
 import com.bookfriend.gateway.common.metrics.GatewayMetrics;
 import com.bookfriend.gateway.common.time.BusinessCalendar;
 import com.bookfriend.gateway.config.NotifyProperties;
 import com.bookfriend.gateway.notify.mapper.NotificationMapper;
-import com.bookfriend.gateway.query.mapper.ReaderStatsMapper;
-import com.bookfriend.gateway.wallet.mapper.WalletMapper;
-import com.bookfriend.gateway.wallet.model.Bucket;
-import com.bookfriend.gateway.wallet.model.WalletRow;
+import com.bookfriend.gateway.port.BillingQuotaQuery;
+import com.bookfriend.gateway.port.ConsumptionQuery;
+import com.bookfriend.gateway.port.WalletBalanceQuery;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -44,10 +39,9 @@ public class NotificationService {
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT);
 
     private final NotificationMapper notificationMapper;
-    private final WalletMapper walletMapper;
-    private final SubscriptionMapper subscriptionMapper;
-    private final PlanMapper planMapper;
-    private final ReaderStatsMapper statsMapper;
+    private final WalletBalanceQuery walletBalanceQuery;
+    private final BillingQuotaQuery billingQuotaQuery;
+    private final ConsumptionQuery consumptionQuery;
     private final NotifyProperties properties;
     private final GatewayMetrics metrics;
     private final BusinessCalendar calendar;
@@ -55,19 +49,17 @@ public class NotificationService {
 
     public NotificationService(
             NotificationMapper notificationMapper,
-            WalletMapper walletMapper,
-            SubscriptionMapper subscriptionMapper,
-            PlanMapper planMapper,
-            ReaderStatsMapper statsMapper,
+            WalletBalanceQuery walletBalanceQuery,
+            BillingQuotaQuery billingQuotaQuery,
+            ConsumptionQuery consumptionQuery,
             NotifyProperties properties,
             GatewayMetrics metrics,
             BusinessCalendar calendar,
             Clock clock) {
         this.notificationMapper = notificationMapper;
-        this.walletMapper = walletMapper;
-        this.subscriptionMapper = subscriptionMapper;
-        this.planMapper = planMapper;
-        this.statsMapper = statsMapper;
+        this.walletBalanceQuery = walletBalanceQuery;
+        this.billingQuotaQuery = billingQuotaQuery;
+        this.consumptionQuery = consumptionQuery;
         this.properties = properties;
         this.metrics = metrics;
         this.calendar = calendar;
@@ -93,14 +85,10 @@ public class NotificationService {
      * ({@code sub + pack balance - held}) is below the configured threshold.
      */
     public void maybeLowBalance(long userId) {
-        WalletRow wallet = walletMapper.selectByUserId(userId);
-        if (wallet == null) {
+        Long available = walletBalanceQuery.availableMicros(userId);
+        if (available == null) {
             return;
         }
-        long available = wallet.getSubBalanceMicros().amount()
-                - wallet.getSubHeldMicros().amount()
-                + wallet.getPackBalanceMicros().amount()
-                - wallet.getPackHeldMicros().amount();
         if (available >= properties.getLowBalanceMicros()) {
             return;
         }
@@ -208,20 +196,13 @@ public class NotificationService {
      * subscription credits reaches 80%.
      */
     public boolean maybeQuotaWarn(long userId) {
-        SubscriptionRow subscription = subscriptionMapper.selectActiveByUserId(userId);
-        if (subscription == null) {
+        BillingQuotaQuery.QuotaSnapshot quota = billingQuotaQuery.activeQuota(userId);
+        if (quota == null || quota.includedMicros() <= 0) {
             return false;
         }
-        PlanRow plan = planMapper.selectById(subscription.getPlanId());
-        if (plan == null || plan.getIncludedMicros() <= 0) {
-            return false;
-        }
-        long used = statsMapper.sumConsumption(
-                userId,
-                Bucket.SUBSCRIPTION.accountType(),
-                subscription.getPeriodStart(),
-                clock.instant().plusSeconds(1));
-        long included = plan.getIncludedMicros();
+        long used = consumptionQuery.subscriptionConsumption(
+                userId, quota.periodStart(), clock.instant().plusSeconds(1));
+        long included = quota.includedMicros();
         if (used * 100 < included * 80) {
             return false;
         }
@@ -229,19 +210,19 @@ public class NotificationService {
         String body = String.format(
                 Locale.ROOT,
                 "%s 本期额度已使用 %d%%（已用 %.2f 元 / 共 %.2f 元），剩余 %.2f 元。可购买额度包或等待 %s 重置。",
-                plan.getName(),
+                quota.planName(),
                 Math.min(100, used * 100 / included),
                 used / 1_000_000.0,
                 included / 1_000_000.0,
                 Math.max(0, included - used) / 1_000_000.0,
-                format(subscription.getPeriodEnd()));
+                format(quota.periodEnd()));
         return insert(
                 KIND_QUOTA_WARN,
                 userId,
                 title,
                 body,
-                "quota_warn:" + subscription.getId() + ":"
-                        + subscription.getPeriodStart().getEpochSecond());
+                "quota_warn:" + quota.subscriptionId() + ":"
+                        + quota.periodStart().getEpochSecond());
     }
 
     /** Tells the reader that ops answered their dispute ticket (one notice per ops message). */

@@ -3,16 +3,15 @@ package com.bookfriend.gateway.gateway;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.bookfriend.gateway.billing.model.PlanRow;
-import com.bookfriend.gateway.billing.service.EntitlementService;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.metrics.GatewayMetrics;
 import com.bookfriend.gateway.common.redis.RedisScripts;
 import com.bookfriend.gateway.config.AdmissionProperties;
 import com.bookfriend.gateway.config.GatewayProperties;
-import com.bookfriend.gateway.service.AdmissionGate;
-import com.bookfriend.gateway.service.AdmissionLease;
+import com.bookfriend.gateway.gateway.admission.AdmissionGate;
+import com.bookfriend.gateway.gateway.admission.AdmissionLease;
+import com.bookfriend.gateway.port.EntitlementQuery;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
@@ -125,13 +124,17 @@ class AdmissionGateIntegrationTest {
             brokenTemplate.afterPropertiesSet();
             AdmissionProperties properties = new AdmissionProperties();
             GatewayProperties gatewayProperties = new GatewayProperties();
-            EntitlementService noPlans =
-                    new EntitlementService(null, null, new com.fasterxml.jackson.databind.ObjectMapper()) {
-                        @Override
-                        public PlanRow findActivePlan(long userId) {
-                            return null;
-                        }
-                    };
+            EntitlementQuery noPlans = new EntitlementQuery() {
+                @Override
+                public boolean isModelAllowed(long userId, String modelId) {
+                    return false;
+                }
+
+                @Override
+                public PlanLimits activePlanLimits(long userId) {
+                    return null;
+                }
+            };
             AdmissionGate brokenGate = new AdmissionGate(
                     brokenTemplate,
                     properties,
