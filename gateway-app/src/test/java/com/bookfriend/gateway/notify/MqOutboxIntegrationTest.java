@@ -179,13 +179,15 @@ class MqOutboxIntegrationTest {
         insertSettlementRetry(requestId, retryPayload);
 
         assertThat(outboxRelay.relayDue()).isEqualTo(1);
+        // The settlement-retry topic is created on first send and consumers refresh routes every
+        // ~30s, so a cold broker (CI) can take longer than 20s before the first delivery.
         waitUntil(
                 () -> "SETTLED"
                         .equals(jdbc.queryForObject(
                                 "SELECT settle_status FROM chat_requests WHERE request_id = ?",
                                 String.class,
                                 requestId)),
-                20_000);
+                60_000);
         assertThat(jdbc.queryForObject(
                         "SELECT cost_micros FROM chat_requests WHERE request_id = ?", Long.class, requestId))
                 .isEqualTo(600L);
@@ -207,7 +209,7 @@ class MqOutboxIntegrationTest {
                 () -> "PUBLISHED"
                         .equals(jdbc.queryForObject(
                                 "SELECT status FROM outbox_events ORDER BY id DESC LIMIT 1", String.class)),
-                20_000);
+                60_000);
         Thread.sleep(1500);
         assertThat(jdbc.queryForObject(
                         "SELECT pack_balance_micros FROM wallets WHERE user_id = ?", Long.class, session.userId()))
