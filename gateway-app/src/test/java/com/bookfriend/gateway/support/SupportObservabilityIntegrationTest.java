@@ -169,11 +169,23 @@ class SupportObservabilityIntegrationTest {
                 .contains("TICKET_CREATED", "TICKET_CLAIMED", "TICKET_REPLIED", "TICKET_RESOLVED", "TICKET_RATED");
         assertThat(readerTimeline.body())
                 .doesNotContain(ops.email())
-                .doesNotContain(String.valueOf(ops.userId()))
                 .contains("工作人员已接单")
                 .contains("工作人员回复")
                 .contains("处理结论已给出")
                 .contains("提交评价");
+        // Check the actor fields rather than the raw JSON body: timestamps can legitimately contain
+        // any digit sequence (e.g. user id 23 matching ":23:" in a clock time), which made a body
+        // substring check order/time dependent.
+        String opsId = String.valueOf(ops.userId());
+        for (JsonNode item : readerItems) {
+            assertThat(item.path("actorName").asText())
+                    .doesNotContain(opsId)
+                    .doesNotContain(ops.email())
+                    .isIn("工作人员", "你", "");
+            assertThat(item.path("detail").asText(""))
+                    .doesNotContain(ops.email())
+                    .doesNotContain(opsId);
+        }
 
         // Scope guards: only the owner reads the reader timeline; ops endpoints require OPS.
         assertThat(get(port, "/api/me/tickets/" + ticketNo + "/timeline", other.accessToken(), null)
