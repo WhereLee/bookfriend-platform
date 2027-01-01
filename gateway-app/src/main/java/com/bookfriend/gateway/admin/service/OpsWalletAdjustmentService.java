@@ -9,6 +9,7 @@ import com.bookfriend.gateway.common.time.BusinessCalendar;
 import com.bookfriend.gateway.common.trace.TraceContext;
 import com.bookfriend.gateway.config.GatewayProperties;
 import com.bookfriend.gateway.port.UserLookup;
+import com.bookfriend.gateway.port.WalletEvidenceQuery;
 import com.bookfriend.gateway.reconciliation.service.ReconciliationService;
 import com.bookfriend.gateway.wallet.model.Bucket;
 import com.bookfriend.gateway.wallet.service.WalletService;
@@ -36,6 +37,7 @@ public class OpsWalletAdjustmentService {
     private static final int KEY_MAX = 128;
 
     private final UserLookup userLookup;
+    private final WalletEvidenceQuery walletEvidenceQuery;
     private final WalletService walletService;
     private final ReconciliationService reconciliationService;
     private final AuditWriter auditWriter;
@@ -46,6 +48,7 @@ public class OpsWalletAdjustmentService {
 
     public OpsWalletAdjustmentService(
             UserLookup userLookup,
+            WalletEvidenceQuery walletEvidenceQuery,
             WalletService walletService,
             ReconciliationService reconciliationService,
             AuditWriter auditWriter,
@@ -54,6 +57,7 @@ public class OpsWalletAdjustmentService {
             BusinessCalendar calendar,
             Clock clock) {
         this.userLookup = userLookup;
+        this.walletEvidenceQuery = walletEvidenceQuery;
         this.walletService = walletService;
         this.reconciliationService = reconciliationService;
         this.auditWriter = auditWriter;
@@ -64,7 +68,7 @@ public class OpsWalletAdjustmentService {
     }
 
     @Idempotent(scope = "ops_adjust", key = "#idempotencyKey", userId = "#operatorId")
-    @AuditLog(action = "WALLET_ADJUST", targetType = "USER", targetId = "#p2.userId()", before = "#p2")
+    @AuditLog(action = "WALLET_ADJUST", targetType = "USER", targetId = "#p2.userId()")
     @Transactional(rollbackFor = Exception.class)
     public AdjustResult adjust(long operatorId, String idempotencyKey, @NotNull AdjustRequest request) {
         if (idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > KEY_MAX) {
@@ -108,6 +112,16 @@ public class OpsWalletAdjustmentService {
             if (!reconciliationService.isItemOpen(reconItemId)) {
                 throw new ApiException(ErrorCode.RECON_ITEM_NOT_OPEN);
             }
+        }
+        // OPS-9: audit before = the wallet balance snapshot immediately before the adjustment.
+        WalletEvidenceQuery.WalletSnapshot before = walletEvidenceQuery.find(request.userId());
+        if (before != null) {
+            java.util.Map<String, Object> snapshot = new java.util.LinkedHashMap<>();
+            snapshot.put("subBalanceMicros", before.subBalanceMicros());
+            snapshot.put("subHeldMicros", before.subHeldMicros());
+            snapshot.put("packBalanceMicros", before.packBalanceMicros());
+            snapshot.put("packHeldMicros", before.packHeldMicros());
+            com.bookfriend.gateway.aop.AuditBeforeContext.set(snapshot);
         }
         String entryGroup = walletService.adjust(request.userId(), bucket, amount, reason, operatorId);
         if (reconItemId != null) {

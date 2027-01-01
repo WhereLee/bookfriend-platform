@@ -1,5 +1,6 @@
 package com.bookfriend.gateway.billing.service;
 
+import com.bookfriend.gateway.aop.AuditBeforeContext;
 import com.bookfriend.gateway.aop.AuditLog;
 import com.bookfriend.gateway.billing.mapper.CreditPackMapper;
 import com.bookfriend.gateway.billing.mapper.PlanMapper;
@@ -98,12 +99,24 @@ public class OpsCatalogService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    @AuditLog(action = "PLAN_UPDATE", targetType = "PLAN", targetId = "#p1", before = "#p2")
+    @AuditLog(action = "PLAN_UPDATE", targetType = "PLAN", targetId = "#p1")
     public PlanView updatePlan(long operatorId, long planId, @NotNull UpdatePlanRequest request) {
         PlanRow row = planMapper.selectById(planId);
         if (row == null) {
             throw new ApiException(ErrorCode.NOT_FOUND, "套餐不存在");
         }
+        // OPS-9: audit before = the stored plan row.
+        java.util.Map<String, Object> before = new java.util.LinkedHashMap<>();
+        before.put("name", row.getName());
+        before.put("priceCents", row.getPriceCents());
+        before.put("periodDays", row.getPeriodDays());
+        before.put("includedMicros", row.getIncludedMicros());
+        before.put("maxConcurrency", row.getMaxConcurrency());
+        before.put("rpmLimit", row.getRpmLimit());
+        before.put("tpmLimit", row.getTpmLimit());
+        before.put("allowedModelsJson", row.getAllowedModelsJson());
+        before.put("status", row.getStatus());
+        AuditBeforeContext.set(before);
         if (request.isEmpty()) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "至少需要提供一个可修改字段");
         }
@@ -206,12 +219,19 @@ public class OpsCatalogService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    @AuditLog(action = "CREDIT_PACK_UPDATE", targetType = "CREDIT_PACK", targetId = "#p1", before = "#p2")
+    @AuditLog(action = "CREDIT_PACK_UPDATE", targetType = "CREDIT_PACK", targetId = "#p1")
     public PackView updatePack(long operatorId, long packId, @NotNull UpdatePackRequest request) {
         CreditPackRow row = creditPackMapper.selectById(packId);
         if (row == null) {
             throw new ApiException(ErrorCode.NOT_FOUND, "额度包不存在");
         }
+        // OPS-9: audit before = the stored pack row.
+        java.util.Map<String, Object> before = new java.util.LinkedHashMap<>();
+        before.put("name", row.getName());
+        before.put("priceCents", row.getPriceCents());
+        before.put("includedMicros", row.getIncludedMicros());
+        before.put("status", row.getStatus());
+        AuditBeforeContext.set(before);
         if (request.isEmpty()) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "至少需要提供一个可修改字段");
         }

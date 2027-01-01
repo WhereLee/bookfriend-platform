@@ -22,6 +22,10 @@
     SELECT <include refid="cols"/> FROM support_staff WHERE user_id = #{userId}
   </select>
 
+  <select id="selectByUserIdForUpdate" resultType="com.bookfriend.gateway.support.model.SupportStaffRow">
+    SELECT <include refid="cols"/> FROM support_staff WHERE user_id = #{userId} FOR UPDATE
+  </select>
+
   <select id="listAll" resultType="com.bookfriend.gateway.support.model.SupportStaffRow">
     SELECT <include refid="cols"/> FROM support_staff ORDER BY id ASC
   </select>

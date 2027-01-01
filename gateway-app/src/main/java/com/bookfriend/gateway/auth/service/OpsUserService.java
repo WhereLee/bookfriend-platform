@@ -39,7 +39,7 @@ public class OpsUserService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    @AuditLog(action = "USER_STATUS_UPDATE", targetType = "USER", targetId = "#p1", before = "#p2")
+    @AuditLog(action = "USER_STATUS_UPDATE", targetType = "USER", targetId = "#p1")
     public UserStatusView updateStatus(long operatorId, long userId, @Valid @NotNull UpdateStatusRequest request) {
         String status = request.status();
         if (!ACTIVE.equals(status) && !DISABLED.equals(status)) {
@@ -56,6 +56,11 @@ public class OpsUserService {
         if (user == null) {
             throw new ApiException(ErrorCode.NOT_FOUND, "用户不存在");
         }
+        // OPS-9: audit before = stored status/role rather than the request body.
+        java.util.Map<String, Object> before = new java.util.LinkedHashMap<>();
+        before.put("status", user.getStatus());
+        before.put("role", user.getRole());
+        com.bookfriend.gateway.aop.AuditBeforeContext.set(before);
         if (DISABLED.equals(status)
                 && "OPS".equals(user.getRole())
                 && userMapper.countActiveOpsExcluding(userId) == 0) {

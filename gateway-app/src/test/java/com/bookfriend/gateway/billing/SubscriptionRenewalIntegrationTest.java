@@ -859,8 +859,12 @@ class SubscriptionRenewalIntegrationTest {
         assertThat(readerCall.statusCode()).isEqualTo(403);
 
         String opsToken = opsTokenFor(reader);
-        HttpResponse<String> opsCall =
-                postJson(port, "/api/ops/subscriptions/" + reader.userId() + "/renew-now", opsToken, "{}");
+        HttpResponse<String> opsCall = postJson(
+                port,
+                "/api/ops/subscriptions/" + reader.userId() + "/renew-now",
+                opsToken,
+                "{}",
+                java.util.Map.of("Idempotency-Key", "rn-ops-key"));
         assertThat(opsCall.statusCode()).isEqualTo(200);
         assertThat(json(opsCall.body()).get("status").asText()).isEqualTo("RENEWED");
         Map<String, Object> renewed = subscriptionRow(reader.userId());
@@ -877,6 +881,17 @@ class SubscriptionRenewalIntegrationTest {
                                 + "AND CAST(after_json AS CHAR) LIKE '%SUCCESS%'",
                         Integer.class, Long.toString(reader.userId())))
                 .isEqualTo(1);
+
+        // OPS-NEW-2: retrying with the same Idempotency-Key replays instead of debiting again.
+        HttpResponse<String> renewReplay = postJson(
+                port,
+                "/api/ops/subscriptions/" + reader.userId() + "/renew-now",
+                opsToken,
+                "{}",
+                java.util.Map.of("Idempotency-Key", "rn-ops-key"));
+        assertThat(renewReplay.statusCode()).isEqualTo(200);
+        assertThat(json(renewReplay.body()).get("status").asText()).isEqualTo("RENEWED");
+        assertThat(STUB.requestsTo("/vp/v1/agreements/debit")).hasSize(1);
 
         Session unsigned = register("renew-ops-unsigned");
         buyPlan(unsigned, planCode, null);

@@ -149,6 +149,11 @@ public class SupportStaffService {
         return staffMapper.selectByUserId(userId);
     }
 
+    /** Locks the caller's staff profile row for the duration of the caller's transaction. */
+    public SupportStaffRow lockByUserId(long userId) {
+        return staffMapper.selectByUserIdForUpdate(userId);
+    }
+
     public SupportStaffRow findById(long staffId) {
         return staffMapper.selectById(staffId);
     }

@@ -277,8 +277,9 @@ public class SupportTicketService {
             throw new ApiException(ErrorCode.CONFLICT, "工单已由其他运营认领");
         }
         // SUP-5: when the operator has a staff profile, claiming must respect duty, category and
-        // the open-ticket cap (operators without a profile keep the shared-queue behaviour).
-        SupportStaffRow staff = staffService.findByUserId(operatorId);
+        // the open-ticket cap (operators without a profile keep the shared-queue behaviour). The
+        // profile row is locked so the capacity check and the claim commit atomically.
+        SupportStaffRow staff = staffService.lockByUserId(operatorId);
         if (staff != null) {
             if (!Boolean.TRUE.equals(staff.getOnDuty())) {
                 throw new ApiException(ErrorCode.CONFLICT, "当前未在值班，不能认领工单");
@@ -493,6 +494,11 @@ public class SupportTicketService {
         if (staff == null) {
             throw new ApiException(ErrorCode.NOT_FOUND, "工作人员不存在");
         }
+        // SUP-5: lock the staff row before the capacity check so concurrent dispatches serialize.
+        staff = staffService.lockByUserId(staff.getUserId());
+        if (staff == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "工作人员不存在");
+        }
         if (!Boolean.TRUE.equals(staff.getOnDuty())) {
             throw new ApiException(ErrorCode.CONFLICT, "该工作人员当前未值班，不能派发");
         }
@@ -564,6 +570,11 @@ public class SupportTicketService {
             }
         }
         if (picked == null) {
+            throw new ApiException(ErrorCode.CONFLICT, "当前没有可派发的工作人员（未值班/类别不符/已达上限）");
+        }
+        // SUP-5: lock the picked staff row and re-check capacity so two auto-assigns cannot race.
+        SupportStaffRow lockedStaff = staffService.lockByUserId(picked.userId());
+        if (lockedStaff == null || staffService.loadOf(picked.userId()) >= lockedStaff.getMaxOpen()) {
             throw new ApiException(ErrorCode.CONFLICT, "当前没有可派发的工作人员（未值班/类别不符/已达上限）");
         }
         if (ticketMapper.assign(ticket.getId(), picked.userId(), now) != 1) {

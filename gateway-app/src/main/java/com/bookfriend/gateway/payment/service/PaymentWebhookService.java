@@ -74,6 +74,13 @@ public class PaymentWebhookService {
 
     /** Verifies and processes one callback; throws {@link ApiException} with a non-SUCCESS code when rejected. */
     public void handle(byte[] rawBody, Map<String, String> headers) {
+        handle(rawBody, headers, null);
+    }
+
+    /**
+     * Same as {@link #handle(byte[], Map)} with the caller's IP for rejection-record throttling.
+     */
+    public void handle(byte[] rawBody, Map<String, String> headers, String clientIp) {
         String payloadHash = sha256Hex(rawBody);
         String payloadText = new String(rawBody, StandardCharsets.UTF_8);
         PaymentChannel channel = channelRegistry.current();
@@ -81,7 +88,7 @@ public class PaymentWebhookService {
         try {
             event = channel.verifyAndParseCallback(rawBody, headers);
         } catch (ApiException e) {
-            recordUnverifiedRejection(rawBody, payloadHash, payloadText, e);
+            recordUnverifiedRejection(rawBody, payloadHash, payloadText, e, clientIp);
             metrics.paymentCallbackInvalid("SIGNATURE");
             metrics.paymentCallback("REJECTED");
             throw e;
@@ -150,7 +157,18 @@ public class PaymentWebhookService {
         }
     }
 
-    private void recordUnverifiedRejection(byte[] rawBody, String payloadHash, String payloadText, ApiException cause) {
+    private void recordUnverifiedRejection(
+            byte[] rawBody, String payloadHash, String payloadText, ApiException cause, String clientIp) {
+        if (!allowRejectionRecord(clientIp)) {
+            // PAY-NEW-1: per-IP throttle keeps an anonymous flood from filling payment_callbacks;
+            // the rejection itself is still returned to the caller.
+            log.warn(
+                    "payment callback rejection flood: audit row skipped",
+                    StructuredArguments.kv("event", "payment_callback_reject_throttled"),
+                    StructuredArguments.kv("outcome", "throttled"),
+                    StructuredArguments.kv("clientIp", clientIp));
+            return;
+        }
         JsonNode node = parseQuietly(rawBody);
         String notifyId = cap(node == null ? "" : node.path("notifyId").asText(""), FIELD_MAX);
         if (notifyId.isBlank()) {
@@ -227,6 +245,26 @@ public class PaymentWebhookService {
                     StructuredArguments.kv("notifyId", notifyId),
                     e);
             throw e;
+        }
+    }
+
+    private static final String REJECT_LIMIT_KEY_PREFIX = "bf:gw:wh:reject:";
+    private static final int REJECT_LIMIT_PER_MINUTE = 120;
+
+    private boolean allowRejectionRecord(String clientIp) {
+        if (clientIp == null || clientIp.isBlank()) {
+            return true;
+        }
+        try {
+            String key = REJECT_LIMIT_KEY_PREFIX + clientIp;
+            Long count = redis.opsForValue().increment(key);
+            if (count != null && count == 1L) {
+                redis.expire(key, Duration.ofSeconds(60));
+            }
+            return count == null || count <= REJECT_LIMIT_PER_MINUTE;
+        } catch (RuntimeException e) {
+            // Redis unavailable: prefer keeping the audit row over dropping it.
+            return true;
         }
     }
 

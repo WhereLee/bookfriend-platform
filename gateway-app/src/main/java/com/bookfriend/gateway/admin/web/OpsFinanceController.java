@@ -65,8 +65,12 @@ public class OpsFinanceController {
     @PostMapping("/subscriptions/{userId}/renew-now")
     @Operation(summary = "演示/支持：对已签约自动续费的订阅立即代扣续费（写审计）")
     public java.util.Map<String, Object> renewNow(
-            @AuthenticationPrincipal AuthPrincipal principal, @PathVariable long userId) {
-        String status = renewalService.renewNowByOps(principal.userId(), userId);
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable long userId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        String status = idempotencyKey == null || idempotencyKey.isBlank()
+                ? renewalService.renewNowByOps(principal.userId(), userId)
+                : renewalService.renewNowByOpsIdempotent(principal.userId(), userId, idempotencyKey.trim());
         return java.util.Map.of("status", status);
     }
 

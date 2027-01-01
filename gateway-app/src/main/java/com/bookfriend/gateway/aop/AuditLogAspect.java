@@ -59,18 +59,23 @@ public class AuditLogAspect {
         Actor actor = currentActor();
         String traceId = TraceContext.currentTraceId();
         IdempotentContext.clear();
+        AuditBeforeContext.clear();
         try {
             Object result = joinPoint.proceed();
             String resolvedTargetId = resolveTargetId(context, auditLog, result);
+            // OPS-9: a service-captured pre-change snapshot wins when the annotation has no before.
+            String resolvedBefore = beforeJson != null ? beforeJson : capturedBeforeJson();
             // OPS-4: a replayed idempotent call is recorded as REPLAYED (not a second SUCCESS) so the
             // trail shows retries without pretending work happened twice.
             String afterJson = IdempotentContext.wasReplayed() ? replayedJson() : successJson();
-            writeAudit(actor, auditLog, resolvedTargetId, beforeJson, afterJson, traceId);
+            writeAudit(actor, auditLog, resolvedTargetId, resolvedBefore, afterJson, traceId);
             return result;
         } catch (Throwable failure) {
-            writeAudit(actor, auditLog, targetId, beforeJson, failureJson(failure), traceId);
+            String resolvedBefore = beforeJson != null ? beforeJson : capturedBeforeJson();
+            writeAudit(actor, auditLog, targetId, resolvedBefore, failureJson(failure), traceId);
             throw failure;
         } finally {
+            AuditBeforeContext.clear();
             IdempotentContext.clear();
         }
     }
@@ -123,6 +128,20 @@ public class AuditLogAspect {
             Object value = parser.parseExpression(expression).getValue(context);
             Map<String, Object> snapshot = new LinkedHashMap<>();
             snapshot.put("value", value);
+            com.fasterxml.jackson.databind.JsonNode tree = objectMapper.valueToTree(snapshot);
+            AuditJsonMasker.maskNode(tree, 0);
+            return objectMapper.writeValueAsString(tree);
+        } catch (RuntimeException | com.fasterxml.jackson.core.JsonProcessingException e) {
+            return null;
+        }
+    }
+
+    private String capturedBeforeJson() {
+        java.util.Map<String, Object> snapshot = AuditBeforeContext.poll();
+        if (snapshot == null) {
+            return null;
+        }
+        try {
             com.fasterxml.jackson.databind.JsonNode tree = objectMapper.valueToTree(snapshot);
             AuditJsonMasker.maskNode(tree, 0);
             return objectMapper.writeValueAsString(tree);

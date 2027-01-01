@@ -154,12 +154,21 @@ public class OpsChannelService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    @AuditLog(action = "CHANNEL_UPDATE", targetType = "UPSTREAM_CHANNEL", targetId = "#p1", before = "#p2")
+    @AuditLog(action = "CHANNEL_UPDATE", targetType = "UPSTREAM_CHANNEL", targetId = "#p1")
     public ChannelView update(long operatorId, long channelId, @Valid UpdateChannelRequest request) {
         if (request.isEmpty()) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "至少需要提供一个可修改字段");
         }
         UpstreamChannelRow row = requireChannel(channelId);
+        // OPS-9: audit before = the actual stored row (safe fields only, never key material).
+        java.util.Map<String, Object> before = new java.util.LinkedHashMap<>();
+        before.put("baseUrl", row.getBaseUrl());
+        before.put("status", row.getStatus());
+        before.put("weight", row.getWeight());
+        before.put("maxConcurrency", row.getMaxConcurrency());
+        before.put("apiKeyLast4", row.getApiKeyLast4());
+        before.put("modelsJson", row.getModelsJson());
+        com.bookfriend.gateway.aop.AuditBeforeContext.set(before);
         if (request.provider() != null) {
             row.setProvider(requireProvider(request.provider()));
         }

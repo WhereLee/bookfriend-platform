@@ -1,6 +1,7 @@
 package com.bookfriend.gateway.billing.service;
 
 import com.bookfriend.gateway.aop.AuditLog;
+import com.bookfriend.gateway.aop.Idempotent;
 import com.bookfriend.gateway.billing.mapper.PlanMapper;
 import com.bookfriend.gateway.billing.mapper.SubscriptionMapper;
 import com.bookfriend.gateway.billing.model.PlanRow;
@@ -249,6 +250,20 @@ public class SubscriptionRenewalService {
     /** Ops demo / support trigger: charges a signed auto-renew subscription now and extends it. */
     @AuditLog(action = "SUBSCRIPTION_RENEW_NOW", targetType = "USER", targetId = "#p1")
     public String renewNowByOps(long operatorId, long userId) {
+        return doRenewNowByOps(operatorId, userId);
+    }
+
+    /**
+     * OPS-NEW-2: endpoint-level idempotency for ops renew-now — a retried Idempotency-Key replays
+     * the stored result instead of debiting the reader's agreement twice.
+     */
+    @AuditLog(action = "SUBSCRIPTION_RENEW_NOW", targetType = "USER", targetId = "#p1")
+    @Idempotent(scope = "ops_renew", key = "#idempotencyKey", userId = "#operatorId")
+    public String renewNowByOpsIdempotent(long operatorId, long userId, String idempotencyKey) {
+        return doRenewNowByOps(operatorId, userId);
+    }
+
+    private String doRenewNowByOps(long operatorId, long userId) {
         Instant now = clock.instant();
         OpsDebit opsDebit = transactionTemplate.execute(status -> {
             SubscriptionRow subscription = subscriptionMapper.selectActiveByUserIdForUpdate(userId);
