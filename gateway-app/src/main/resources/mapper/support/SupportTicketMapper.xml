@@ -108,9 +108,15 @@
   <update id="reopenResolved">
     UPDATE support_tickets
     SET status = #{status}, resolution = NULL, resolution_note = NULL, resolved_at = NULL,
-        closed_at = NULL, reopen_count = reopen_count + 1, updated_at = #{now}
+        closed_at = NULL, reopen_count = reopen_count + 1,
+        resolve_due_at = #{resolveDueAt}, resolve_breached_at = NULL, escalated_at = NULL,
+        updated_at = #{now}
     WHERE id = #{id} AND status = 'RESOLVED'
   </update>
+
+  <select id="lockReader" resultType="int">
+    SELECT id FROM users WHERE id = #{userId} FOR UPDATE
+  </select>
 
   <update id="touch">
     UPDATE support_tickets SET updated_at = #{now} WHERE id = #{id}

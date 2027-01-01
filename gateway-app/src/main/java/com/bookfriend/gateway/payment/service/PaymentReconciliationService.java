@@ -121,14 +121,32 @@ public class PaymentReconciliationService {
                             billTrade.paidAt(),
                             "RECON",
                             billTrade.agreementNo());
-                    created += diff(
-                            runId,
-                            local.getOrderNo(),
-                            0L,
-                            fenToMicros(billTrade.amountFen()),
-                            "LONG_PAID_REPAIRED",
-                            fulfilled ? "channel paid, local unfulfilled; repaired by RECON" : "already fulfilled",
-                            now);
+                    if (fulfilled) {
+                        // PAY-16: the auto-repair healed the order; record it as resolved history
+                        // instead of an OPEN diff that ops has to ignore later.
+                        reconciliationSink.insertItem(new ReconciliationSink.NewReconItem(
+                                runId,
+                                "PAYMENT",
+                                null,
+                                local.getOrderNo(),
+                                0L,
+                                fenToMicros(billTrade.amountFen()),
+                                -fenToMicros(billTrade.amountFen()),
+                                "LONG_PAID_REPAIRED",
+                                "RESOLVED",
+                                "channel paid, local unfulfilled; repaired by RECON",
+                                now,
+                                null));
+                    } else {
+                        created += diff(
+                                runId,
+                                local.getOrderNo(),
+                                0L,
+                                fenToMicros(billTrade.amountFen()),
+                                "LONG_PAID_REPAIRED",
+                                "already fulfilled",
+                                now);
+                    }
                 } catch (RuntimeException e) {
                     created += diff(
                             runId,

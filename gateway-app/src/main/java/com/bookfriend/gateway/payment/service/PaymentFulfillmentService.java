@@ -8,6 +8,7 @@ import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.metrics.GatewayMetrics;
 import com.bookfriend.gateway.common.money.Micros;
 import com.bookfriend.gateway.common.time.BusinessCalendar;
+import com.bookfriend.gateway.notify.service.NotificationService;
 import com.bookfriend.gateway.outbox.OutboxAppender;
 import com.bookfriend.gateway.payment.channel.PaymentChannel;
 import com.bookfriend.gateway.payment.config.PaymentProperties;
@@ -57,6 +58,7 @@ public class PaymentFulfillmentService {
     private final OutboxAppender outboxAppender;
     private final ReconciliationSink reconciliationSink;
     private final SubscriptionService subscriptionService;
+    private final NotificationService notificationService;
     private final WalletService walletService;
     private final WalletMapper walletMapper;
     private final PaymentProperties properties;
@@ -73,6 +75,7 @@ public class PaymentFulfillmentService {
             OutboxAppender outboxAppender,
             ReconciliationSink reconciliationSink,
             SubscriptionService subscriptionService,
+            NotificationService notificationService,
             WalletService walletService,
             WalletMapper walletMapper,
             PaymentProperties properties,
@@ -87,6 +90,7 @@ public class PaymentFulfillmentService {
         this.outboxAppender = outboxAppender;
         this.reconciliationSink = reconciliationSink;
         this.subscriptionService = subscriptionService;
+        this.notificationService = notificationService;
         this.walletService = walletService;
         this.walletMapper = walletMapper;
         this.properties = properties;
@@ -282,6 +286,15 @@ public class PaymentFulfillmentService {
             }
             throw new CallbackRejectedException("REJECTED_STATE_CONFLICT", ErrorCode.CONFLICT, "订单状态冲突");
         }
+        // PAY-9: write the PAYMENT_OK inbox message in the same transaction as fulfilment so the
+        // reader is notified even when the MQ relay is disabled (dedupe key makes the MQ consumer
+        // path a harmless no-op).
+        notificationService.paymentSucceeded(
+                order.getOrderNo(),
+                order.getUserId(),
+                order.getAmountFen(),
+                order.getIncludedMicros(),
+                order.getProductCode());
         if (TYPE_PACK.equals(order.getProductType())) {
             subscriptionService.grantPackForOrder(
                     order.getUserId(), order.getIncludedMicros(), order.getOrderNo(), order.getId());
@@ -291,7 +304,8 @@ public class PaymentFulfillmentService {
                     order.getProductCode(),
                     order.getIncludedMicros(),
                     order.getOrderNo(),
-                    order.getId());
+                    order.getId(),
+                    order.getCreatedAt());
         } else {
             subscriptionService.activatePaidPlan(
                     order.getUserId(),

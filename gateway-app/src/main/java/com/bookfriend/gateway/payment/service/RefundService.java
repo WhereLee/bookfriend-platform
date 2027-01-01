@@ -159,7 +159,10 @@ public class RefundService {
         }
         RefundOrderRow active = refundOrderMapper.selectActiveByOrderNo(orderNo);
         if (active != null) {
-            if ("APPLYING".equals(active.getStatus())) {
+            // APPLYING replays return the in-flight row. PAY-18: a SUCCESS refund is also returned
+            // (idempotent replay after a response/serialization failure) instead of a 409 that
+            // would block the same idempotency key forever.
+            if ("APPLYING".equals(active.getStatus()) || "SUCCESS".equals(active.getStatus())) {
                 return active;
             }
             throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED, "该订单已存在退款单");

@@ -1,5 +1,6 @@
 package com.bookfriend.gateway.support.service;
 
+import com.bookfriend.gateway.aop.AuditLog;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.metrics.GatewayMetrics;
@@ -87,6 +88,7 @@ public class SupportAssistantService {
                 llmConfigured ? null : "未配置模型，已使用确定性模板（template provider）");
     }
 
+    @AuditLog(action = "ASSISTANT_GENERATED", targetType = "TICKET", targetId = "#p1")
     public AssistantResult generate(long operatorId, String ticketNo, String rawKind) {
         String kind = rawKind == null ? "" : rawKind.trim().toUpperCase(Locale.ROOT);
         if (!KINDS.contains(kind)) {

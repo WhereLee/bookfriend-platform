@@ -187,6 +187,13 @@ public class OpsChannelService {
             if (!STATUS_ACTIVE.equals(request.status()) && !STATUS_DISABLED.equals(request.status())) {
                 throw new ApiException(ErrorCode.INVALID_REQUEST, "status 仅支持 ACTIVE 或 DISABLED");
             }
+            if (STATUS_DISABLED.equals(request.status())
+                    && STATUS_ACTIVE.equals(row.getStatus())
+                    && channelMapper.selectAll().stream()
+                            .noneMatch(
+                                    other -> other.getId() != channelId && STATUS_ACTIVE.equals(other.getStatus()))) {
+                throw new ApiException(ErrorCode.CONFLICT, "至少需要保留一个启用中的上游通道；请先启用其它通道");
+            }
             row.setStatus(request.status());
         }
         int updated = channelMapper.update(row);

@@ -250,6 +250,21 @@ public class SubscriptionService {
     @Transactional(rollbackFor = Exception.class)
     public boolean renewByPaidOrder(
             long userId, String planCode, long includedMicros, String orderNo, long paymentOrderId) {
+        return renewByPaidOrder(userId, planCode, includedMicros, orderNo, paymentOrderId, null);
+    }
+
+    /**
+     * PAY-4: {@code orderCreatedAt} lets us tell an auto-debit order created before the reader
+     * cancelled (must warn + build diff) from a manual/ops renewal created after the cancel.
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean renewByPaidOrder(
+            long userId,
+            String planCode,
+            long includedMicros,
+            String orderNo,
+            long paymentOrderId,
+            Instant orderCreatedAt) {
         Instant now = clock.instant();
         String grantKey = "pay:" + orderNo;
         CreditGrantRow existing = creditGrantMapper.selectByIdempotencyKeyForUpdate(grantKey);
@@ -283,7 +298,10 @@ public class SubscriptionService {
         boolean expired = STATUS_EXPIRED.equals(subscription.getStatus());
         // Renewal paid after the reader already cancelled auto-renew: still honored (money taken,
         // service delivered) but never silent — an explicit notice points to the ops refund path.
-        boolean afterCancel = subscription.getCancelRequestedAt() != null && !subscription.isAutoRenew();
+        boolean afterCancel = subscription.getCancelRequestedAt() != null
+                && !subscription.isAutoRenew()
+                && orderCreatedAt != null
+                && orderCreatedAt.isBefore(subscription.getCancelRequestedAt());
         boolean periodEnded = expired || !subscription.getPeriodEnd().isAfter(now);
         Instant newPeriodStart =
                 expired || !subscription.getPeriodEnd().isAfter(now) ? now : subscription.getPeriodEnd();

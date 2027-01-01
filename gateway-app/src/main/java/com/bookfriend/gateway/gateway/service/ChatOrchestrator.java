@@ -194,6 +194,19 @@ public class ChatOrchestrator {
             long startedNanos)
             throws IOException {
         List<ChannelBinding> ordered = router.order(catalog.channelsForModel(request.model()));
+        if (ordered.isEmpty()) {
+            // All channels were removed between admission and dispatch: release the hold and fail
+            // cleanly instead of ArithmeticException (modulo by zero) leaving the request stuck.
+            releaseFunds(
+                    requestId,
+                    principal.userId(),
+                    ChatRequestRecorder.STATUS_UPSTREAM_FAILED,
+                    ErrorCode.UPSTREAM_ERROR.code(),
+                    503,
+                    null,
+                    elapsedMs(startedNanos));
+            throw new ApiException(ErrorCode.UPSTREAM_ERROR, "上游通道暂不可用");
+        }
         int maxAttempts = 1 + upstreamProperties.getRetryMaxAttempts();
         ApiException lastError = null;
         Integer lastUpstreamStatus = null;
@@ -683,6 +696,17 @@ public class ChatOrchestrator {
             billingService.releaseAndRecord(requestId, userId, status, errorCode, upstreamStatus, ttftMs, totalMs);
         } catch (SettleInvariantViolationException e) {
             handleSettleViolation(requestId, userId, Micros.ZERO, e);
+        } catch (org.springframework.dao.DataAccessException e) {
+            // MONEY-NEW-1: a transient DB failure while releasing must not bubble up as a 500 after
+            // the SSE response has started; the request row stays ADMITTED and the sweeper's
+            // expireOverdueHolds reclaims the hold once its TTL passes.
+            log.error(
+                    "failed to release hold and record request; sweeper will reclaim",
+                    StructuredArguments.kv("event", "release_fund_failed"),
+                    StructuredArguments.kv("outcome", "failed"),
+                    StructuredArguments.kv("requestId", requestId),
+                    StructuredArguments.kv("userId", userId),
+                    e);
         }
     }
 
@@ -1130,6 +1154,11 @@ public class ChatOrchestrator {
                 out.write(event);
                 out.flush();
                 lastWriteNanos = System.nanoTime();
+            } catch (IOException e) {
+                // MONEY-5: any write failure means the client is gone; flag it before rethrowing so
+                // the terminal status is CLIENT_CANCELLED rather than UPSTREAM_FAILED.
+                clientWriteFailed = true;
+                throw e;
             } finally {
                 writeLock.unlock();
             }

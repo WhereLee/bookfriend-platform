@@ -32,6 +32,7 @@ public class NotificationService {
     public static final String KIND_QUOTA_WARN = "QUOTA_WARN";
     public static final String KIND_RENEWAL_UPCOMING = "RENEWAL_UPCOMING";
     public static final String KIND_RENEWAL_FAILED = "RENEWAL_FAILED";
+    public static final String KIND_RENEWAL_GRACE = "RENEWAL_GRACE";
     public static final String KIND_SUBSCRIPTION_EXPIRED = "SUBSCRIPTION_EXPIRED";
     public static final String KIND_RENEWAL_AFTER_CANCEL = "RENEWAL_AFTER_CANCEL";
     public static final String KIND_TICKET_REPLY = "TICKET_REPLY";
@@ -157,7 +158,7 @@ public class NotificationService {
         String title = "套餐已到期，宽限期内可手动续订";
         String body = String.format(
                 Locale.ROOT, "%s 已到期，宽限期至 %s；期间继续可用。续订后将开启新一期，宽限期结束仍未续订将暂停套餐权益。", planName, format(graceUntil));
-        return insert(KIND_RENEWAL_FAILED, userId, title, body, "renew_grace:" + subscriptionId + ":" + periodKey);
+        return insert(KIND_RENEWAL_GRACE, userId, title, body, "renew_grace:" + subscriptionId + ":" + periodKey);
     }
 
     /** Notifies that the grace window ended and the subscription expired (balance cleared). */
@@ -254,7 +255,20 @@ public class NotificationService {
 
     private boolean insert(String kind, long userId, String title, String body, String dedupeKey) {
         Instant now = clock.instant();
-        int inserted = notificationMapper.insertIgnore(userId, kind, title, truncate(body), dedupeKey, now);
+        int inserted;
+        try {
+            inserted = notificationMapper.insertIgnore(userId, kind, title, truncate(body), dedupeKey, now);
+        } catch (org.springframework.dao.DataAccessException e) {
+            // A notification insert failure must never roll back the business action that emitted it.
+            log.error(
+                    "notification insert failed",
+                    StructuredArguments.kv("event", "notification_failed"),
+                    StructuredArguments.kv("outcome", "failed"),
+                    StructuredArguments.kv("userId", userId),
+                    StructuredArguments.kv("kind", kind),
+                    e);
+            return false;
+        }
         if (inserted == 1) {
             metrics.notificationCreated(kind);
             log.info(

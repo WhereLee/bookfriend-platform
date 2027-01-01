@@ -30,6 +30,9 @@ public interface SupportTicketMapper {
 
     int countOpenByUser(@Param("userId") long userId);
 
+    /** Row-locks the reader account so the open-ticket cap cannot be raced by concurrent creates. */
+    int lockReader(@Param("userId") long userId);
+
     int claimOpen(@Param("id") long id, @Param("opsId") long opsId, @Param("now") Instant now);
 
     int assignOpsIfUnassigned(@Param("id") long id, @Param("opsId") long opsId, @Param("now") Instant now);
@@ -42,7 +45,11 @@ public interface SupportTicketMapper {
 
     int close(@Param("id") long id, @Param("now") Instant now);
 
-    int reopenResolved(@Param("id") long id, @Param("status") String status, @Param("now") Instant now);
+    int reopenResolved(
+            @Param("id") long id,
+            @Param("status") String status,
+            @Param("now") Instant now,
+            @Param("resolveDueAt") Instant resolveDueAt);
 
     int touch(@Param("id") long id, @Param("now") Instant now);
 

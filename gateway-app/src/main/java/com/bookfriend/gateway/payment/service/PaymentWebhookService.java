@@ -107,32 +107,43 @@ public class PaymentWebhookService {
             throw new ApiException(ErrorCode.DEPENDENCY_UNAVAILABLE);
         }
         try {
-            PaymentFulfillmentService.CallbackOutcome outcome =
-                    fulfillmentService.processVerifiedCallback(event, payloadHash, payloadText);
-            metrics.paymentCallback(
-                    outcome == PaymentFulfillmentService.CallbackOutcome.IDEMPOTENT ? "DUPLICATE" : "PROCESSED");
-            log.info(
-                    "payment callback processed",
-                    StructuredArguments.kv("event", "payment_callback_processed"),
-                    StructuredArguments.kv("outcome", "ok"),
-                    StructuredArguments.kv("notifyId", event.notifyId()),
-                    StructuredArguments.kv("eventType", event.eventType()),
-                    StructuredArguments.kv("orderNo", event.outTradeNo()),
-                    StructuredArguments.kv(
-                            "duplicate", outcome == PaymentFulfillmentService.CallbackOutcome.IDEMPOTENT));
-        } catch (CallbackRejectedException rejected) {
-            recordVerifiedRejection(event, payloadHash, payloadText, rejected);
-            metrics.paymentCallbackInvalid(rejected.result());
-            metrics.paymentCallback("REJECTED");
-            log.warn(
-                    "payment callback rejected by business validation",
-                    StructuredArguments.kv("event", "payment_callback_rejected"),
-                    StructuredArguments.kv("outcome", "rejected"),
-                    StructuredArguments.kv("reason", rejected.result()),
-                    StructuredArguments.kv("notifyId", event.notifyId()),
-                    StructuredArguments.kv("orderNo", event.outTradeNo()),
-                    StructuredArguments.kv("orderNo", event.outTradeNo()));
-            throw new ApiException(rejected.errorCode(), rejected.getMessage());
+            try {
+                PaymentFulfillmentService.CallbackOutcome outcome =
+                        fulfillmentService.processVerifiedCallback(event, payloadHash, payloadText);
+                metrics.paymentCallback(
+                        outcome == PaymentFulfillmentService.CallbackOutcome.IDEMPOTENT ? "DUPLICATE" : "PROCESSED");
+                log.info(
+                        "payment callback processed",
+                        StructuredArguments.kv("event", "payment_callback_processed"),
+                        StructuredArguments.kv("outcome", "ok"),
+                        StructuredArguments.kv("notifyId", event.notifyId()),
+                        StructuredArguments.kv("eventType", event.eventType()),
+                        StructuredArguments.kv("orderNo", event.outTradeNo()),
+                        StructuredArguments.kv(
+                                "duplicate", outcome == PaymentFulfillmentService.CallbackOutcome.IDEMPOTENT));
+            } catch (CallbackRejectedException rejected) {
+                recordVerifiedRejection(event, payloadHash, payloadText, rejected);
+                metrics.paymentCallbackInvalid(rejected.result());
+                metrics.paymentCallback("REJECTED");
+                log.warn(
+                        "payment callback rejected by business validation",
+                        StructuredArguments.kv("event", "payment_callback_rejected"),
+                        StructuredArguments.kv("outcome", "rejected"),
+                        StructuredArguments.kv("reason", rejected.result()),
+                        StructuredArguments.kv("notifyId", event.notifyId()),
+                        StructuredArguments.kv("orderNo", event.outTradeNo()),
+                        StructuredArguments.kv("orderNo", event.outTradeNo()));
+                throw new ApiException(rejected.errorCode(), rejected.getMessage());
+            }
+        } catch (RuntimeException e) {
+            // PAY-10: the nonce is only consumed once processing succeeds; release it on any failure
+            // so the channel's retry with the same notify id is not rejected as a replay.
+            try {
+                redis.delete(NONCE_KEY_PREFIX + nonce);
+            } catch (RuntimeException ignored) {
+                // redis unavailable: nonce expires via TTL
+            }
+            throw e;
         }
     }
 

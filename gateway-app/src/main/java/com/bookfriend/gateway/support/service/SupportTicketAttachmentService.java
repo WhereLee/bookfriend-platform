@@ -1,5 +1,6 @@
 package com.bookfriend.gateway.support.service;
 
+import com.bookfriend.gateway.aop.AuditLog;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.config.SupportProperties;
@@ -61,6 +62,7 @@ public class SupportTicketAttachmentService {
         this.clock = clock;
     }
 
+    @AuditLog(action = "TICKET_ATTACHMENT_ADDED", targetType = "TICKET", targetId = "#p1")
     @Transactional(rollbackFor = Exception.class)
     public SupportTicketService.AttachmentMeta addAsReader(
             long userId, String ticketNo, String rawFileName, String rawContentType, byte[] content) {
@@ -90,8 +92,10 @@ public class SupportTicketAttachmentService {
             String rawFileName,
             String rawContentType,
             byte[] content) {
-        if (SupportTicketService.STATUS_CLOSED.equals(ticket.getStatus())) {
-            throw new ApiException(ErrorCode.CONFLICT, "工单已结案，不能继续上传附件");
+        if (SupportTicketService.STATUS_CLOSED.equals(ticket.getStatus())
+                || ("READER".equals(uploaderRole) && SupportTicketService.STATUS_RESOLVED.equals(ticket.getStatus()))) {
+            throw new ApiException(
+                    ErrorCode.CONFLICT, "READER".equals(uploaderRole) ? "工单已解决或已结案，不能继续上传附件" : "工单已结案，不能继续上传附件");
         }
         String contentType = normalizeContentType(rawContentType);
         if (!EXTENSIONS.containsKey(contentType)) {

@@ -9,16 +9,29 @@ public final class SseEventInspector {
 
     private static final byte[] USAGE_KEY = "\"usage\"".getBytes(StandardCharsets.US_ASCII);
 
-    private static final byte[] DONE_MARKER = "[DONE]".getBytes(StandardCharsets.US_ASCII);
-
     /** Upper bound for a single upstream usage field; anything outside 0..10M is treated as absent. */
     public static final long MAX_TOKEN_COUNT = 10_000_000L;
 
     private SseEventInspector() {}
 
-    /** True when the raw event's data payload is the OpenAI stream terminator {@code [DONE]}. */
+    /**
+     * True when the event's joined {@code data:} payload is exactly {@code [DONE]}. Substring
+     * matching is unsafe: a content delta that literally contains "[DONE]" must not truncate the
+     * stream or trigger an early settlement.
+     */
     public static boolean isDoneMarker(byte[] raw) {
-        return contains(raw, DONE_MARKER);
+        String text = new String(raw, StandardCharsets.UTF_8);
+        StringBuilder data = new StringBuilder();
+        for (String line : text.split("\r\n|\r|\n")) {
+            if (!line.startsWith("data:")) {
+                continue;
+            }
+            if (data.length() > 0) {
+                data.append('\n');
+            }
+            data.append(line.substring("data:".length()).trim());
+        }
+        return "[DONE]".equals(data.toString().trim());
     }
 
     /** Returns usage info when the raw event carries a usage object, otherwise {@code null}. */

@@ -66,6 +66,35 @@ public class ChatBillingService {
         this.transactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
     }
 
+    /**
+     * MONEY-6: notifications run after the settlement transaction commits (and never roll it back
+     * or extend wallet row locks); failures are logged and swallowed.
+     */
+    private static void runAfterCommit(Runnable action) {
+        Runnable guarded = () -> {
+            try {
+                action.run();
+            } catch (RuntimeException e) {
+                log.warn(
+                        "post-settlement notification failed",
+                        StructuredArguments.kv("event", "post_settlement_notify_failed"),
+                        StructuredArguments.kv("outcome", "degraded"),
+                        e);
+            }
+        };
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            guarded.run();
+                        }
+                    });
+        } else {
+            guarded.run();
+        }
+    }
+
     /** Releases the hold without charge and records the RELEASED terminal state. */
     public void releaseAndRecord(
             String requestId,
@@ -154,8 +183,10 @@ public class ChatBillingService {
                     StructuredArguments.kv("estimated", ChatRequestRecorder.USAGE_SOURCE_ESTIMATED.equals(usageSource)),
                     StructuredArguments.kv("settleStatus", SETTLE_STATUS_SETTLED),
                     StructuredArguments.kv("status", status));
-            billingAlertNotifier.maybeLowBalance(userId);
-            billingAlertNotifier.maybeQuotaWarn(userId);
+            runAfterCommit(() -> {
+                billingAlertNotifier.maybeLowBalance(userId);
+                billingAlertNotifier.maybeQuotaWarn(userId);
+            });
             return new SettlementOutcome(true, false, SETTLE_STATUS_SETTLED);
         }
         if (HOLD_SETTLED.equals(result.holdStatus())) {

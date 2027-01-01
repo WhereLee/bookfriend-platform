@@ -258,7 +258,9 @@ public class SubscriptionRenewalService {
             if (plan == null) {
                 throw new ApiException(ErrorCode.CONFLICT, "套餐不存在");
             }
-            String keyHash = Tokens.sha256Hex("renew_ops:" + subscription.getId() + ":"
+            // PAY-8: share the auto-debit key so ops renew-now and the renewal job can never
+            // create two RENEWAL orders for the same period.
+            String keyHash = Tokens.sha256Hex("renew:" + subscription.getId() + ":"
                     + subscription.getPeriodEnd().getEpochSecond());
             PaymentOrderRow order = orderMapper.selectLatestByIdempotencyKey(userId, keyHash);
             if (order == null) {
@@ -266,7 +268,12 @@ public class SubscriptionRenewalService {
             }
             if (PAID_FAMILY.contains(order.getStatus())) {
                 subscriptionService.renewByPaidOrder(
-                        userId, plan.getCode(), order.getIncludedMicros(), order.getOrderNo(), order.getId());
+                        userId,
+                        plan.getCode(),
+                        order.getIncludedMicros(),
+                        order.getOrderNo(),
+                        order.getId(),
+                        order.getCreatedAt());
                 return null;
             }
             return new OpsDebit(order.getOrderNo(), order.getAmountFen(), plan.getName(), agreementNo);
@@ -397,7 +404,12 @@ public class SubscriptionRenewalService {
         }
         if (PAID_FAMILY.contains(order.getStatus())) {
             boolean renewed = subscriptionService.renewByPaidOrder(
-                    sub.getUserId(), plan.getCode(), order.getIncludedMicros(), order.getOrderNo(), order.getId());
+                    sub.getUserId(),
+                    plan.getCode(),
+                    order.getIncludedMicros(),
+                    order.getOrderNo(),
+                    order.getId(),
+                    order.getCreatedAt());
             return new Decision(renewed ? Action.RENEWED : Action.SKIP, sub);
         }
         return new Decision(

@@ -665,12 +665,13 @@ class SubscriptionRenewalIntegrationTest {
                 PLAN_INCLUDED_MICROS,
                 Timestamp.from(now.plusSeconds(60)),
                 "renew-after-cancel:" + orderNo,
-                Timestamp.from(now),
-                Timestamp.from(now));
+                // Created before the reader cancelled, as a real auto-debit order would be.
+                Timestamp.from(now.minusSeconds(3600)),
+                Timestamp.from(now.minusSeconds(3600)));
         Long orderId = jdbc.queryForObject("SELECT id FROM payment_orders WHERE order_no = ?", Long.class, orderNo);
 
-        boolean renewed =
-                subscriptionService.renewByPaidOrder(reader.userId(), planCode, PLAN_INCLUDED_MICROS, orderNo, orderId);
+        boolean renewed = subscriptionService.renewByPaidOrder(
+                reader.userId(), planCode, PLAN_INCLUDED_MICROS, orderNo, orderId, now.minusSeconds(3600));
         assertThat(renewed).isTrue();
         Map<String, Object> after = subscriptionRow(reader.userId());
         assertThat(ChronoUnit.SECONDS.between(originalEnd, instant(after, "period_end")))

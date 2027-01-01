@@ -141,6 +141,10 @@ public class SupportStaffService {
         return new SuggestView(category.isEmpty() ? null : category, candidates);
     }
 
+    public SupportStaffRow findByUserId(long userId) {
+        return staffMapper.selectByUserId(userId);
+    }
+
     public SupportStaffRow findById(long staffId) {
         return staffMapper.selectById(staffId);
     }

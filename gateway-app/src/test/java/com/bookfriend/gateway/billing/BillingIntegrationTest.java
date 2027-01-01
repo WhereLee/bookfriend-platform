@@ -169,7 +169,7 @@ class BillingIntegrationTest {
                         userId))
                 .isEqualTo(1);
         assertThat(jdbc.queryForObject(
-                        "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'RENEWAL_FAILED'",
+                        "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND kind = 'RENEWAL_GRACE'",
                         Integer.class,
                         userId))
                 .isEqualTo(1);

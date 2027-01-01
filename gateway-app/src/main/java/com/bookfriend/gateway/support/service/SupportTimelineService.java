@@ -183,6 +183,8 @@ public class SupportTimelineService {
             case "TICKET_ASSIGNED" -> "派发工单";
             case "TICKET_RELEASED" -> "退回待办池";
             case "TICKET_RETRIAGED" -> "改写分诊";
+            // Represented by domain facts (created / reader reply) or not timeline-worthy.
+            case "TICKET_CREATED", "TICKET_READER_REPLIED", "TICKET_ATTACHMENT_ADDED", "ASSISTANT_GENERATED" -> null;
             default -> action;
         };
     }

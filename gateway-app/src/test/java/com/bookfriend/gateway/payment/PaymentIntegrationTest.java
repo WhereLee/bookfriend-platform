@@ -758,7 +758,8 @@ class PaymentIntegrationTest {
         long balanceBefore = packBalance(session.userId());
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Shanghai"));
         int created = reconciliationService.run(today);
-        assertThat(created).isEqualTo(5);
+        // PAY-16: the auto-repaired long order is history (RESOLVED), not a new OPEN diff.
+        assertThat(created).isEqualTo(4);
         assertThat(jdbc.queryForObject("SELECT status FROM payment_orders WHERE order_no = ?", String.class, longOrder))
                 .isEqualTo("PAID");
         assertThat(packBalance(session.userId())).isEqualTo(balanceBefore + PACK_INCLUDED_MICROS);
@@ -776,7 +777,14 @@ class PaymentIntegrationTest {
                         mismatchOrder + ":AMOUNT_MISMATCH",
                         "bfpay_unknown_channel:LONG_PAID_UNKNOWN_ORDER",
                         mismatchOrder + ":REFUND_DIFF_CHANNEL_ONLY");
-        assertThat(jdbc.queryForList("SELECT status FROM reconciliation_items WHERE kind = 'PAYMENT'", String.class))
+        assertThat(jdbc.queryForObject(
+                        "SELECT status FROM reconciliation_items WHERE order_no = ? AND type = 'LONG_PAID_REPAIRED'",
+                        String.class,
+                        longOrder))
+                .isEqualTo("RESOLVED");
+        assertThat(jdbc.queryForList(
+                        "SELECT status FROM reconciliation_items WHERE kind = 'PAYMENT' AND type <> 'LONG_PAID_REPAIRED'",
+                        String.class))
                 .containsOnly("OPEN");
 
         // rerun is idempotent and does not duplicate OPEN items; ledger stays balanced

@@ -25,6 +25,16 @@ class SseEventInspectorTest {
     }
 
     @Test
+    void doneMarkerRequiresExactDataPayload() {
+        assertThat(SseEventInspector.isDoneMarker("data: [DONE]\n\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                .isTrue();
+        assertThat(SseEventInspector.isDoneMarker(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"text [DONE] more\"}}]}\n\n"
+                                .getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                .isFalse();
+    }
+
+    @Test
     void inspectIgnoresAbnormalUsageFields() {
         String frame = "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":-5,\"completion_tokens\":99999999999}}\n\n";
         SseEventInspector.UsageFrame usage =

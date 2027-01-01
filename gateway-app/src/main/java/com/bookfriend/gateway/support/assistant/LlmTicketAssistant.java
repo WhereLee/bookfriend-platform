@@ -150,7 +150,7 @@ public class LlmTicketAssistant {
         ticket.put("priority", ctx.priority());
         ticket.put("status", ctx.status());
         ticket.put("resolution", ctx.resolution());
-        ticket.put("subject", ctx.subject());
+        ticket.put("subject", readerText(ctx.subject(), 200));
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("kind", kind);
         payload.put("ticket", ticket);
@@ -159,10 +159,19 @@ public class LlmTicketAssistant {
         sb.append(MAPPER.writeValueAsString(payload));
         sb.append("\n<reader_content>\n");
         for (String line : ctx.thread()) {
-            sb.append(line).append('\n');
+            sb.append(readerText(line, 400)).append('\n');
         }
         sb.append("</reader_content>");
         return sb.toString();
+    }
+
+    /** Escapes fence-breaking angle brackets and truncates reader-controlled text. */
+    private static String readerText(String raw, int maxChars) {
+        if (raw == null) {
+            return "";
+        }
+        String text = raw.replace('<', '\uFF1C').replace('>', '\uFF1E');
+        return text.length() <= maxChars ? text : text.substring(0, maxChars);
     }
 
     private static boolean blank(String value) {

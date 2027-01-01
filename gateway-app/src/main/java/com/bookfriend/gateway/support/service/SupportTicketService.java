@@ -96,6 +96,7 @@ public class SupportTicketService {
 
     // ---------- reader side ----------
 
+    @AuditLog(action = "TICKET_CREATED", targetType = "TICKET", targetId = "#result != null ? #result.ticketNo() : #p0")
     @Transactional(rollbackFor = Exception.class)
     public TicketView create(
             long userId,
@@ -137,6 +138,8 @@ public class SupportTicketService {
                 throw new ApiException(ErrorCode.INVALID_REQUEST, "订单号不存在或不属于当前账号");
             }
         }
+        // SUP-6: serialize creates per reader so the open-ticket cap holds under concurrency.
+        ticketMapper.lockReader(userId);
         if (ticketMapper.countOpenByUser(userId) >= MAX_OPEN_PER_USER) {
             throw new ApiException(ErrorCode.CONFLICT, "未结案的工单过多（最多 " + MAX_OPEN_PER_USER + " 个），请等待运营回复或结案后再提交");
         }
@@ -197,6 +200,10 @@ public class SupportTicketService {
     }
 
     @Transactional(rollbackFor = Exception.class)
+    @AuditLog(
+            action = "TICKET_READER_REPLIED",
+            targetType = "TICKET",
+            targetId = "#result != null ? #result.ticketNo() : #p1")
     public TicketView replyAsReader(long userId, String ticketNo, String rawBody) {
         String body = requireBody(rawBody);
         Instant now = clock.instant();
@@ -211,7 +218,8 @@ public class SupportTicketService {
         if (STATUS_RESOLVED.equals(ticket.getStatus())) {
             // The reader is not satisfied with the resolution: reopen so ops sees it again.
             String reopened = ticket.getAssignedOpsId() != null ? STATUS_IN_PROGRESS : STATUS_OPEN;
-            if (ticketMapper.reopenResolved(ticket.getId(), reopened, now) != 1) {
+            Instant newResolveDueAt = now.plusSeconds(supportProperties.getResolveMinutes() * 60L);
+            if (ticketMapper.reopenResolved(ticket.getId(), reopened, now, newResolveDueAt) != 1) {
                 throw new ApiException(ErrorCode.CONFLICT, "工单状态已变化，请刷新后重试");
             }
         } else {
@@ -267,6 +275,21 @@ public class SupportTicketService {
                 return toView(ticket, true);
             }
             throw new ApiException(ErrorCode.CONFLICT, "工单已由其他运营认领");
+        }
+        // SUP-5: when the operator has a staff profile, claiming must respect duty, category and
+        // the open-ticket cap (operators without a profile keep the shared-queue behaviour).
+        SupportStaffRow staff = staffService.findByUserId(operatorId);
+        if (staff != null) {
+            if (!Boolean.TRUE.equals(staff.getOnDuty())) {
+                throw new ApiException(ErrorCode.CONFLICT, "当前未在值班，不能认领工单");
+            }
+            List<String> categories = SupportStaffService.splitCsv(staff.getCategories());
+            if (!categories.isEmpty() && !categories.contains(ticket.getCategory())) {
+                throw new ApiException(ErrorCode.CONFLICT, "该工作人员不处理此类别工单");
+            }
+            if (staffService.loadOf(operatorId) >= staff.getMaxOpen()) {
+                throw new ApiException(ErrorCode.CONFLICT, "已达同时处理上限");
+            }
         }
         if (ticketMapper.claimOpen(ticket.getId(), operatorId, now) != 1) {
             throw new ApiException(ErrorCode.CONFLICT, "工单状态已变化，请刷新后重试");
