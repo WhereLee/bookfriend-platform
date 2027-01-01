@@ -22,4 +22,21 @@
     FROM assistant_runs WHERE ticket_id = #{ticketId} ORDER BY id DESC LIMIT #{limit}
   </select>
 
+  <select id="selectStats" resultType="com.bookfriend.gateway.support.model.AssistantStatsRow">
+    SELECT
+      COUNT(*) AS total_runs,
+      COALESCE(SUM(CASE WHEN kind = 'DRAFT' THEN 1 ELSE 0 END), 0) AS draft_runs,
+      COALESCE(SUM(CASE WHEN status = 'OK' THEN 1 ELSE 0 END), 0) AS ok_runs,
+      COALESCE(SUM(CASE WHEN status = 'FALLBACK' THEN 1 ELSE 0 END), 0) AS fallback_runs,
+      COALESCE(AVG(latency_ms), 0) AS avg_latency_ms
+    FROM assistant_runs
+  </select>
+
+  <select id="listAdoptedDrafts" resultType="com.bookfriend.gateway.support.model.AdoptedDraftRow">
+    SELECT m.body AS body, r.output_json AS output_json
+    FROM support_ticket_messages m
+    JOIN assistant_runs r ON r.id = m.assistant_run_id
+    WHERE m.assistant_run_id IS NOT NULL
+  </select>
+
 </mapper>

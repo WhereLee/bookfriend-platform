@@ -40,6 +40,13 @@ public class SupportProperties {
     @Min(1)
     private int autoCloseDays = 7;
 
+    /**
+     * A "helpful" KB vote with no new ticket from the same reader within this many minutes counts
+     * as a deflected ticket (self-service solved it). Used only by the metrics query.
+     */
+    @Min(1)
+    private int kbDeflectionWindowMinutes = 1440;
+
     public long getFirstResponseMinutes() {
         return firstResponseMinutes;
     }
@@ -102,5 +109,13 @@ public class SupportProperties {
 
     public void setAutoCloseDays(int autoCloseDays) {
         this.autoCloseDays = autoCloseDays;
+    }
+
+    public int getKbDeflectionWindowMinutes() {
+        return kbDeflectionWindowMinutes;
+    }
+
+    public void setKbDeflectionWindowMinutes(int kbDeflectionWindowMinutes) {
+        this.kbDeflectionWindowMinutes = kbDeflectionWindowMinutes;
     }
 }

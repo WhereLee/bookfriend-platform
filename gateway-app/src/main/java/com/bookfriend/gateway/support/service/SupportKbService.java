@@ -6,7 +6,9 @@ import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.id.Tokens;
 import com.bookfriend.gateway.common.metrics.GatewayMetrics;
 import com.bookfriend.gateway.support.mapper.KbArticleMapper;
+import com.bookfriend.gateway.support.mapper.KbInteractionMapper;
 import com.bookfriend.gateway.support.model.KbArticleRow;
+import com.bookfriend.gateway.support.model.KbInteractionRow;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -36,12 +38,17 @@ public class SupportKbService {
     private static final int MAX_RESULTS = 3;
     private static final int MAX_TAGS = 8;
 
+    private static final int MAX_QUERY_LOG_CHARS = 200;
+
     private final KbArticleMapper articleMapper;
+    private final KbInteractionMapper interactionMapper;
     private final GatewayMetrics metrics;
     private final Clock clock;
 
-    public SupportKbService(KbArticleMapper articleMapper, GatewayMetrics metrics, Clock clock) {
+    public SupportKbService(
+            KbArticleMapper articleMapper, KbInteractionMapper interactionMapper, GatewayMetrics metrics, Clock clock) {
         this.articleMapper = articleMapper;
+        this.interactionMapper = interactionMapper;
         this.metrics = metrics;
         this.clock = clock;
     }
@@ -112,8 +119,13 @@ public class SupportKbService {
         return articleMapper.listAll().stream().map(SupportKbService::toView).toList();
     }
 
-    /** Deterministic keyword scoring: title hit 5, tag hit 3, body hit 1; top 3 with score > 0. */
-    public List<KbHit> search(String rawQuery) {
+    /**
+     * Deterministic keyword scoring: title hit 5, tag hit 3, body hit 1; top 3 with score > 0.
+     * Every non-empty search is logged with the caller's user id so ops can derive a
+     * self-service deflection rate (helpful vote with no follow-up ticket in the window).
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public List<KbHit> search(Long userId, String rawQuery) {
         String query = trim(rawQuery);
         if (query.isEmpty()) {
             return List.of();
@@ -168,17 +180,19 @@ public class SupportKbService {
         }
         hits.sort(Comparator.comparingInt(KbHit::score).reversed().thenComparingLong(KbHit::id));
         List<KbHit> result = hits.size() > MAX_RESULTS ? new ArrayList<>(hits.subList(0, MAX_RESULTS)) : hits;
+        logInteraction(userId, null, "SEARCH", query);
         metrics.supportKb(result.isEmpty() ? "MISS" : "HIT");
         return result;
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public KbFeedbackView feedback(long articleId, boolean helpful) {
+    public KbFeedbackView feedback(Long userId, long articleId, boolean helpful) {
         KbArticleRow row = articleMapper.selectById(articleId);
         if (row == null || !"PUBLISHED".equals(row.getStatus())) {
             throw new ApiException(ErrorCode.NOT_FOUND, "文章不存在");
         }
         articleMapper.addFeedback(articleId, helpful);
+        logInteraction(userId, articleId, helpful ? "HELPFUL" : "UNHELPFUL", null);
         metrics.supportKb(helpful ? "HELPFUL" : "UNHELPFUL");
         KbArticleRow updated = articleMapper.selectById(articleId);
         log.info(
@@ -187,6 +201,18 @@ public class SupportKbService {
                 StructuredArguments.kv("outcome", helpful ? "helpful" : "unhelpful"),
                 StructuredArguments.kv("articleId", articleId));
         return new KbFeedbackView(updated.getId(), updated.getHelpfulCount(), updated.getUnhelpfulCount());
+    }
+
+    private void logInteraction(Long userId, Long articleId, String kind, String query) {
+        KbInteractionRow row = new KbInteractionRow();
+        row.setUserId(userId);
+        row.setArticleId(articleId);
+        row.setKind(kind);
+        if (query != null) {
+            row.setQueryText(query.length() <= MAX_QUERY_LOG_CHARS ? query : query.substring(0, MAX_QUERY_LOG_CHARS));
+        }
+        row.setCreatedAt(clock.instant());
+        interactionMapper.insert(row);
     }
 
     private static List<String> tokenize(String query) {

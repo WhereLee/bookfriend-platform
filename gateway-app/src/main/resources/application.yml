@@ -199,6 +199,7 @@ bf:
       attachment-storage: ${GATEWAY_ATTACHMENT_STORAGE:db}
       attachment-dir: ${GATEWAY_ATTACHMENT_DIR:data/support-attachments}
       auto-close-days: 7
+      kb-deflection-window-minutes: ${GATEWAY_KB_DEFLECTION_WINDOW_MINUTES:1440}
       assistant:
         provider: ${GATEWAY_ASSISTANT_PROVIDER:auto}
         base-url: ${GATEWAY_ASSISTANT_BASE_URL:}

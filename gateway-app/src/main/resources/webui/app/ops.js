@@ -570,6 +570,19 @@
       BF.clear(detailBox);
       var base = '/api/ops/tickets/' + encodeURIComponent(ticket.ticketNo);
       var adoptedRunId = null;
+      var timelineBox = el('div', {});
+      BF.api('GET', base + '/timeline').then(function (items) {
+        BF.clear(timelineBox);
+        if (!items || !items.length) {
+          BF.append(timelineBox, el('p', { className: 'muted', text: '暂无时间线记录' }));
+          return;
+        }
+        BF.append(timelineBox, el('ul', { className: 'ticket-timeline' }, items.map(function (item) {
+          return el('li', {},
+            el('span', { className: 'muted', text: BF.formatTime(item.at) + ' · ' + item.label + ' · ' + item.actorName }),
+            item.detail ? el('p', { text: item.detail }) : null);
+        })));
+      }).catch(function (error) { BF.setStatus(status, error.message, 'error'); });
       var thread = el('ul', { className: 'ticket-thread' },
         (ticket.messages || []).map(function (message) {
           return el('li', {},
@@ -744,6 +757,8 @@
             + (ticket.firstResponseBreachedAt ? ' · 首响超时于 ' + BF.formatTime(ticket.firstResponseBreachedAt) : '')
             + (ticket.resolveBreachedAt ? ' · 解决超时于 ' + BF.formatTime(ticket.resolveBreachedAt) : '') }),
           ticket.refundNo ? el('p', { className: 'muted', text: '已关联退款单 ' + ticket.refundNo }) : null,
+          el('h3', { text: '处理时间线' }),
+          timelineBox,
           attachmentList,
           thread,
           intel,
@@ -827,7 +842,8 @@
       openCount: '未结工单', unclaimedCount: '未派发', unclaimedOverdue: '未派发且首响超时',
       firstResponseMedianMinutes: '首响中位数（分）', resolveMedianMinutes: '解决中位数（分）',
       firstResponseMetRate: '首响达标率', resolveMetRate: '解决达标率', reopenRate: '重开率',
-      satisfactionRate: '满意率', ratedCount: '评价数', kbHelpfulCount: '知识库有帮助', kbUnhelpfulCount: '知识库没帮助', kbHelpfulRate: '知识库有帮助率'
+      satisfactionRate: '满意率', ratedCount: '评价数', kbHelpfulCount: '知识库有帮助', kbUnhelpfulCount: '知识库没帮助', kbHelpfulRate: '知识库有帮助率',
+      kbSearchCount: '知识库搜索次数', kbHelpfulFeedbackCount: '知识库有帮助反馈', kbDeflectedCount: '知识库拦截（有帮助且窗口内未建单）', kbDeflectionRate: '知识库拦截率'
     };
     async function load() {
       try {
@@ -837,6 +853,16 @@
           var value = data[key];
           BF.append(box, el('p', { className: 'muted', text: LABELS[key] + '：' + (value === null || value === undefined ? '—' : value) }));
         });
+        var stats = data.assistant || {};
+        if (stats.runs !== undefined) {
+          BF.append(box, el('p', { className: 'muted', text: '助手运行：' + stats.runs + ' 次 · 草稿 ' + stats.draftRuns
+            + ' · OK ' + stats.okRuns + ' · 降级 ' + stats.fallbackRuns + '（' + (stats.fallbackRate === null || stats.fallbackRate === undefined ? '—' : stats.fallbackRate) + '）'
+            + ' · 平均耗时 ' + (stats.avgLatencyMs === null || stats.avgLatencyMs === undefined ? '—' : stats.avgLatencyMs) + ' ms' }));
+          BF.append(box, el('p', { className: 'muted', text: '助手草稿采用：' + stats.adoptedDrafts + ' / ' + stats.draftRuns
+            + '（采纳率 ' + (stats.adoptionRate === null || stats.adoptionRate === undefined ? '—' : stats.adoptionRate) + '）'
+            + ' · 原样 ' + stats.verbatimAdoptions + ' · 修改后 ' + stats.editedAdoptions
+            + '（修改率 ' + (stats.editRate === null || stats.editRate === undefined ? '—' : stats.editRate) + '）' }));
+        }
         var assistant = await BF.api('GET', '/api/ops/support/assistant/status');
         assistantLine.textContent = '助手：provider=' + assistant.provider + '，llmConfigured=' + assistant.llmConfigured
           + (assistant.model ? '，model=' + assistant.model : '') + (assistant.reason ? '（' + assistant.reason + '）' : '');

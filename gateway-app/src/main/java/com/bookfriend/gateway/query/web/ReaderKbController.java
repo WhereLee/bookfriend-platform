@@ -1,11 +1,13 @@
 package com.bookfriend.gateway.query.web;
 
+import com.bookfriend.gateway.auth.model.AuthPrincipal;
 import com.bookfriend.gateway.support.service.SupportKbService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import java.util.List;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -28,15 +30,18 @@ public class ReaderKbController {
 
     @GetMapping
     @Operation(summary = "按关键词检索已发布文章（标题 5 分 / 关键词 3 分 / 正文 1 分，最多 3 条）")
-    public List<SupportKbService.KbHit> search(@RequestParam(required = false) String q) {
-        return kbService.search(q);
+    public List<SupportKbService.KbHit> search(
+            @AuthenticationPrincipal AuthPrincipal principal, @RequestParam(required = false) String q) {
+        return kbService.search(principal == null ? null : principal.userId(), q);
     }
 
     @PostMapping("/{id}/feedback")
     @Operation(summary = "反馈文章是否有帮助（有帮助率作为自助解决代理指标）")
     public SupportKbService.KbFeedbackView feedback(
-            @PathVariable long id, @Valid @RequestBody FeedbackRequest request) {
-        return kbService.feedback(id, request.helpful());
+            @AuthenticationPrincipal AuthPrincipal principal,
+            @PathVariable long id,
+            @Valid @RequestBody FeedbackRequest request) {
+        return kbService.feedback(principal == null ? null : principal.userId(), id, request.helpful());
     }
 
     public record FeedbackRequest(@NotNull Boolean helpful) {}

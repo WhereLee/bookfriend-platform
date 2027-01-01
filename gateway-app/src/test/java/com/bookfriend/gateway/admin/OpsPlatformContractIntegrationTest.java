@@ -183,6 +183,10 @@ class OpsPlatformContractIntegrationTest {
                 .contains("/assign")
                 .contains("/retriage")
                 .contains("/evidence")
+                .contains("/timeline")
+                .contains("ticket-timeline")
+                .contains("知识库拦截")
+                .contains("助手草稿采用")
                 .contains("/assistant");
         HttpResponse<String> readerJs = get(port, "/app/reader.js", null, null);
         assertThat(readerJs.statusCode()).isEqualTo(200);
@@ -193,6 +197,8 @@ class OpsPlatformContractIntegrationTest {
                 .contains("/attachments")
                 .contains("/api/kb/articles")
                 .contains("/satisfaction")
+                .contains("/timeline")
+                .contains("处理时间线")
                 .contains("我的工单");
         HttpResponse<String> css = get(port, "/app/app.css", null, null);
         assertThat(css.statusCode()).isEqualTo(200);
@@ -264,6 +270,7 @@ class OpsPlatformContractIntegrationTest {
                 "/api/ops/tickets/{ticketNo}/evidence",
                 "/api/ops/tickets/{ticketNo}/assistant",
                 "/api/ops/tickets/{ticketNo}/assistant/runs",
+                "/api/ops/tickets/{ticketNo}/timeline",
                 "/api/ops/staff",
                 "/api/ops/staff/suggest",
                 "/api/ops/support/metrics",
@@ -273,6 +280,7 @@ class OpsPlatformContractIntegrationTest {
                 "/api/kb/articles",
                 "/api/kb/articles/{id}/feedback",
                 "/api/me/tickets/{ticketNo}/satisfaction",
+                "/api/me/tickets/{ticketNo}/timeline",
                 "/v1/chat/completions",
                 "/v1/models",
                 "/api/webhooks/payment/virtualpay")) {

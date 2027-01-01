@@ -3,6 +3,7 @@ package com.bookfriend.gateway.query.web;
 import com.bookfriend.gateway.auth.model.AuthPrincipal;
 import com.bookfriend.gateway.support.service.SupportTicketAttachmentService;
 import com.bookfriend.gateway.support.service.SupportTicketService;
+import com.bookfriend.gateway.support.service.SupportTimelineService;
 import com.bookfriend.gateway.support.web.AttachmentResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -34,11 +35,22 @@ public class ReaderTicketController {
 
     private final SupportTicketService ticketService;
     private final SupportTicketAttachmentService attachmentService;
+    private final SupportTimelineService timelineService;
 
     public ReaderTicketController(
-            SupportTicketService ticketService, SupportTicketAttachmentService attachmentService) {
+            SupportTicketService ticketService,
+            SupportTicketAttachmentService attachmentService,
+            SupportTimelineService timelineService) {
         this.ticketService = ticketService;
         this.attachmentService = attachmentService;
+        this.timelineService = timelineService;
+    }
+
+    @GetMapping("/{ticketNo}/timeline")
+    @Operation(summary = "读者可见的处理时间线（提交/补充/工作人员回复/结论/结案/评价；不暴露内部派发与分诊）")
+    public java.util.List<SupportTimelineService.TimelineItem> timeline(
+            @AuthenticationPrincipal AuthPrincipal principal, @PathVariable String ticketNo) {
+        return timelineService.forReader(principal.userId(), ticketNo);
     }
 
     @PostMapping

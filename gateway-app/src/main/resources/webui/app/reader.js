@@ -743,6 +743,19 @@
 
     function renderDetail(ticket) {
       BF.clear(detailBox);
+      var timelineBox = el('div', {});
+      BF.api('GET', '/api/me/tickets/' + encodeURIComponent(ticket.ticketNo) + '/timeline').then(function (items) {
+        BF.clear(timelineBox);
+        if (!items || !items.length) {
+          BF.append(timelineBox, el('p', { className: 'muted', text: '暂无时间线记录' }));
+          return;
+        }
+        BF.append(timelineBox, el('ul', { className: 'ticket-timeline' }, items.map(function (item) {
+          return el('li', {},
+            el('span', { className: 'muted', text: BF.formatTime(item.at) + ' · ' + item.label + ' · ' + item.actorName }),
+            item.detail ? el('p', { text: item.detail }) : null);
+        })));
+      }).catch(function (error) { BF.setStatus(status, error.message, 'error'); });
       var attachmentList = el('ul', { className: 'ticket-attachments' },
         (ticket.attachments || []).map(function (attachment) {
           return el('li', {},
@@ -820,6 +833,8 @@
           el('h3', { text: '证据附件' }),
           attachmentList,
           closed ? el('p', { className: 'muted', text: '工单已结案，如需继续请新开工单。' }) : el('div', { className: 'row' }, fileInput, el('button', { className: 'secondary small', text: '上传附件', on: { click: uploadFile } })),
+          el('h3', { text: '处理时间线' }),
+          timelineBox,
           el('h3', { text: '沟通记录' }),
           thread,
           closed ? null : el('div', {},

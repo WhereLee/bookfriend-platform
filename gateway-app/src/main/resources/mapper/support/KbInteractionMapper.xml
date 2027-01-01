@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.support.mapper.KbInteractionMapper">
+
+  <insert id="insert" parameterType="com.bookfriend.gateway.support.model.KbInteractionRow"
+          useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO kb_interactions (user_id, article_id, kind, query_text, created_at)
+    VALUES (#{userId}, #{articleId}, #{kind}, #{queryText}, #{createdAt})
+  </insert>
+
+  <select id="selectStats" resultType="com.bookfriend.gateway.support.model.KbInteractionStatsRow">
+    SELECT
+      COALESCE(SUM(CASE WHEN kind = 'SEARCH' THEN 1 ELSE 0 END), 0) AS search_count,
+      COALESCE(SUM(CASE WHEN kind = 'HELPFUL' AND user_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS helpful_count,
+      COALESCE(SUM(CASE WHEN kind = 'HELPFUL' AND user_id IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM support_tickets t
+            WHERE t.user_id = e.user_id
+              AND t.created_at &gt;= e.created_at
+              AND t.created_at &lt; DATE_ADD(e.created_at, INTERVAL #{windowMinutes} MINUTE)
+          ) THEN 1 ELSE 0 END), 0) AS deflected_count
+    FROM kb_interactions e
+  </select>
+
+</mapper>

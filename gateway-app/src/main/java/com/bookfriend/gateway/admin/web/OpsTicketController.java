@@ -5,6 +5,7 @@ import com.bookfriend.gateway.support.service.SupportAssistantService;
 import com.bookfriend.gateway.support.service.SupportEvidenceService;
 import com.bookfriend.gateway.support.service.SupportTicketAttachmentService;
 import com.bookfriend.gateway.support.service.SupportTicketService;
+import com.bookfriend.gateway.support.service.SupportTimelineService;
 import com.bookfriend.gateway.support.web.AttachmentResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -45,16 +46,25 @@ public class OpsTicketController {
     private final SupportTicketAttachmentService attachmentService;
     private final SupportEvidenceService evidenceService;
     private final SupportAssistantService assistantService;
+    private final SupportTimelineService timelineService;
 
     public OpsTicketController(
             SupportTicketService ticketService,
             SupportTicketAttachmentService attachmentService,
             SupportEvidenceService evidenceService,
-            SupportAssistantService assistantService) {
+            SupportAssistantService assistantService,
+            SupportTimelineService timelineService) {
         this.ticketService = ticketService;
         this.attachmentService = attachmentService;
         this.evidenceService = evidenceService;
         this.assistantService = assistantService;
+        this.timelineService = timelineService;
+    }
+
+    @GetMapping("/{ticketNo}/timeline")
+    @Operation(summary = "工单处理时间线（成功审计动作 + 读者补充 + 评价；含操作人显示名/邮箱）")
+    public List<SupportTimelineService.TimelineItem> timeline(@PathVariable String ticketNo) {
+        return timelineService.forOps(ticketNo);
     }
 
     @GetMapping
