@@ -54,9 +54,10 @@ jobs:
           unzip -q /tmp/rocketmq.zip -d /tmp
           export ROCKETMQ_HOME=/tmp/rocketmq-all-5.3.1-bin-release
           # RocketMQ 5.3.1 defaults to -Xms8g -Xmx8g (broker) / -Xms4g -Xmx4g (namesrv) plus
-          # -XX:+AlwaysPreTouch and -XX:MaxDirectMemorySize=15g. That does not fit a 16 GB runner:
-          # the broker gets OOM-killed or never reaches 10911 before the wait loop expires, so
-          # rewrite every heap/direct-memory flag instead of matching one exact string.
+          # -XX:+AlwaysPreTouch and -XX:MaxDirectMemorySize=15g. That does not fit a 16 GB runner,
+          # and runbroker.sh also passes -XX:-UseBiasedLocking, which JDK 21 removed (the broker
+          # dies immediately with "Unrecognized VM option 'UseBiasedLocking'"). Rewrite every heap
+          # flag and drop the removed option instead of matching one exact string.
           for script in "$ROCKETMQ_HOME/bin/runserver.sh" "$ROCKETMQ_HOME/bin/runbroker.sh"; do
             sed -i -E \
               -e 's/-Xms[0-9]+[gGmM]/-Xms256m/g' \
@@ -64,6 +65,7 @@ jobs:
               -e 's/-Xmn[0-9]+[gGmM]/-Xmn128m/g' \
               -e 's/-XX:MaxDirectMemorySize=[0-9]+[gGmM]/-XX:MaxDirectMemorySize=256m/g' \
               -e 's/-XX:[+]AlwaysPreTouch//g' \
+              -e 's/-XX:-UseBiasedLocking//g' \
               "$script"
             grep -nE -- '-Xm[sx]|-Xmn|MaxDirectMemorySize|AlwaysPreTouch' "$script" || true
           done
