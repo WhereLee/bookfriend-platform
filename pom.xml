@@ -88,6 +88,8 @@
           <artifactId>spotless-maven-plugin</artifactId>
           <version>${spotless.version}</version>
           <configuration>
+            <!-- One line-ending rule for Windows checkouts and the Linux CI runner alike. -->
+            <lineEndings>UNIX</lineEndings>
             <java>
               <palantirJavaFormat/>
               <trimTrailingWhitespace/>
