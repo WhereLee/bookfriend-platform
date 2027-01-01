@@ -184,11 +184,12 @@ class PaymentIntegrationTest {
         assertThat(STUB.requestsTo("/vp/v1/trades")).hasSize(1);
         assertThat(STUB.trade(orderNo).amountFen).isEqualTo(PACK_PRICE_FEN);
 
+        // OPS-4: replay must carry the same payload; the idempotency key is bound to a fingerprint.
         HttpResponse<String> replay = postJson(
                 port,
                 "/api/payment/orders",
                 session.accessToken(),
-                "{\"productCode\":\"" + packCode + "\"}",
+                "{\"productCode\":\"" + packCode + "\",\"amountFen\":1}",
                 Map.of("Idempotency-Key", "order-key-1"));
         assertThat(replay.statusCode()).isEqualTo(201);
         assertThat(json(replay.body()).get("orderNo").asText()).isEqualTo(orderNo);

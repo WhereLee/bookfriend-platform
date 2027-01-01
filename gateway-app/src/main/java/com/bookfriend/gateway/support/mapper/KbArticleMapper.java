@@ -22,4 +22,6 @@ public interface KbArticleMapper {
     int updateArticle(KbArticleRow row);
 
     int addFeedback(@Param("id") long id, @Param("helpful") boolean helpful);
+
+    int removeFeedback(@Param("id") long id, @Param("helpful") boolean helpful);
 }

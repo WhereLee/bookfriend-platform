@@ -21,6 +21,7 @@ public enum ErrorCode {
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "请求方法不支持", false, "invalid_request_error"),
     CONFLICT(HttpStatus.CONFLICT, "资源状态冲突", false, "invalid_request_error"),
     IDEMPOTENCY_IN_PROGRESS(HttpStatus.CONFLICT, "相同请求正在处理中，请稍后重试", true, "rate_limit_error"),
+    IDEMPOTENCY_KEY_REUSED(HttpStatus.CONFLICT, "相同幂等键已用于不同的请求内容", false, "invalid_request_error"),
     PAYLOAD_TOO_LARGE(HttpStatus.PAYLOAD_TOO_LARGE, "请求体超过上限", false, "invalid_request_error"),
     UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "不支持的请求内容类型", false, "invalid_request_error"),
     INSUFFICIENT_BALANCE(HttpStatus.PAYMENT_REQUIRED, "云端额度不足，请充值后重试", false, "insufficient_quota"),

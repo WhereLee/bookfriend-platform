@@ -9,6 +9,7 @@ public final class DbCleanup {
 
     public static void deleteUser(JdbcTemplate jdbc, long userId) {
         jdbc.update("DELETE FROM idempotency_keys WHERE user_id = ?", userId);
+        jdbc.update("DELETE FROM kb_votes WHERE user_id = ?", userId);
         jdbc.update("DELETE FROM kb_interactions WHERE user_id = ?", userId);
         jdbc.update("DELETE FROM support_staff WHERE user_id = ?", userId);
         jdbc.update("DELETE FROM kb_articles WHERE created_by = ?", userId);

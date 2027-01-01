@@ -464,6 +464,18 @@ class OpsManagementIntegrationTest {
                         "SELECT COUNT(*) FROM ledger_entries WHERE entry_group = ?", Integer.class, group))
                 .isEqualTo(2);
 
+        // OPS-4: reusing the same Idempotency-Key for a different payload is rejected.
+        HttpResponse<String> reusedKey = postJson(
+                port,
+                "/api/ops/wallet-adjustments",
+                ops.token(),
+                "{\"userId\":" + reader.userId()
+                        + ",\"bucket\":\"PACK\",\"amountMicros\":2000,\"reason\":\"换了金额复用同一个键\"}",
+                Map.of("Idempotency-Key", key1));
+        assertThat(reusedKey.statusCode()).isEqualTo(409);
+        assertThat(json(reusedKey.body()).get("error").get("code").asText()).isEqualTo("IDEMPOTENCY_KEY_REUSED");
+        assertThat(packBalance(reader.userId())).isEqualTo(1000L);
+
         // Negative adjustment within available works and keeps the pair balanced.
         HttpResponse<String> debited = postJson(
                 port,

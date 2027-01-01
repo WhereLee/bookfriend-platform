@@ -24,6 +24,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class SupportSlaService {
 
     private static final Logger log = LoggerFactory.getLogger(SupportSlaService.class);
+    private static final int AUTO_CLOSE_BATCH = 200;
+    private static final int AUTO_CLOSE_MAX_BATCHES = 50;
     public static final String KIND_FIRST_RESPONSE = "FIRST_RESPONSE";
     public static final String KIND_RESOLVE = "RESOLVE";
     public static final String TEMPLATE = "SUPPORT_SLA_BREACH";
@@ -91,7 +93,15 @@ public class SupportSlaService {
     public int autoCloseResolved() {
         Instant now = clock.instant();
         Instant cutoff = now.minusSeconds(supportProperties.getAutoCloseDays() * 86400L);
-        int closed = ticketMapper.closeResolvedBefore(cutoff, now);
+        // SUP-10: close in bounded batches so a large backlog never holds one long table lock.
+        int closed = 0;
+        for (int batch = 0; batch < AUTO_CLOSE_MAX_BATCHES; batch++) {
+            int affected = ticketMapper.closeResolvedBefore(cutoff, now, AUTO_CLOSE_BATCH);
+            closed += affected;
+            if (affected < AUTO_CLOSE_BATCH) {
+                break;
+            }
+        }
         if (closed > 0) {
             log.info(
                     "resolved tickets auto closed",

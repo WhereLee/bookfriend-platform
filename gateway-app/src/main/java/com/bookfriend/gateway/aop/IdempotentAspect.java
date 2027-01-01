@@ -72,10 +72,12 @@ public class IdempotentAspect {
         }
         String scope = idempotent.scope();
         String keyHash = Tokens.sha256Hex(key);
+        String requestHash = fingerprint(joinPoint.getArgs());
         Instant now = clock.instant();
         Instant expiresAt = now.plusSeconds(idempotent.ttlSeconds());
 
-        Reservation reservation = requiresNew.execute(status -> reserveOrLoad(userId, scope, keyHash, expiresAt, now));
+        Reservation reservation =
+                requiresNew.execute(status -> reserveOrLoad(userId, scope, keyHash, requestHash, expiresAt, now));
         if (reservation.replay()) {
             return replay(reservation.responseJson(), signature.getReturnType());
         }
@@ -92,9 +94,10 @@ public class IdempotentAspect {
         }
     }
 
-    private Reservation reserveOrLoad(long userId, String scope, String keyHash, Instant expiresAt, Instant now) {
+    private Reservation reserveOrLoad(
+            long userId, String scope, String keyHash, String requestHash, Instant expiresAt, Instant now) {
         try {
-            idempotencyMapper.insertReserve(userId, scope, keyHash, STATUS_IN_PROGRESS, expiresAt, now);
+            idempotencyMapper.insertReserve(userId, scope, keyHash, requestHash, STATUS_IN_PROGRESS, expiresAt, now);
             return new Reservation(false, null);
         } catch (DuplicateKeyException duplicate) {
             IdempotencyRow existing = idempotencyMapper.select(userId, scope, keyHash);
@@ -102,13 +105,29 @@ public class IdempotentAspect {
                 throw new ApiException(ErrorCode.IDEMPOTENCY_IN_PROGRESS).withRetryAfter(1);
             }
             if (STATUS_COMPLETED.equals(existing.getStatus())) {
+                // OPS-4: the key is bound to the request payload; a different payload under the
+                // same key is rejected instead of returning the earlier response.
+                if (requestHash != null
+                        && existing.getRequestHash() != null
+                        && !requestHash.equals(existing.getRequestHash())) {
+                    throw new ApiException(ErrorCode.IDEMPOTENCY_KEY_REUSED);
+                }
                 return new Reservation(true, existing.getResponseJson());
             }
             if (STATUS_FAILED.equals(existing.getStatus())
-                    && idempotencyMapper.reacquireFailed(userId, scope, keyHash, expiresAt, now) == 1) {
+                    && idempotencyMapper.reacquireFailed(userId, scope, keyHash, requestHash, expiresAt, now) == 1) {
                 return new Reservation(false, null);
             }
             throw new ApiException(ErrorCode.IDEMPOTENCY_IN_PROGRESS).withRetryAfter(1);
+        }
+    }
+
+    /** Stable fingerprint of the method arguments (null when an argument cannot be serialized). */
+    private String fingerprint(Object[] args) {
+        try {
+            return Tokens.sha256Hex(objectMapper.writeValueAsString(args));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            return null;
         }
     }
 

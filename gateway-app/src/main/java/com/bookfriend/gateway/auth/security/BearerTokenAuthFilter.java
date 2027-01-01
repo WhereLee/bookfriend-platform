@@ -32,23 +32,29 @@ public class BearerTokenAuthFilter extends OncePerRequestFilter {
 
     private final BearerAuthenticator authenticator;
     private final FailureWriter failureWriter;
-    private final String pathPrefix;
     private final boolean allowServiceToken;
+    private final String[] pathPrefixes;
 
     public BearerTokenAuthFilter(
             BearerAuthenticator authenticator,
             FailureWriter failureWriter,
-            String pathPrefix,
-            boolean allowServiceToken) {
+            boolean allowServiceToken,
+            String... pathPrefixes) {
         this.authenticator = authenticator;
         this.failureWriter = failureWriter;
-        this.pathPrefix = pathPrefix;
         this.allowServiceToken = allowServiceToken;
+        this.pathPrefixes = pathPrefixes.clone();
     }
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !request.getRequestURI().startsWith(pathPrefix);
+        String uri = request.getRequestURI();
+        for (String prefix : pathPrefixes) {
+            if (uri.startsWith(prefix)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @Override

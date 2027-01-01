@@ -212,6 +212,8 @@
     UPDATE support_tickets
     SET status = 'CLOSED', closed_at = #{now}, updated_at = #{now}
     WHERE status = 'RESOLVED' AND resolved_at IS NOT NULL AND resolved_at &lt; #{cutoff}
+    ORDER BY id
+    LIMIT #{limit}
   </update>
 
   <select id="selectMetrics" resultType="com.bookfriend.gateway.support.model.SupportMetricsRow">

@@ -119,6 +119,8 @@ bf:
     version: @project.version@
     env: ${GATEWAY_ENV:local}
     business-zone: ${GATEWAY_BUSINESS_ZONE:Asia/Shanghai}
+    actuator:
+      public-metrics: ${GATEWAY_PUBLIC_METRICS:false}
     openapi:
       public-docs: false
     cors:

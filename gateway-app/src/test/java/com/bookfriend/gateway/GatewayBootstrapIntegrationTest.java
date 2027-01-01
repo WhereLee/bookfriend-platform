@@ -61,11 +61,12 @@ class GatewayBootstrapIntegrationTest {
     }
 
     @Test
-    void prometheusEndpointExposesJvmMetrics() throws Exception {
-        HttpResponse<String> response = get(port, "/actuator/prometheus", null);
-        assertThat(response.statusCode()).isEqualTo(200);
-        assertThat(response.body()).contains("jvm_memory_used_bytes");
-        assertThat(response.body()).contains("application=\"gateway-app\"");
+    void prometheusAndMetricsEndpointsRequireAuthenticationByDefault() throws Exception {
+        // AUTH-8 / OPS-12: metrics are not anonymous by default; the scrape path must authenticate.
+        HttpResponse<String> prometheus = get(port, "/actuator/prometheus", null);
+        assertThat(prometheus.statusCode()).isIn(401, 403);
+        HttpResponse<String> metrics = get(port, "/actuator/metrics", null);
+        assertThat(metrics.statusCode()).isIn(401, 403);
     }
 
     @Test

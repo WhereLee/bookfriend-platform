@@ -534,7 +534,11 @@ class ChatGatewayIntegrationTest {
         assertThat(json(third.body()).get("error").get("code").asText()).isEqualTo("UPSTREAM_ERROR");
         assertThat(stub.requests()).hasSize(hitsAfterOpen);
 
-        HttpResponse<String> prometheus = get(port, "/actuator/prometheus", null);
+        // AUTH-8: authenticated callers can still scrape; anonymous access is rejected.
+        assertThat(get(port, "/actuator/prometheus", null).statusCode()).isIn(401, 403);
+        HttpResponse<String> prometheus = get(port, "/actuator/prometheus", rawToken, null);
+        assertThat(prometheus.statusCode()).isEqualTo(200);
+        assertThat(prometheus.body()).contains("jvm_memory_used_bytes");
         assertThat(prometheus.body()).contains("resilience4j_circuitbreaker");
     }
 

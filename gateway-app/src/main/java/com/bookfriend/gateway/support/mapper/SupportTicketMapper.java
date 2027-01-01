@@ -90,7 +90,7 @@ public interface SupportTicketMapper {
 
     List<Long> selectResolveSeconds();
 
-    int closeResolvedBefore(@Param("cutoff") Instant cutoff, @Param("now") Instant now);
+    int closeResolvedBefore(@Param("cutoff") Instant cutoff, @Param("now") Instant now, @Param("limit") int limit);
 
     int setMessageAssistantRun(@Param("id") long id, @Param("assistantRunId") long assistantRunId);
 }

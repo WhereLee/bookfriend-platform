@@ -376,7 +376,9 @@ public class ChatOrchestrator {
             throws IOException {
         byte[] body;
         try {
-            body = upstream.readAllBounded(MAX_NONSTREAM_RESPONSE_BYTES);
+            long bodyTimeoutMs =
+                    (long) upstreamProperties.getFirstByteTimeoutMs() + upstreamProperties.getReadIdleTimeoutMs();
+            body = upstream.readAllBounded(MAX_NONSTREAM_RESPONSE_BYTES, bodyTimeoutMs);
         } catch (IOException e) {
             int totalMs = elapsedMs(startedNanos);
             releaseFunds(
@@ -882,7 +884,9 @@ public class ChatOrchestrator {
     private ApiException mapNonRetryableUpstreamError(int status, UpstreamResponse upstream) {
         byte[] body;
         try {
-            body = upstream.readAllBounded(MAX_UPSTREAM_ERROR_BYTES);
+            long bodyTimeoutMs =
+                    (long) upstreamProperties.getFirstByteTimeoutMs() + upstreamProperties.getReadIdleTimeoutMs();
+            body = upstream.readAllBounded(MAX_UPSTREAM_ERROR_BYTES, bodyTimeoutMs);
         } catch (IOException e) {
             body = new byte[0];
         }

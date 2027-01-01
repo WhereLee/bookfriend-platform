@@ -159,17 +159,30 @@ class SupportKbLifecycleIntegrationTest {
         assertThat(helpful.statusCode()).isEqualTo(200);
         assertThat(json(helpful.body()).get("helpfulCount").asInt()).isEqualTo(1);
         assertThat(json(helpful.body()).get("unhelpfulCount").asInt()).isEqualTo(0);
+        // SUP-19/AUTH-11: repeating the same vote is idempotent and never inflates the counters.
+        HttpResponse<String> helpfulAgain = postJson(
+                port, "/api/kb/articles/" + articleId + "/feedback", reader.accessToken(), "{\"helpful\":true}");
+        assertThat(json(helpfulAgain.body()).get("helpfulCount").asInt()).isEqualTo(1);
+        assertThat(json(helpfulAgain.body()).get("unhelpfulCount").asInt()).isEqualTo(0);
+        // Switching the vote moves the counters by one instead of crediting both kinds.
         HttpResponse<String> unhelpful = postJson(
                 port, "/api/kb/articles/" + articleId + "/feedback", reader.accessToken(), "{\"helpful\":false}");
-        assertThat(json(unhelpful.body()).get("helpfulCount").asInt()).isEqualTo(1);
+        assertThat(json(unhelpful.body()).get("helpfulCount").asInt()).isEqualTo(0);
         assertThat(json(unhelpful.body()).get("unhelpfulCount").asInt()).isEqualTo(1);
+        HttpResponse<String> unhelpfulAgain = postJson(
+                port, "/api/kb/articles/" + articleId + "/feedback", reader.accessToken(), "{\"helpful\":false}");
+        assertThat(json(unhelpfulAgain.body()).get("helpfulCount").asInt()).isEqualTo(0);
+        assertThat(json(unhelpfulAgain.body()).get("unhelpfulCount").asInt()).isEqualTo(1);
         assertThat(postJson(port, "/api/kb/articles/" + articleId + "/feedback", reader.accessToken(), "{}")
                         .statusCode())
                 .isEqualTo(400);
         JsonNode metrics = json(
                 get(port, "/api/ops/support/metrics", ops.accessToken(), null).body());
-        assertThat(metrics.get("kbHelpfulCount").asInt()).isGreaterThanOrEqualTo(1);
+        // The reader's only vote ended as "unhelpful": the article counters reflect the current
+        // vote (no double counting), while the interaction ledger keeps the earlier helpful vote.
+        assertThat(metrics.get("kbHelpfulCount").asInt()).isEqualTo(0);
         assertThat(metrics.get("kbUnhelpfulCount").asInt()).isGreaterThanOrEqualTo(1);
+        assertThat(metrics.get("kbHelpfulFeedbackCount").asInt()).isGreaterThanOrEqualTo(1);
         assertThat(metrics.get("kbHelpfulRate").isNull()).isFalse();
     }
 

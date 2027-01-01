@@ -264,6 +264,32 @@ public class WalletService {
         return expired;
     }
 
+    /** Overdue-hold candidates for the sweeper (read-only; each hold is claimed separately). */
+    public List<String> expiredHoldRequestIds(Instant now, int batchSize) {
+        return holdMapper.selectExpiredRequestIds(now, batchSize);
+    }
+
+    /**
+     * MONEY-NEW-2: expires one overdue hold inside the caller's transaction so a single failing
+     * hold cannot roll back (and starve) the rest of the sweep batch.
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public ExpiredHold expireSingle(String requestId) {
+        requireActiveTransaction();
+        Instant now = clock.instant();
+        HoldRow hold = holdMapper.selectByRequestId(requestId);
+        if (hold == null || !"HELD".equals(hold.getStatus())) {
+            return null;
+        }
+        if (holdMapper.markExpired(requestId, now) == 0) {
+            return null;
+        }
+        releaseWalletHold(hold.getUserId(), requestId, hold, now);
+        long releasedMicros =
+                hold.getSubHoldMicros().amount() + hold.getPackHoldMicros().amount();
+        return new ExpiredHold(requestId, hold.getUserId(), releasedMicros);
+    }
+
     /**
      * Refunds unused pack-bucket credits for a paid order: {@code USER_PACK -A / SYS_REFUND +A} and
      * reduces the pack balance by exactly A; guarded by {@code pack_balance - pack_held >= A}.

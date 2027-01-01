@@ -54,6 +54,14 @@
     WHERE request_id = #{requestId} AND status = 'HELD' AND expires_at &lt;= #{now}
   </update>
 
+  <select id="selectExpiredRequestIds" resultType="java.lang.String">
+    SELECT request_id
+    FROM holds
+    WHERE status = 'HELD' AND expires_at &lt;= #{now}
+    ORDER BY expires_at, id
+    LIMIT #{limit}
+  </select>
+
   <select id="selectExpiredForUpdate" resultMap="HoldRowMap">
     SELECT <include refid="holdColumns"/>
     FROM holds

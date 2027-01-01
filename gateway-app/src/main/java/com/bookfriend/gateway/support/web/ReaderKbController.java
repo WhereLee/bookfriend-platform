@@ -32,7 +32,7 @@ public class ReaderKbController {
     @Operation(summary = "按关键词检索已发布文章（标题 5 分 / 关键词 3 分 / 正文 1 分，最多 3 条）")
     public List<SupportKbService.KbHit> search(
             @AuthenticationPrincipal AuthPrincipal principal, @RequestParam(required = false) String q) {
-        return kbService.search(principal == null ? null : principal.userId(), q);
+        return kbService.search(requirePrincipal(principal).userId(), q);
     }
 
     @PostMapping("/{id}/feedback")
@@ -41,7 +41,16 @@ public class ReaderKbController {
             @AuthenticationPrincipal AuthPrincipal principal,
             @PathVariable long id,
             @Valid @RequestBody FeedbackRequest request) {
-        return kbService.feedback(principal == null ? null : principal.userId(), id, request.helpful());
+        return kbService.feedback(requirePrincipal(principal).userId(), id, request.helpful());
+    }
+
+    /** AUTH-12: never silently degrade to an anonymous actor; the /api chain always authenticates. */
+    private static AuthPrincipal requirePrincipal(AuthPrincipal principal) {
+        if (principal == null) {
+            throw new com.bookfriend.gateway.common.api.ApiException(
+                    com.bookfriend.gateway.common.api.ErrorCode.TOKEN_INVALID, "请先登录后使用知识库");
+        }
+        return principal;
     }
 
     public record FeedbackRequest(@NotNull Boolean helpful) {}

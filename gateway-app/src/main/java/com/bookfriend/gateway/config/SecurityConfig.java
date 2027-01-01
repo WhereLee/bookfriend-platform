@@ -76,7 +76,7 @@ public class SecurityConfig {
                         .anyRequest()
                         .authenticated())
                 .addFilterBefore(
-                        new BearerTokenAuthFilter(authenticator, errorWriter::write, "/api/", false),
+                        new BearerTokenAuthFilter(authenticator, errorWriter::write, false, "/api/"),
                         UsernamePasswordAuthenticationFilter.class);
         return http.build();
     }
@@ -113,16 +113,26 @@ public class SecurityConfig {
                                     "/actuator/health/**",
                                     "/actuator/info")
                             .permitAll();
-                    auth.requestMatchers("/actuator/prometheus", "/actuator/metrics/**")
-                            .permitAll();
+                    // AUTH-8 / OPS-12: metrics are authenticated unless explicitly opened for a
+                    // private scrape path; model/API docs are denied outright unless public-docs.
+                    if (properties.getActuator().isPublicMetrics()) {
+                        auth.requestMatchers("/actuator/prometheus", "/actuator/metrics/**")
+                                .permitAll();
+                    } else {
+                        auth.requestMatchers("/actuator/prometheus", "/actuator/metrics/**")
+                                .authenticated();
+                    }
                     if (properties.getOpenapi().isPublicDocs()) {
                         auth.requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html")
                                 .permitAll();
+                    } else {
+                        auth.requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html")
+                                .denyAll();
                     }
                     auth.anyRequest().authenticated();
                 })
                 .addFilterBefore(
-                        new BearerTokenAuthFilter(authenticator, openAiWriter::write, "/v1/", true),
+                        new BearerTokenAuthFilter(authenticator, openAiWriter::write, true, "/v1/", "/actuator/"),
                         UsernamePasswordAuthenticationFilter.class);
         return http.build();
     }

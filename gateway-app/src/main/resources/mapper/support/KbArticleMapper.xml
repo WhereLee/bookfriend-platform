@@ -35,6 +35,13 @@
     WHERE id = #{id}
   </update>
 
+  <update id="removeFeedback">
+    UPDATE kb_articles
+    SET helpful_count = GREATEST(helpful_count - CASE WHEN #{helpful} THEN 1 ELSE 0 END, 0),
+        unhelpful_count = GREATEST(unhelpful_count - CASE WHEN #{helpful} THEN 0 ELSE 1 END, 0)
+    WHERE id = #{id}
+  </update>
+
   <update id="addFeedback">
     UPDATE kb_articles
     SET helpful_count = helpful_count + CASE WHEN #{helpful} THEN 1 ELSE 0 END,

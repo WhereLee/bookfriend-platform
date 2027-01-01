@@ -143,6 +143,13 @@ public class GatewayMetrics {
                 .increment();
     }
 
+    public void holdExpireFailed() {
+        Counter.builder("bf.gateway.holds.expire_failed")
+                .description("Overdue hold expiry attempts that failed and were skipped")
+                .register(registry)
+                .increment();
+    }
+
     public void paymentOrder(String status) {
         Counter.builder("bf.gateway.payment.orders")
                 .description("Payment order transitions observed")

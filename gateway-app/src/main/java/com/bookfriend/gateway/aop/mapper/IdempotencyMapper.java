@@ -13,6 +13,7 @@ public interface IdempotencyMapper {
             @Param("userId") long userId,
             @Param("scope") String scope,
             @Param("keyHash") String keyHash,
+            @Param("requestHash") String requestHash,
             @Param("status") String status,
             @Param("expiresAt") Instant expiresAt,
             @Param("now") Instant now);
@@ -38,6 +39,7 @@ public interface IdempotencyMapper {
             @Param("userId") long userId,
             @Param("scope") String scope,
             @Param("keyHash") String keyHash,
+            @Param("requestHash") String requestHash,
             @Param("expiresAt") Instant expiresAt,
             @Param("now") Instant now);
 

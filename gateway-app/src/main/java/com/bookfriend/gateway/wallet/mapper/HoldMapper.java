@@ -22,4 +22,7 @@ public interface HoldMapper {
 
     /** Claims expired holds for the sweeper; rows stay locked until the surrounding transaction ends. */
     List<HoldRow> selectExpiredForUpdate(@Param("now") Instant now, @Param("limit") int limit);
+
+    /** Candidate overdue holds for the sweeper; locking/claiming happens per hold. */
+    List<String> selectExpiredRequestIds(@Param("now") Instant now, @Param("limit") int limit);
 }

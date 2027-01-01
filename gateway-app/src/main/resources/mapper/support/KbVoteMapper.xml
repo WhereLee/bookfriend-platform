@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.support.mapper.KbVoteMapper">
+
+  <select id="selectKind" resultType="java.lang.String">
+    SELECT kind FROM kb_votes WHERE user_id = #{userId} AND article_id = #{articleId}
+  </select>
+
+  <insert id="insertIgnore">
+    INSERT IGNORE INTO kb_votes (user_id, article_id, kind, created_at, updated_at)
+    VALUES (#{userId}, #{articleId}, #{kind}, #{now}, #{now})
+  </insert>
+
+  <update id="updateKind">
+    UPDATE kb_votes
+    SET kind = #{kind}, updated_at = #{now}
+    WHERE user_id = #{userId} AND article_id = #{articleId} AND kind &lt;&gt; #{kind}
+  </update>
+
+</mapper>

@@ -8,6 +8,7 @@ public class IdempotencyRow {
     private long userId;
     private String scope;
     private String keyHash;
+    private String requestHash;
     private String status;
     private Integer responseStatus;
     private String responseJson;
@@ -85,5 +86,13 @@ public class IdempotencyRow {
 
     public void setUpdatedAt(Instant updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    public String getRequestHash() {
+        return requestHash;
+    }
+
+    public void setRequestHash(String requestHash) {
+        this.requestHash = requestHash;
     }
 }

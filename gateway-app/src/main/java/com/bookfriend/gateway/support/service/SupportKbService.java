@@ -7,6 +7,7 @@ import com.bookfriend.gateway.common.id.Tokens;
 import com.bookfriend.gateway.common.metrics.GatewayMetrics;
 import com.bookfriend.gateway.support.mapper.KbArticleMapper;
 import com.bookfriend.gateway.support.mapper.KbInteractionMapper;
+import com.bookfriend.gateway.support.mapper.KbVoteMapper;
 import com.bookfriend.gateway.support.model.KbArticleRow;
 import com.bookfriend.gateway.support.model.KbInteractionRow;
 import java.time.Clock;
@@ -42,13 +43,19 @@ public class SupportKbService {
 
     private final KbArticleMapper articleMapper;
     private final KbInteractionMapper interactionMapper;
+    private final KbVoteMapper voteMapper;
     private final GatewayMetrics metrics;
     private final Clock clock;
 
     public SupportKbService(
-            KbArticleMapper articleMapper, KbInteractionMapper interactionMapper, GatewayMetrics metrics, Clock clock) {
+            KbArticleMapper articleMapper,
+            KbInteractionMapper interactionMapper,
+            KbVoteMapper voteMapper,
+            GatewayMetrics metrics,
+            Clock clock) {
         this.articleMapper = articleMapper;
         this.interactionMapper = interactionMapper;
+        this.voteMapper = voteMapper;
         this.metrics = metrics;
         this.clock = clock;
     }
@@ -127,6 +134,7 @@ public class SupportKbService {
      */
     @Transactional(rollbackFor = Exception.class)
     public List<KbHit> search(Long userId, String rawQuery) {
+        long actorId = requireUserId(userId);
         String query = trim(rawQuery);
         if (query.isEmpty()) {
             return List.of();
@@ -181,27 +189,58 @@ public class SupportKbService {
         }
         hits.sort(Comparator.comparingInt(KbHit::score).reversed().thenComparingLong(KbHit::id));
         List<KbHit> result = hits.size() > MAX_RESULTS ? new ArrayList<>(hits.subList(0, MAX_RESULTS)) : hits;
-        logInteraction(userId, null, "SEARCH", query);
+        logInteraction(actorId, null, "SEARCH", query);
         metrics.supportKb(result.isEmpty() ? "MISS" : "HIT");
         return result;
     }
 
+    /**
+     * Records one helpfulness vote per (reader, article). Voting the same way again is a no-op and
+     * switching the vote moves the counter by one, so a single account can never inflate the
+     * helpfulness ratio or the deflection metric by repeating the request.
+     */
     @Transactional(rollbackFor = Exception.class)
     public KbFeedbackView feedback(Long userId, long articleId, boolean helpful) {
+        long voterId = requireUserId(userId);
         KbArticleRow row = articleMapper.selectById(articleId);
         if (row == null || !"PUBLISHED".equals(row.getStatus())) {
             throw new ApiException(ErrorCode.NOT_FOUND, "文章不存在");
         }
-        articleMapper.addFeedback(articleId, helpful);
-        logInteraction(userId, articleId, helpful ? "HELPFUL" : "UNHELPFUL", null);
-        metrics.supportKb(helpful ? "HELPFUL" : "UNHELPFUL");
+        String kind = helpful ? "HELPFUL" : "UNHELPFUL";
+        Instant now = clock.instant();
+        String existing = voteMapper.selectKind(voterId, articleId);
+        boolean changed = false;
+        if (existing == null) {
+            if (voteMapper.insertIgnore(voterId, articleId, kind, now) == 1) {
+                articleMapper.addFeedback(articleId, helpful);
+                changed = true;
+            }
+        } else if (!existing.equals(kind)) {
+            if (voteMapper.updateKind(voterId, articleId, kind, now) == 1) {
+                articleMapper.removeFeedback(articleId, "HELPFUL".equals(existing));
+                articleMapper.addFeedback(articleId, helpful);
+                changed = true;
+            }
+        }
+        if (changed) {
+            logInteraction(voterId, articleId, kind, null);
+            metrics.supportKb(kind);
+        }
         KbArticleRow updated = articleMapper.selectById(articleId);
         log.info(
                 "kb feedback recorded",
                 StructuredArguments.kv("event", "kb_feedback"),
                 StructuredArguments.kv("outcome", helpful ? "helpful" : "unhelpful"),
+                StructuredArguments.kv("changed", changed),
                 StructuredArguments.kv("articleId", articleId));
         return new KbFeedbackView(updated.getId(), updated.getHelpfulCount(), updated.getUnhelpfulCount());
+    }
+
+    private static long requireUserId(Long userId) {
+        if (userId == null) {
+            throw new ApiException(ErrorCode.TOKEN_INVALID, "请先登录后使用知识库");
+        }
+        return userId;
     }
 
     private void logInteraction(Long userId, Long articleId, String kind, String query) {

@@ -3,12 +3,12 @@
 <mapper namespace="com.bookfriend.gateway.aop.mapper.IdempotencyMapper">
 
   <insert id="insertReserve">
-    INSERT INTO idempotency_keys (user_id, scope, key_hash, status, expires_at, created_at, updated_at)
-    VALUES (#{userId}, #{scope}, #{keyHash}, #{status}, #{expiresAt}, #{now}, #{now})
+    INSERT INTO idempotency_keys (user_id, scope, key_hash, request_hash, status, expires_at, created_at, updated_at)
+    VALUES (#{userId}, #{scope}, #{keyHash}, #{requestHash}, #{status}, #{expiresAt}, #{now}, #{now})
   </insert>
 
   <select id="select" resultType="com.bookfriend.gateway.aop.model.IdempotencyRow">
-    SELECT user_id, scope, key_hash, status, response_status, CAST(response_json AS CHAR) AS response_json,
+    SELECT user_id, scope, key_hash, request_hash, status, response_status, CAST(response_json AS CHAR) AS response_json,
            expires_at, created_at, updated_at
     FROM idempotency_keys
     WHERE user_id = #{userId} AND scope = #{scope} AND key_hash = #{keyHash}
@@ -29,8 +29,8 @@
 
   <update id="reacquireFailed">
     UPDATE idempotency_keys
-    SET status = 'IN_PROGRESS', expires_at = #{expiresAt}, response_status = NULL, response_json = NULL,
-        updated_at = #{now}
+    SET status = 'IN_PROGRESS', expires_at = #{expiresAt}, request_hash = #{requestHash},
+        response_status = NULL, response_json = NULL, updated_at = #{now}
     WHERE user_id = #{userId} AND scope = #{scope} AND key_hash = #{keyHash} AND status = 'FAILED'
   </update>
 

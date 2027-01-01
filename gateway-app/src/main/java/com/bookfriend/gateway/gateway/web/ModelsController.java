@@ -51,7 +51,11 @@ public class ModelsController {
     }
 
     private boolean allowed(AuthPrincipal principal, ModelSpec spec) {
-        return principal == null || entitlementQuery.isModelAllowed(principal.userId(), spec.id());
+        if (principal == null) {
+            // AUTH-12: fail closed — an unauthenticated caller never sees the catalog as allowed.
+            throw new ApiException(ErrorCode.TOKEN_INVALID, "缺少访问令牌");
+        }
+        return entitlementQuery.isModelAllowed(principal.userId(), spec.id());
     }
 
     private ModelObject toModel(ModelSpec spec, boolean allowed) {

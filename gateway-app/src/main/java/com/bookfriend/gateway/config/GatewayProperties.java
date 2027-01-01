@@ -56,6 +56,10 @@ public class GatewayProperties {
     @NotNull
     private final Ops ops = new Ops();
 
+    @Valid
+    @NotNull
+    private final Actuator actuator = new Actuator();
+
     public String getVersion() {
         return version;
     }
@@ -108,6 +112,10 @@ public class GatewayProperties {
         return ops;
     }
 
+    public Actuator getActuator() {
+        return actuator;
+    }
+
     public static class Cors {
         /** Exact origins allowed to call the API cross-origin (no wildcard); empty = same-origin only. */
         private List<String> allowedOrigins = new ArrayList<>();
@@ -155,6 +163,22 @@ public class GatewayProperties {
 
         public void setUpstreamAllowedHosts(List<String> upstreamAllowedHosts) {
             this.upstreamAllowedHosts = upstreamAllowedHosts == null ? new ArrayList<>() : upstreamAllowedHosts;
+        }
+    }
+
+    public static class Actuator {
+        /**
+         * AUTH-8 / OPS-12: Prometheus and metrics endpoints are authenticated by default. Flip this
+         * to true only when the scrape path is isolated (private network); never in production.
+         */
+        private boolean publicMetrics = false;
+
+        public boolean isPublicMetrics() {
+            return publicMetrics;
+        }
+
+        public void setPublicMetrics(boolean publicMetrics) {
+            this.publicMetrics = publicMetrics;
         }
     }
 
