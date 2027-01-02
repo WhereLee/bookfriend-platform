@@ -5,7 +5,10 @@ import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.id.Tokens;
 import com.bookfriend.gateway.common.metrics.GatewayMetrics;
+import com.bookfriend.gateway.common.redis.RedisKeys;
+import com.bookfriend.gateway.common.redis.RedisScripts;
 import com.bookfriend.gateway.config.MetadataCache;
+import com.bookfriend.gateway.config.SupportProperties;
 import com.bookfriend.gateway.port.OpsScopeGuard;
 import com.bookfriend.gateway.support.mapper.KbArticleMapper;
 import com.bookfriend.gateway.support.mapper.KbInteractionMapper;
@@ -24,6 +27,7 @@ import java.util.regex.Pattern;
 import net.logstash.logback.argument.StructuredArguments;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,7 +41,7 @@ public class SupportKbService {
 
     private static final Logger log = LoggerFactory.getLogger(SupportKbService.class);
     private static final Pattern SLUG = Pattern.compile("^[a-z0-9][a-z0-9-]{2,63}$");
-    private static final Set<String> STATUSES = Set.of("PUBLISHED", "DRAFT");
+    private static final Set<String> STATUSES = Set.of("PUBLISHED", "DRAFT", "ARCHIVED");
     private static final int MAX_RESULTS = 3;
     private static final int MAX_TAGS = 8;
 
@@ -51,6 +55,9 @@ public class SupportKbService {
     private final GatewayMetrics metrics;
     private final OpsScopeGuard opsScope;
     private final MetadataCache metadataCache;
+    private final SupportProperties supportProperties;
+    private final StringRedisTemplate redis;
+    private final RedisScripts scripts;
     private final Clock clock;
 
     public SupportKbService(
@@ -60,6 +67,9 @@ public class SupportKbService {
             GatewayMetrics metrics,
             OpsScopeGuard opsScope,
             MetadataCache metadataCache,
+            SupportProperties supportProperties,
+            StringRedisTemplate redis,
+            RedisScripts scripts,
             Clock clock) {
         this.articleMapper = articleMapper;
         this.interactionMapper = interactionMapper;
@@ -67,6 +77,9 @@ public class SupportKbService {
         this.metrics = metrics;
         this.opsScope = opsScope;
         this.metadataCache = metadataCache;
+        this.supportProperties = supportProperties;
+        this.redis = redis;
+        this.scripts = scripts;
         this.clock = clock;
     }
 
@@ -123,7 +136,10 @@ public class SupportKbService {
         existing.setTags(validateTags(rawTags));
         existing.setStatus(validateStatus(rawStatus, existing.getStatus()));
         existing.setUpdatedAt(clock.instant());
-        articleMapper.updateArticle(existing);
+        // SUP-21: optimistic lock — a concurrent edit makes the version check fail with 409.
+        if (articleMapper.updateArticle(existing) != 1) {
+            throw new ApiException(ErrorCode.VERSION_CONFLICT, "文章已被他人修改，请刷新后重试");
+        }
         metadataCache.invalidate(CACHE_PUBLISHED);
         log.info(
                 "kb article updated",
@@ -155,6 +171,7 @@ public class SupportKbService {
             // SUP-20: bound the query length before any scoring work.
             throw new ApiException(ErrorCode.INVALID_REQUEST, "搜索关键词不能超过 " + MAX_QUERY_CHARS + " 个字符");
         }
+        enforceSearchRateLimit(actorId);
         List<String> tokens = tokenize(query);
         List<KbHit> hits = new ArrayList<>();
         // SUP-20: the published catalogue is cached (invalidated on every article write).
@@ -361,4 +378,54 @@ public class SupportKbService {
 
     /** Updated helpfulness counters after a reader vote. */
     public record KbFeedbackView(long id, int helpfulCount, int unhelpfulCount) {}
+
+    /** SUP-20: per-reader fixed-window limiter on KB search (degrade-open if Redis is down). */
+    private void enforceSearchRateLimit(long userId) {
+        int limit = supportProperties.getKbSearchPerMinute();
+        if (limit <= 0) {
+            return;
+        }
+        String key = RedisKeys.authWindowKey("kb-search", String.valueOf(userId));
+        String result;
+        try {
+            result = redis.execute(scripts.authRateLimit(), List.of(key), String.valueOf(limit), "60");
+        } catch (org.springframework.dao.DataAccessException e) {
+            log.warn(
+                    "redis unavailable for kb search rate limit; allowing request",
+                    StructuredArguments.kv("event", "dependency_degraded"),
+                    StructuredArguments.kv("outcome", "degraded"),
+                    StructuredArguments.kv("dependency", "redis"),
+                    StructuredArguments.kv("detail", e.getClass().getSimpleName()));
+            return;
+        }
+        if (result == null || result.startsWith("OK")) {
+            return;
+        }
+        int retryAfter = 60;
+        String[] parts = result.split("\\|", 2);
+        if (parts.length == 2) {
+            try {
+                retryAfter = Math.max(1, Integer.parseInt(parts[1].trim()));
+            } catch (NumberFormatException ignored) {
+                // keep default
+            }
+        }
+        throw new ApiException(ErrorCode.RATE_LIMITED, "搜索过于频繁，请稍后重试").withRetryAfter(retryAfter);
+    }
+
+    /** SUP-20: purges old kb_interactions rows in bounded batches (retention job). */
+    @Transactional(rollbackFor = Exception.class)
+    public int purgeInteractions() {
+        Instant cutoff = clock.instant()
+                .minus(supportProperties.getKbInteractionsRetentionDays(), java.time.temporal.ChronoUnit.DAYS);
+        int removed = 0;
+        for (int batch = 0; batch < 50; batch++) {
+            int affected = interactionMapper.deleteOlderThan(cutoff, 1000);
+            removed += affected;
+            if (affected < 1000) {
+                break;
+            }
+        }
+        return removed;
+    }
 }

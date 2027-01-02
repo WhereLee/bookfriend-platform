@@ -70,23 +70,40 @@ class SupportTriageDispatchIntegrationTest {
 
         // Pinned request -> P1/PINNED_REQUEST + REQUEST_DISPUTE tag; the word 退款 adds REFUND_REQUEST.
         JsonNode first = createTicket(reader, "USAGE", "这条回答扣费有疑问", "我想申请退款，这条回答是不是扣多了？", requestId, null);
-        assertThat(first.get("priority").asText()).isEqualTo("P1");
-        assertThat(first.get("prioritySource").asText()).isEqualTo("RULE");
-        assertThat(first.get("triageRule").asText()).isEqualTo("PINNED_REQUEST");
-        assertThat(first.get("tags").toString()).contains("REQUEST_DISPUTE").contains("REFUND_REQUEST");
-        assertThat(first.get("possibleDuplicateOf").isNull()).isTrue();
         String firstNo = first.get("ticketNo").asText();
+        // SUP-3: the reader view never carries internal triage fields; ops sees them.
+        assertThat(first.has("priority")).isFalse();
+        assertThat(first.has("prioritySource")).isFalse();
+        assertThat(first.has("triageRule")).isFalse();
+        assertThat(first.has("possibleDuplicateOf")).isFalse();
+        assertThat(first.has("tags")).isFalse();
+        assertThat(first.has("refundNo")).isFalse();
+        assertThat(first.has("escalatedAt")).isFalse();
+        assertThat(first.has("reopenCount")).isFalse();
+        JsonNode firstOps = json(get(port, "/api/ops/tickets/" + firstNo, ops.accessToken(), null)
+                .body());
+        assertThat(firstOps.get("priority").asText()).isEqualTo("P1");
+        assertThat(firstOps.get("prioritySource").asText()).isEqualTo("RULE");
+        assertThat(firstOps.get("triageRule").asText()).isEqualTo("PINNED_REQUEST");
+        assertThat(firstOps.get("tags").toString()).contains("REQUEST_DISPUTE").contains("REFUND_REQUEST");
+        assertThat(firstOps.get("possibleDuplicateOf").isNull()).isTrue();
 
         // Same reader, same category, same pinned request within 24h -> duplicate hint only.
         JsonNode second = createTicket(reader, "USAGE", "同一笔请求再问一次", "同一条请求还是不明白。", requestId, null);
-        assertThat(second.get("possibleDuplicateOf").asText()).isEqualTo(firstNo);
         String secondNo = second.get("ticketNo").asText();
+        assertThat(json(get(port, "/api/ops/tickets/" + secondNo, ops.accessToken(), null)
+                                .body())
+                        .get("possibleDuplicateOf")
+                        .asText())
+                .isEqualTo(firstNo);
 
         // Plain billing -> P1/CATEGORY_BILLING; plain other -> P3/CATEGORY_OTHER.
         JsonNode billing = createTicket(reader, "BILLING", "账单看不懂", "这周账单金额和预期不一致。", null, null);
-        assertThat(billing.get("priority").asText()).isEqualTo("P1");
-        assertThat(billing.get("triageRule").asText()).isEqualTo("CATEGORY_BILLING");
         String billingNo = billing.get("ticketNo").asText();
+        JsonNode billingOps = json(get(port, "/api/ops/tickets/" + billingNo, ops.accessToken(), null)
+                .body());
+        assertThat(billingOps.get("priority").asText()).isEqualTo("P1");
+        assertThat(billingOps.get("triageRule").asText()).isEqualTo("CATEGORY_BILLING");
 
         // Ops retriage flips priority_source to OPS and writes an audit row; readers cannot call it.
         assertThat(postJson(
@@ -182,7 +199,8 @@ class SupportTriageDispatchIntegrationTest {
         assertThat(assignedView.get("assignedAt").isNull()).isFalse();
         JsonNode readerView = json(get(port, "/api/me/tickets/" + firstNo, reader.accessToken(), null)
                 .body());
-        assertThat(readerView.get("assignedOpsId").isNull()).isTrue();
+        // SUP-3: reader view hides the assignee id entirely and only exposes the display name.
+        assertThat(readerView.has("assignedOpsId")).isFalse();
         assertThat(readerView.get("staffName").asText()).isEqualTo("小王");
         assertThat(jdbc.queryForList(
                         "SELECT action FROM audit_logs WHERE target_type = 'TICKET' AND target_id = ?",

@@ -58,7 +58,7 @@ public class ReaderTicketController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "提交争议工单（可关联本条请求编号与/或订单号）")
-    public SupportTicketService.TicketView create(
+    public SupportTicketService.ReaderTicketView create(
             @AuthenticationPrincipal AuthPrincipal principal, @Valid @RequestBody CreateTicketRequest request) {
         return ticketService.create(
                 principal.userId(),
@@ -71,7 +71,7 @@ public class ReaderTicketController {
 
     @GetMapping
     @Operation(summary = "我的工单列表（keyset 分页，按最新在前）")
-    public SupportTicketService.TicketPage list(
+    public SupportTicketService.ReaderTicketPage list(
             @AuthenticationPrincipal AuthPrincipal principal,
             @RequestParam(required = false) Long beforeId,
             @RequestParam(required = false) Integer limit) {
@@ -80,14 +80,14 @@ public class ReaderTicketController {
 
     @GetMapping("/{ticketNo}")
     @Operation(summary = "工单详情与完整对话（仅本人）")
-    public SupportTicketService.TicketView detail(
+    public SupportTicketService.ReaderTicketView detail(
             @AuthenticationPrincipal AuthPrincipal principal, @PathVariable String ticketNo) {
         return ticketService.detailForReader(principal.userId(), ticketNo);
     }
 
     @PostMapping("/{ticketNo}/messages")
     @Operation(summary = "追加回复；已解决的工单会因读者继续追问而重新打开")
-    public SupportTicketService.TicketView reply(
+    public SupportTicketService.ReaderTicketView reply(
             @AuthenticationPrincipal AuthPrincipal principal,
             @PathVariable String ticketNo,
             @Valid @RequestBody TicketMessageRequest request) {
@@ -117,7 +117,7 @@ public class ReaderTicketController {
 
     @PostMapping("/{ticketNo}/satisfaction")
     @Operation(summary = "评价已解决/已结案的工单（满意 1 / 不满意 0，仅一次）")
-    public SupportTicketService.TicketView rate(
+    public SupportTicketService.ReaderTicketView rate(
             @AuthenticationPrincipal AuthPrincipal principal,
             @PathVariable String ticketNo,
             @Valid @RequestBody SatisfactionRequest request) {

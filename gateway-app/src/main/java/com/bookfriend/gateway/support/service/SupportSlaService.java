@@ -4,6 +4,7 @@ import com.bookfriend.gateway.common.metrics.GatewayMetrics;
 import com.bookfriend.gateway.config.SupportProperties;
 import com.bookfriend.gateway.notify.service.NotificationService;
 import com.bookfriend.gateway.notify.service.OutboundMessageService;
+import com.bookfriend.gateway.port.UserDirectory;
 import com.bookfriend.gateway.support.mapper.SupportTicketMapper;
 import com.bookfriend.gateway.support.model.SupportTicketRow;
 import java.time.Clock;
@@ -13,7 +14,10 @@ import net.logstash.logback.argument.StructuredArguments;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * SLA clocks for support tickets. Deadlines are stamped on the ticket at creation; this service
@@ -26,6 +30,7 @@ public class SupportSlaService {
 
     private static final Logger log = LoggerFactory.getLogger(SupportSlaService.class);
     private static final int AUTO_CLOSE_BATCH = 200;
+    private static final int SCAN_MAX_BATCHES = 20;
     private static final int AUTO_CLOSE_MAX_BATCHES = 50;
     private static final long CLOSE_SOON_LEAD_SECONDS = 86400L;
     public static final String KIND_FIRST_RESPONSE = "FIRST_RESPONSE";
@@ -36,61 +41,132 @@ public class SupportSlaService {
     private final SupportTicketMapper ticketMapper;
     private final OutboundMessageService outboundMessageService;
     private final NotificationService notificationService;
+    private final UserDirectory userDirectory;
     private final GatewayMetrics metrics;
     private final SupportProperties supportProperties;
+    private final TransactionTemplate requiresNew;
     private final Clock clock;
 
     public SupportSlaService(
             SupportTicketMapper ticketMapper,
             OutboundMessageService outboundMessageService,
             NotificationService notificationService,
+            UserDirectory userDirectory,
             GatewayMetrics metrics,
             SupportProperties supportProperties,
+            PlatformTransactionManager transactionManager,
             Clock clock) {
         this.ticketMapper = ticketMapper;
         this.outboundMessageService = outboundMessageService;
         this.notificationService = notificationService;
+        this.userDirectory = userDirectory;
         this.metrics = metrics;
         this.supportProperties = supportProperties;
+        this.requiresNew = new TransactionTemplate(transactionManager);
+        this.requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.clock = clock;
     }
 
-    /** Stamps every newly breached SLA clock; safe to run repeatedly and from multiple instances. */
-    @Transactional(rollbackFor = Exception.class)
+    /**
+     * Stamps every newly breached SLA clock; safe to run repeatedly and from multiple instances.
+     * SUP-26: each ticket is marked (plus escalation release and alert) in its own short
+     * {@code REQUIRES_NEW} transaction so one failing alert never rolls back the whole batch, and
+     * both clocks are scanned in bounded batches until no overdue ticket is left.
+     */
     public ScanResult scan() {
         Instant now = clock.instant();
         int firstResponse = 0;
         int resolve = 0;
         int released = 0;
-        List<SupportTicketRow> firstOverdue = ticketMapper.listFirstResponseOverdue(now, SCAN_BATCH);
-        for (SupportTicketRow ticket : firstOverdue) {
-            if (ticketMapper.markFirstResponseBreached(ticket.getId(), now) == 1) {
-                firstResponse++;
-                alert(KIND_FIRST_RESPONSE, ticket, ticket.getFirstResponseDueAt());
-                // An assigned ticket that breached first response without any reply goes back to
-                // the shared pool so another staff member can pick it up (staff never auto-answers).
-                if (ticket.getAssignedOpsId() != null
-                        && SupportTicketService.STATUS_IN_PROGRESS.equals(ticket.getStatus())
-                        && ticketMapper.releaseEscalated(ticket.getId(), now) == 1) {
-                    released++;
-                    metrics.supportSlaBreached("ESCALATED_RELEASE");
-                    log.warn(
-                            "assigned ticket released back to pool after first-response breach",
-                            StructuredArguments.kv("event", "support_ticket_escalated_release"),
-                            StructuredArguments.kv("outcome", "escalated"),
+        for (int batch = 0; batch < SCAN_MAX_BATCHES; batch++) {
+            List<SupportTicketRow> firstOverdue = ticketMapper.listFirstResponseOverdue(now, SCAN_BATCH);
+            if (firstOverdue.isEmpty()) {
+                break;
+            }
+            int marked = 0;
+            for (SupportTicketRow ticket : firstOverdue) {
+                try {
+                    int[] outcome = requiresNew.execute(status -> markFirstResponse(ticket, now));
+                    if (outcome != null) {
+                        firstResponse += outcome[0];
+                        released += outcome[1];
+                        marked += outcome[0];
+                    }
+                } catch (RuntimeException e) {
+                    log.error(
+                            "support sla first-response item failed",
+                            StructuredArguments.kv("event", "support_ticket_sla_item_failed"),
+                            StructuredArguments.kv("outcome", "failed"),
                             StructuredArguments.kv("ticketNo", ticket.getTicketNo()),
-                            StructuredArguments.kv("previousAssignee", ticket.getAssignedOpsId()));
+                            StructuredArguments.kv("kind", KIND_FIRST_RESPONSE),
+                            e);
                 }
             }
+            if (firstOverdue.size() < SCAN_BATCH || marked == 0) {
+                break;
+            }
         }
-        List<SupportTicketRow> resolveOverdue = ticketMapper.listResolveOverdue(now, SCAN_BATCH);
-        for (SupportTicketRow ticket : resolveOverdue) {
-            if (ticketMapper.markResolveBreached(ticket.getId(), now) == 1) {
-                resolve++;
-                alert(KIND_RESOLVE, ticket, ticket.getResolveDueAt());
+        for (int batch = 0; batch < SCAN_MAX_BATCHES; batch++) {
+            List<SupportTicketRow> resolveOverdue = ticketMapper.listResolveOverdue(now, SCAN_BATCH);
+            if (resolveOverdue.isEmpty()) {
+                break;
+            }
+            int marked = 0;
+            for (SupportTicketRow ticket : resolveOverdue) {
+                try {
+                    int[] outcome = requiresNew.execute(status -> markResolve(ticket, now));
+                    if (outcome != null) {
+                        resolve += outcome[0];
+                        marked += outcome[0];
+                    }
+                } catch (RuntimeException e) {
+                    log.error(
+                            "support sla resolve item failed",
+                            StructuredArguments.kv("event", "support_ticket_sla_item_failed"),
+                            StructuredArguments.kv("outcome", "failed"),
+                            StructuredArguments.kv("ticketNo", ticket.getTicketNo()),
+                            StructuredArguments.kv("kind", KIND_RESOLVE),
+                            e);
+                }
+            }
+            if (resolveOverdue.size() < SCAN_BATCH || marked == 0) {
+                break;
             }
         }
         return new ScanResult(firstResponse, resolve, released);
+    }
+
+    /** One first-response breach inside its own transaction; returns {marked, released}. */
+    private int[] markFirstResponse(SupportTicketRow ticket, Instant now) {
+        if (ticketMapper.markFirstResponseBreached(ticket.getId(), now) != 1) {
+            return new int[] {0, 0};
+        }
+        int released = 0;
+        alert(KIND_FIRST_RESPONSE, ticket, ticket.getFirstResponseDueAt());
+        // An assigned ticket that breached first response without any reply goes back to the
+        // shared pool so another staff member can pick it up (staff never auto-answers).
+        if (ticket.getAssignedOpsId() != null
+                && SupportTicketService.STATUS_IN_PROGRESS.equals(ticket.getStatus())
+                && ticketMapper.releaseEscalated(ticket.getId(), now) == 1) {
+            released = 1;
+            metrics.supportSlaBreached("ESCALATED_RELEASE");
+            log.warn(
+                    "assigned ticket released back to pool after first-response breach",
+                    StructuredArguments.kv("event", "support_ticket_escalated_release"),
+                    StructuredArguments.kv("outcome", "escalated"),
+                    StructuredArguments.kv("ticketNo", ticket.getTicketNo()),
+                    StructuredArguments.kv("previousAssignee", ticket.getAssignedOpsId()));
+        }
+        return new int[] {1, released};
+    }
+
+    /** One resolve breach inside its own transaction; returns {marked}. */
+    private int[] markResolve(SupportTicketRow ticket, Instant now) {
+        if (ticketMapper.markResolveBreached(ticket.getId(), now) != 1) {
+            return new int[] {0};
+        }
+        alert(KIND_RESOLVE, ticket, ticket.getResolveDueAt());
+        return new int[] {1};
     }
 
     /**
@@ -165,7 +241,7 @@ public class SupportSlaService {
                 + "（类别 " + ticket.getCategory() + "，状态 " + ticket.getStatus() + "）"
                 + "的" + (KIND_FIRST_RESPONSE.equals(kind) ? "首次响应" : "解决")
                 + "时限已于 " + dueAt + " 到期，标题：" + ticket.getSubject();
-        outboundMessageService.sendEmail(supportProperties.getOpsAlertEmail(), TEMPLATE, subject, body, null);
+        outboundMessageService.sendEmail(alertMailbox(ticket), TEMPLATE, subject, body, null);
         log.warn(
                 "support ticket sla breached",
                 StructuredArguments.kv("event", "support_ticket_sla_breached"),
@@ -173,6 +249,27 @@ public class SupportSlaService {
                 StructuredArguments.kv("ticketNo", ticket.getTicketNo()),
                 StructuredArguments.kv("kind", kind),
                 StructuredArguments.kv("dueAt", String.valueOf(dueAt)));
+    }
+
+    /**
+     * SUP-26: route the alert to the assignee when they exist, else the category mailbox, else the
+     * shared ops mailbox.
+     */
+    private String alertMailbox(SupportTicketRow ticket) {
+        if (ticket.getAssignedOpsId() != null) {
+            String assigneeEmail = userDirectory.emailOf(ticket.getAssignedOpsId());
+            if (assigneeEmail != null && !assigneeEmail.isBlank()) {
+                return assigneeEmail;
+            }
+        }
+        java.util.Map<String, String> byCategory = supportProperties.getOpsAlertEmailsByCategory();
+        if (byCategory != null && ticket.getCategory() != null) {
+            String categoryEmail = byCategory.get(ticket.getCategory());
+            if (categoryEmail != null && !categoryEmail.isBlank()) {
+                return categoryEmail;
+            }
+        }
+        return supportProperties.getOpsAlertEmail();
     }
 
     /** Number of tickets that newly breached each clock in one scan. */

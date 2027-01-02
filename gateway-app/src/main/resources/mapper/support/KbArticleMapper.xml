@@ -3,7 +3,7 @@
 <mapper namespace="com.bookfriend.gateway.support.mapper.KbArticleMapper">
 
   <sql id="cols">
-    id, slug, title, body_md, tags, status, helpful_count, unhelpful_count, created_by, created_at, updated_at
+    id, slug, title, body_md, tags, status, helpful_count, unhelpful_count, version, created_by, created_at, updated_at
   </sql>
 
   <insert id="insert" parameterType="com.bookfriend.gateway.support.model.KbArticleRow"
@@ -29,10 +29,12 @@
     SELECT <include refid="cols"/> FROM kb_articles WHERE status = 'PUBLISHED' ORDER BY id ASC
   </select>
 
+  <!-- SUP-21: optimistic lock via version; 0 affected rows -> 409 VERSION_CONFLICT. -->
   <update id="updateArticle" parameterType="com.bookfriend.gateway.support.model.KbArticleRow">
     UPDATE kb_articles
-    SET title = #{title}, body_md = #{bodyMd}, tags = #{tags}, status = #{status}, updated_at = #{updatedAt}
-    WHERE id = #{id}
+    SET title = #{title}, body_md = #{bodyMd}, tags = #{tags}, status = #{status},
+        version = version + 1, updated_at = #{updatedAt}
+    WHERE id = #{id} AND version = #{version}
   </update>
 
   <update id="removeFeedback">

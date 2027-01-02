@@ -101,7 +101,7 @@ public class SupportTicketService {
 
     @AuditLog(action = "TICKET_CREATED", targetType = "TICKET", targetId = "#result != null ? #result.ticketNo() : #p0")
     @Transactional(rollbackFor = Exception.class)
-    public TicketView create(
+    public ReaderTicketView create(
             long userId,
             String rawCategory,
             String rawSubject,
@@ -187,26 +187,26 @@ public class SupportTicketService {
                 StructuredArguments.kv("duplicate", triage.possibleDuplicateOf() != null),
                 StructuredArguments.kv("hasRequestId", requestId != null),
                 StructuredArguments.kv("hasOrderNo", orderNo != null));
-        return toView(ticketMapper.selectByTicketNo(ticket.getTicketNo()), false);
+        return toReaderView(ticketMapper.selectByTicketNo(ticket.getTicketNo()));
     }
 
-    public TicketPage listForReader(long userId, Long beforeId, Integer limit) {
+    public ReaderTicketPage listForReader(long userId, Long beforeId, Integer limit) {
         int size = normalizeLimit(limit);
         List<SupportTicketRow> rows = ticketMapper.listByUser(userId, beforeId, size + 1);
         boolean hasMore = rows.size() > size;
         List<SupportTicketRow> page = hasMore ? rows.subList(0, size) : rows;
-        List<TicketSummaryView> items =
-                page.stream().map(row -> toSummary(row, false)).toList();
+        List<ReaderSummaryView> items =
+                page.stream().map(SupportTicketService::toReaderSummary).toList();
         Long next = hasMore ? page.get(page.size() - 1).getId() : null;
-        return new TicketPage(items, next);
+        return new ReaderTicketPage(items, next);
     }
 
-    public TicketView detailForReader(long userId, String ticketNo) {
+    public ReaderTicketView detailForReader(long userId, String ticketNo) {
         SupportTicketRow ticket = ticketMapper.selectByTicketNo(ticketNo);
         if (ticket == null || ticket.getUserId() != userId) {
             throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
         }
-        return toView(ticket, false);
+        return toReaderView(ticket);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -214,7 +214,7 @@ public class SupportTicketService {
             action = "TICKET_READER_REPLIED",
             targetType = "TICKET",
             targetId = "#result != null ? #result.ticketNo() : #p1")
-    public TicketView replyAsReader(long userId, String ticketNo, String rawBody) {
+    public ReaderTicketView replyAsReader(long userId, String ticketNo, String rawBody) {
         String body = requireBody(rawBody);
         Instant now = clock.instant();
         SupportTicketRow ticket = ticketMapper.selectByTicketNoForUpdate(ticketNo);
@@ -235,7 +235,7 @@ public class SupportTicketService {
             // closed_at still being inside the window, so a concurrent closure cannot be undone
             // by a reply that arrived after the deadline.
             String reopened = ticket.getAssignedOpsId() != null ? STATUS_IN_PROGRESS : STATUS_OPEN;
-            Instant newResolveDueAt = now.plusSeconds(supportProperties.getResolveMinutes() * 60L);
+            Instant newResolveDueAt = now.plusSeconds(supportProperties.resolveMinutesFor(ticket.getPriority()) * 60L);
             int reopenedRows = closedWithinWindow
                     ? ticketMapper.reopenClosed(ticket.getId(), reopened, now, newResolveDueAt, closedAfter)
                     : ticketMapper.reopenResolved(ticket.getId(), reopened, now, newResolveDueAt);
@@ -250,7 +250,7 @@ public class SupportTicketService {
         } else {
             ticketMapper.touch(ticket.getId(), now);
         }
-        return toView(ticketMapper.selectByTicketNo(ticketNo), false);
+        return toReaderView(ticketMapper.selectByTicketNo(ticketNo));
     }
 
     // ---------- ops side ----------
@@ -688,7 +688,7 @@ public class SupportTicketService {
     }
 
     /** Reader rates how the handling went; only after RESOLVED/CLOSED and only once. */
-    public TicketView rate(long userId, String ticketNo, Boolean satisfied, String rawNote) {
+    public ReaderTicketView rate(long userId, String ticketNo, Boolean satisfied, String rawNote) {
         if (satisfied == null) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "请选择满意或不满意");
         }
@@ -715,7 +715,7 @@ public class SupportTicketService {
                 StructuredArguments.kv("outcome", "ok"),
                 StructuredArguments.kv("ticketNo", ticketNo),
                 StructuredArguments.kv("satisfied", satisfied));
-        return toView(ticketMapper.selectByTicketNo(ticketNo), false);
+        return toReaderView(ticketMapper.selectByTicketNo(ticketNo));
     }
 
     /** SUP-1: once a ticket is assigned/claimed, only that operator may act on it. */
@@ -826,6 +826,69 @@ public class SupportTicketService {
                 row.getRatedAt(),
                 messages,
                 attachments);
+    }
+
+    /**
+     * SUP-3: reader-facing ticket view. Only reader-visible fields are mapped; internal triage and
+     * dispatch data (priority/prioritySource/tags/triageRule/possibleDuplicateOf/escalatedAt/
+     * reopenCount/refundNo/userId/userEmail/assignedOpsId) never leave the server for a reader.
+     */
+    private ReaderTicketView toReaderView(SupportTicketRow row) {
+        List<TicketMessageView> messages = ticketMapper.listMessages(row.getId()).stream()
+                .map(message -> new TicketMessageView(
+                        message.getId(),
+                        message.getAuthorRole(),
+                        message.getBody(),
+                        message.getCreatedAt(),
+                        message.getAssistantRunId()))
+                .toList();
+        List<AttachmentMeta> attachments = attachmentMapper.listByTicket(row.getId()).stream()
+                .map(SupportTicketService::toAttachmentMeta)
+                .toList();
+        String staffName =
+                row.getAssignedOpsId() == null ? null : (row.getStaffName() == null ? "工作人员" : row.getStaffName());
+        return new ReaderTicketView(
+                row.getTicketNo(),
+                row.getCategory(),
+                row.getSubject(),
+                row.getStatus(),
+                row.getRequestId(),
+                row.getOrderNo(),
+                row.getResolution(),
+                row.getResolutionNote(),
+                staffName,
+                row.getCreatedAt(),
+                row.getUpdatedAt(),
+                row.getResolvedAt(),
+                row.getClosedAt(),
+                row.getFirstResponseDueAt(),
+                row.getResolveDueAt(),
+                row.getFirstRespondedAt(),
+                row.getFirstResponseBreachedAt(),
+                row.getResolveBreachedAt(),
+                row.getAssignedAt(),
+                row.getSatisfaction(),
+                row.getSatisfactionNote(),
+                row.getRatedAt(),
+                messages,
+                attachments);
+    }
+
+    private static ReaderSummaryView toReaderSummary(SupportTicketRow row) {
+        String staffName =
+                row.getAssignedOpsId() == null ? null : (row.getStaffName() == null ? "工作人员" : row.getStaffName());
+        return new ReaderSummaryView(
+                row.getTicketNo(),
+                row.getCategory(),
+                row.getSubject(),
+                row.getStatus(),
+                row.getRequestId(),
+                row.getOrderNo(),
+                staffName,
+                row.getCreatedAt(),
+                row.getUpdatedAt(),
+                row.getResolvedAt(),
+                row.getClosedAt());
     }
 
     private static AttachmentMeta toAttachmentMeta(SupportTicketAttachmentRow row) {
@@ -988,4 +1051,47 @@ public class SupportTicketService {
             Integer reopenCount) {}
 
     public record TicketPage(List<TicketSummaryView> items, Long nextBeforeId) {}
+
+    /** SUP-3: reader-facing ticket view (no internal triage / dispatch / refund fields). */
+    public record ReaderTicketView(
+            String ticketNo,
+            String category,
+            String subject,
+            String status,
+            String requestId,
+            String orderNo,
+            String resolution,
+            String resolutionNote,
+            String staffName,
+            Instant createdAt,
+            Instant updatedAt,
+            Instant resolvedAt,
+            Instant closedAt,
+            Instant firstResponseDueAt,
+            Instant resolveDueAt,
+            Instant firstRespondedAt,
+            Instant firstResponseBreachedAt,
+            Instant resolveBreachedAt,
+            Instant assignedAt,
+            Integer satisfaction,
+            String satisfactionNote,
+            Instant ratedAt,
+            List<TicketMessageView> messages,
+            List<AttachmentMeta> attachments) {}
+
+    /** SUP-3: reader-facing ticket list row. */
+    public record ReaderSummaryView(
+            String ticketNo,
+            String category,
+            String subject,
+            String status,
+            String requestId,
+            String orderNo,
+            String staffName,
+            Instant createdAt,
+            Instant updatedAt,
+            Instant resolvedAt,
+            Instant closedAt) {}
+
+    public record ReaderTicketPage(List<ReaderSummaryView> items, Long nextBeforeId) {}
 }

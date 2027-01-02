@@ -13,6 +13,7 @@ public class KbArticleRow {
     private String status;
     private Integer helpfulCount;
     private Integer unhelpfulCount;
+    private Integer version;
     private Long createdBy;
     private Instant createdAt;
     private Instant updatedAt;
@@ -103,5 +104,13 @@ public class KbArticleRow {
 
     public void setUpdatedAt(Instant updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    public Integer getVersion() {
+        return version;
+    }
+
+    public void setVersion(Integer version) {
+        this.version = version;
     }
 }

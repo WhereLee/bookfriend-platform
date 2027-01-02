@@ -18,4 +18,7 @@ public interface KbInteractionMapper {
      */
     KbInteractionStatsRow selectStats(
             @Param("windowMinutes") int windowMinutes, @Param("since") java.time.Instant since);
+
+    /** SUP-20: deletes up to {@code limit} interaction rows older than {@code before}. */
+    int deleteOlderThan(@Param("before") java.time.Instant before, @Param("limit") int limit);
 }

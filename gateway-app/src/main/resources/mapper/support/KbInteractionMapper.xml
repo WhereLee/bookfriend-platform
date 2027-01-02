@@ -28,4 +28,11 @@
     </where>
   </select>
 
+  <delete id="deleteOlderThan">
+    DELETE FROM kb_interactions
+    WHERE created_at &lt; #{before}
+    ORDER BY id
+    LIMIT #{limit}
+  </delete>
+
 </mapper>

@@ -827,10 +827,9 @@
             + (ticket.requestId ? ' · 请求编号 ' + ticket.requestId : '')
             + (ticket.orderNo ? ' · 订单号 ' + ticket.orderNo : '') }),
           el('p', { className: 'muted', text: 'SLA：' + slaText(ticket) }),
-          el('p', { className: 'muted', text: ticket.assignedOpsId || ticket.staffName ? ('处理人：工作人员' + (ticket.staffName ? '（' + ticket.staffName + '）' : '')) : '处理人：待工作人员认领' }),
+          el('p', { className: 'muted', text: ticket.staffName ? ('处理人：' + ticket.staffName) : '处理人：待工作人员认领' }),
           satisfactionBlock(ticket),
           ticket.resolution ? el('p', { className: 'muted', text: '处理结论 ' + (RESOLUTIONS[ticket.resolution] || ticket.resolution) + (ticket.resolutionNote ? ' · ' + ticket.resolutionNote : '') }) : null,
-          ticket.refundNo ? el('p', { className: 'muted', text: '关联退款单 ' + ticket.refundNo }) : null,
           el('h3', { text: '证据附件' }),
           attachmentList,
           closed ? el('p', { className: 'muted', text: '工单已结案，如需继续请新开工单。' }) : el('div', { className: 'row' }, fileInput, el('button', { className: 'secondary small', text: '上传附件', on: { click: uploadFile } })),

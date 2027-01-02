@@ -28,6 +28,12 @@ public class SupportProperties {
     @NotBlank
     private String opsAlertEmail = "ops@bookfriend.local";
 
+    /**
+     * SUP-26: optional per-category alert mailboxes (keys BILLING/USAGE/ACCOUNT/OTHER). When a
+     * ticket is assigned to an operator with an email, that operator is alerted instead.
+     */
+    private java.util.Map<String, String> opsAlertEmailsByCategory = new java.util.LinkedHashMap<>();
+
     /** Upper bound for one attachment (bytes); the multipart container limit sits slightly above. */
     @Min(1024)
     private long maxAttachmentBytes = 2_097_152L;
@@ -65,6 +71,14 @@ public class SupportProperties {
     @Min(0)
     private int kbMetricsWindowDays = 30;
 
+    /** SUP-20: per-reader KB search requests per minute (0 disables the limit). */
+    @Min(0)
+    private int kbSearchPerMinute = 60;
+
+    /** SUP-20: kb_interactions rows older than this many days are purged by the retention job. */
+    @Min(1)
+    private int kbInteractionsRetentionDays = 180;
+
     public long getFirstResponseMinutes() {
         return firstResponseMinutes;
     }
@@ -81,6 +95,30 @@ public class SupportProperties {
     public long resolveMinutesFor(String priority) {
         Long override = priority == null ? null : resolveMinutesByPriority.get(priority);
         return override != null && override > 0 ? override : resolveMinutes;
+    }
+
+    public java.util.Map<String, String> getOpsAlertEmailsByCategory() {
+        return opsAlertEmailsByCategory;
+    }
+
+    public void setOpsAlertEmailsByCategory(java.util.Map<String, String> opsAlertEmailsByCategory) {
+        this.opsAlertEmailsByCategory = opsAlertEmailsByCategory;
+    }
+
+    public int getKbSearchPerMinute() {
+        return kbSearchPerMinute;
+    }
+
+    public void setKbSearchPerMinute(int kbSearchPerMinute) {
+        this.kbSearchPerMinute = kbSearchPerMinute;
+    }
+
+    public int getKbInteractionsRetentionDays() {
+        return kbInteractionsRetentionDays;
+    }
+
+    public void setKbInteractionsRetentionDays(int kbInteractionsRetentionDays) {
+        this.kbInteractionsRetentionDays = kbInteractionsRetentionDays;
     }
 
     public java.util.Map<String, Long> getResolveMinutesByPriority() {

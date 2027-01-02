@@ -61,6 +61,10 @@ public class GatewayProperties {
 
     @Valid
     @NotNull
+    private final ReaderQuery readerQuery = new ReaderQuery();
+
+    @Valid
+    @NotNull
     private final Actuator actuator = new Actuator();
 
     public String getVersion() {
@@ -113,6 +117,10 @@ public class GatewayProperties {
 
     public Ops getOps() {
         return ops;
+    }
+
+    public ReaderQuery getReaderQuery() {
+        return readerQuery;
     }
 
     public Actuator getActuator() {

@@ -47,6 +47,7 @@ bf:
       support-sla-enabled: false
       auth-retention-enabled: false
       attachment-cleanup-enabled: false
+      kb-retention-enabled: false
     mq:
       enabled: false
     # Fixed test-only VirtualPay keys (matching test stub / simulator test profile).
