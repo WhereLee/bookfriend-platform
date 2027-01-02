@@ -267,3 +267,5 @@ CORS：`bf.gateway.cors.allowed-origins`（`GATEWAY_CORS_ALLOWED_ORIGINS`，逗�
 > 第三十二轮（H2b `06ee4c7`/`c21a02b`，工单域低危）：助手操作员限流 + LLM 熔断 + 短 TTL 缓存（`SupportAssistantGuard`）；附件临时文件 + 提交后原子改名 + 孤儿清理任务；KB 指标统一明细口径与 30 天时间窗；审计轨迹按 id 游标分页与 `auditTruncated`。验证 CI gateway **206** + virtualpay **20** = **226 例 0 失败**。
 
 > 第三十三轮（H2c `11c48ec`/`c7835a1`，工单域清零）：SLA 逐条 `REQUIRES_NEW` 事务 + 告警路由（`SUP-26`）；读者专属视图 `ReaderTicketView/ReaderSummaryView`（`SUP-3`）；`V32` KB 文章乐观锁 + `ARCHIVED`（`SUP-21`）；KB 搜索 60/min 限流 + `kb_interactions` 保留清理（`SUP-20`）；读者查询/CSV/通知 300/min 限流（`SUP-31`）。验证 CI gateway **206** + virtualpay **20** = **226 例 0 失败**。
+
+> 第三十四轮（H3 `b18c6d2`…`49c0d4e`，运营域低危 13 条 + 5 部分）：对账分页与 bizDate 边界、过滤参数白名单与 LIKE 转义、apiKey 最小长度/掩码、通道健康端点、V33 索引与总览缓存、动态迁移版本断言、运营服务级 `@PreAuthorize` + ArchUnit、reader.js 支付链接/CSV 下载加固、admin DTO 边界（OPS-NEW-3）、退款幂等归位（OPS-NEW-1）。验证 CI gateway **206** + virtualpay **20** = **226 例 0 失败**（ArchUnit 24 条）。
