@@ -3,6 +3,7 @@ package com.bookfriend.gateway.support.service;
 import com.bookfriend.gateway.aop.AuditLog;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
+import com.bookfriend.gateway.port.OpsScopeGuard;
 import com.bookfriend.gateway.port.UserDirectory;
 import com.bookfriend.gateway.support.mapper.SupportStaffMapper;
 import com.bookfriend.gateway.support.model.StaffLoadRow;
@@ -39,9 +40,12 @@ public class SupportStaffService {
 
     private final SupportStaffMapper staffMapper;
     private final UserDirectory userDirectory;
+    private final OpsScopeGuard opsScope;
     private final Clock clock;
 
-    public SupportStaffService(SupportStaffMapper staffMapper, UserDirectory userDirectory, Clock clock) {
+    public SupportStaffService(
+            SupportStaffMapper staffMapper, UserDirectory userDirectory, OpsScopeGuard opsScope, Clock clock) {
+        this.opsScope = opsScope;
         this.staffMapper = staffMapper;
         this.userDirectory = userDirectory;
         this.clock = clock;
@@ -58,6 +62,10 @@ public class SupportStaffService {
             Boolean onDuty) {
         if (userId == null) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "请选择工作人员账号");
+        }
+        // D1 / SUP-2: only an ADMIN may edit another operator's staff profile.
+        if (userId != operatorId) {
+            opsScope.requireAny("ADMIN");
         }
         if (!userDirectory.isOps(userId)) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "只能为 OPS 角色的账号建立工作人员档案");

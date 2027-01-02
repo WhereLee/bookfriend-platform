@@ -145,6 +145,13 @@ public class GatewayProperties {
         @Min(1)
         private long dailyAdjustmentLimitMicros = 1_000_000_000L;
 
+        /**
+         * D2: adjustments with an absolute amount at or above this threshold need a second
+         * operator approval (four-eyes). Defaults to half of the single-adjustment cap; 0 disables.
+         */
+        @Min(0)
+        private long approvalThresholdMicros = 50_000_000L;
+
         public long getMaxAdjustmentMicros() {
             return maxAdjustmentMicros;
         }
@@ -167,6 +174,14 @@ public class GatewayProperties {
 
         public void setDailyAdjustmentLimitMicros(long dailyAdjustmentLimitMicros) {
             this.dailyAdjustmentLimitMicros = dailyAdjustmentLimitMicros;
+        }
+
+        public long getApprovalThresholdMicros() {
+            return approvalThresholdMicros;
+        }
+
+        public void setApprovalThresholdMicros(long approvalThresholdMicros) {
+            this.approvalThresholdMicros = approvalThresholdMicros;
         }
 
         public List<String> getUpstreamAllowedHosts() {

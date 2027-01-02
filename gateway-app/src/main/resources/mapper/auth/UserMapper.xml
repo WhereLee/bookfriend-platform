@@ -3,7 +3,7 @@
 <mapper namespace="com.bookfriend.gateway.auth.mapper.UserMapper">
 
   <sql id="userColumns">
-    id, email, password_hash, token_version, must_change_password, pwd_expires_at, role, status, created_at, updated_at
+    id, email, password_hash, token_version, must_change_password, pwd_expires_at, role, ops_scope, status, created_at, updated_at
   </sql>
 
   <insert id="insert" parameterType="com.bookfriend.gateway.auth.model.UserRow"

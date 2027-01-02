@@ -10,6 +10,7 @@ import com.bookfriend.gateway.billing.model.PlanRow;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.config.MetadataCache;
+import com.bookfriend.gateway.port.OpsScopeGuard;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -46,6 +47,7 @@ public class OpsCatalogService {
     private final SubscriptionMapper subscriptionMapper;
     private final ObjectMapper objectMapper;
     private final MetadataCache metadataCache;
+    private final OpsScopeGuard opsScope;
     private final Clock clock;
 
     public OpsCatalogService(
@@ -54,12 +56,14 @@ public class OpsCatalogService {
             SubscriptionMapper subscriptionMapper,
             ObjectMapper objectMapper,
             MetadataCache metadataCache,
+            OpsScopeGuard opsScope,
             Clock clock) {
         this.planMapper = planMapper;
         this.creditPackMapper = creditPackMapper;
         this.subscriptionMapper = subscriptionMapper;
         this.objectMapper = objectMapper;
         this.metadataCache = metadataCache;
+        this.opsScope = opsScope;
         this.clock = clock;
     }
 
@@ -74,6 +78,7 @@ public class OpsCatalogService {
             targetId = "#result != null ? #result.id() : #p1.code()",
             before = "#p1")
     public PlanView createPlan(long operatorId, @NotNull CreatePlanRequest request) {
+        opsScope.requireAny("ADMIN");
         PlanRow row = new PlanRow();
         row.setCode(request.code());
         row.setName(request.name());
@@ -106,6 +111,7 @@ public class OpsCatalogService {
     @Transactional(rollbackFor = Exception.class)
     @AuditLog(action = "PLAN_UPDATE", targetType = "PLAN", targetId = "#p1")
     public PlanView updatePlan(long operatorId, long planId, @NotNull UpdatePlanRequest request) {
+        opsScope.requireAny("ADMIN");
         PlanRow row = planMapper.selectById(planId);
         if (row == null) {
             throw new ApiException(ErrorCode.NOT_FOUND, "套餐不存在");
@@ -201,6 +207,7 @@ public class OpsCatalogService {
             targetId = "#result != null ? #result.id() : #p1.code()",
             before = "#p1")
     public PackView createPack(long operatorId, @NotNull CreatePackRequest request) {
+        opsScope.requireAny("ADMIN");
         CreditPackRow row = new CreditPackRow();
         row.setCode(request.code());
         row.setName(request.name());
@@ -228,6 +235,7 @@ public class OpsCatalogService {
     @Transactional(rollbackFor = Exception.class)
     @AuditLog(action = "CREDIT_PACK_UPDATE", targetType = "CREDIT_PACK", targetId = "#p1")
     public PackView updatePack(long operatorId, long packId, @NotNull UpdatePackRequest request) {
+        opsScope.requireAny("ADMIN");
         CreditPackRow row = creditPackMapper.selectById(packId);
         if (row == null) {
             throw new ApiException(ErrorCode.NOT_FOUND, "额度包不存在");

@@ -5,6 +5,7 @@ import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.id.Tokens;
 import com.bookfriend.gateway.common.metrics.GatewayMetrics;
+import com.bookfriend.gateway.port.OpsScopeGuard;
 import com.bookfriend.gateway.support.mapper.KbArticleMapper;
 import com.bookfriend.gateway.support.mapper.KbInteractionMapper;
 import com.bookfriend.gateway.support.mapper.KbVoteMapper;
@@ -45,6 +46,7 @@ public class SupportKbService {
     private final KbInteractionMapper interactionMapper;
     private final KbVoteMapper voteMapper;
     private final GatewayMetrics metrics;
+    private final OpsScopeGuard opsScope;
     private final Clock clock;
 
     public SupportKbService(
@@ -52,11 +54,13 @@ public class SupportKbService {
             KbInteractionMapper interactionMapper,
             KbVoteMapper voteMapper,
             GatewayMetrics metrics,
+            OpsScopeGuard opsScope,
             Clock clock) {
         this.articleMapper = articleMapper;
         this.interactionMapper = interactionMapper;
         this.voteMapper = voteMapper;
         this.metrics = metrics;
+        this.opsScope = opsScope;
         this.clock = clock;
     }
 

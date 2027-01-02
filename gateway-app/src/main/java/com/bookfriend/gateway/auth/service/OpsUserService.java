@@ -5,6 +5,7 @@ import com.bookfriend.gateway.auth.mapper.UserMapper;
 import com.bookfriend.gateway.auth.model.UserRow;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
+import com.bookfriend.gateway.port.OpsScopeGuard;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -30,17 +31,24 @@ public class OpsUserService {
 
     private final UserMapper userMapper;
     private final CredentialRevocationService credentialRevocationService;
+    private final OpsScopeGuard opsScope;
     private final Clock clock;
 
-    public OpsUserService(UserMapper userMapper, CredentialRevocationService credentialRevocationService, Clock clock) {
+    public OpsUserService(
+            UserMapper userMapper,
+            CredentialRevocationService credentialRevocationService,
+            OpsScopeGuard opsScope,
+            Clock clock) {
         this.userMapper = userMapper;
         this.credentialRevocationService = credentialRevocationService;
+        this.opsScope = opsScope;
         this.clock = clock;
     }
 
     @Transactional(rollbackFor = Exception.class)
     @AuditLog(action = "USER_STATUS_UPDATE", targetType = "USER", targetId = "#p1")
     public UserStatusView updateStatus(long operatorId, long userId, @Valid @NotNull UpdateStatusRequest request) {
+        opsScope.requireAny("ADMIN");
         String status = request.status();
         if (!ACTIVE.equals(status) && !DISABLED.equals(status)) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "status 仅支持 ACTIVE 或 DISABLED");

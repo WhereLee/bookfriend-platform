@@ -6,6 +6,7 @@ import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.config.GatewayProperties;
 import com.bookfriend.gateway.metering.mapper.PricingRuleMapper;
 import com.bookfriend.gateway.metering.model.PricingRuleRow;
+import com.bookfriend.gateway.port.OpsScopeGuard;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -33,16 +34,19 @@ public class OpsPricingService {
     private final PricingRuleMapper pricingRuleMapper;
     private final PricingService pricingService;
     private final GatewayProperties properties;
+    private final OpsScopeGuard opsScope;
     private final Clock clock;
 
     public OpsPricingService(
             PricingRuleMapper pricingRuleMapper,
             PricingService pricingService,
             GatewayProperties properties,
+            OpsScopeGuard opsScope,
             Clock clock) {
         this.pricingRuleMapper = pricingRuleMapper;
         this.pricingService = pricingService;
         this.properties = properties;
+        this.opsScope = opsScope;
         this.clock = clock;
     }
 
@@ -60,6 +64,7 @@ public class OpsPricingService {
             targetId = "#result != null ? #result.id() : #p1.model()",
             before = "#p1")
     public RuleView create(long operatorId, @NotNull CreateRuleRequest request) {
+        opsScope.requireAny("ADMIN");
         long maxPrice = properties.getOps().getMaxPriceMicrosPerMillion();
         if (request.inputPriceMicrosPerMillion() < 0
                 || request.inputPriceMicrosPerMillion() > maxPrice

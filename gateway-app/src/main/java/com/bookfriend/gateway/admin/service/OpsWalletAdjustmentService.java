@@ -1,5 +1,7 @@
 package com.bookfriend.gateway.admin.service;
 
+import com.bookfriend.gateway.admin.mapper.OpsApprovalMapper;
+import com.bookfriend.gateway.admin.model.OpsApprovalRow;
 import com.bookfriend.gateway.aop.AuditLog;
 import com.bookfriend.gateway.aop.AuditWriter;
 import com.bookfriend.gateway.aop.Idempotent;
@@ -8,6 +10,7 @@ import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.time.BusinessCalendar;
 import com.bookfriend.gateway.common.trace.TraceContext;
 import com.bookfriend.gateway.config.GatewayProperties;
+import com.bookfriend.gateway.port.OpsScopeGuard;
 import com.bookfriend.gateway.port.UserLookup;
 import com.bookfriend.gateway.port.WalletEvidenceQuery;
 import com.bookfriend.gateway.reconciliation.service.ReconciliationService;
@@ -18,6 +21,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -41,6 +45,8 @@ public class OpsWalletAdjustmentService {
     private final WalletService walletService;
     private final ReconciliationService reconciliationService;
     private final AuditWriter auditWriter;
+    private final OpsScopeGuard opsScope;
+    private final OpsApprovalMapper approvalMapper;
     private final GatewayProperties properties;
     private final ObjectMapper objectMapper;
     private final BusinessCalendar calendar;
@@ -52,6 +58,8 @@ public class OpsWalletAdjustmentService {
             WalletService walletService,
             ReconciliationService reconciliationService,
             AuditWriter auditWriter,
+            OpsScopeGuard opsScope,
+            OpsApprovalMapper approvalMapper,
             GatewayProperties properties,
             ObjectMapper objectMapper,
             BusinessCalendar calendar,
@@ -61,6 +69,8 @@ public class OpsWalletAdjustmentService {
         this.walletService = walletService;
         this.reconciliationService = reconciliationService;
         this.auditWriter = auditWriter;
+        this.opsScope = opsScope;
+        this.approvalMapper = approvalMapper;
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.calendar = calendar;
@@ -71,6 +81,8 @@ public class OpsWalletAdjustmentService {
     @AuditLog(action = "WALLET_ADJUST", targetType = "USER", targetId = "#p2.userId()")
     @Transactional(rollbackFor = Exception.class)
     public AdjustResult adjust(long operatorId, String idempotencyKey, @NotNull AdjustRequest request) {
+        // D1: only FINANCE / ADMIN scopes may book manual wallet adjustments.
+        opsScope.requireAny("FINANCE", "ADMIN");
         if (idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > KEY_MAX) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "缺少或非法的 Idempotency-Key 请求头");
         }
@@ -113,6 +125,33 @@ public class OpsWalletAdjustmentService {
                 throw new ApiException(ErrorCode.RECON_ITEM_NOT_OPEN);
             }
         }
+        long approvalThreshold = properties.getOps().getApprovalThresholdMicros();
+        if (approvalThreshold > 0 && abs >= approvalThreshold) {
+            // D2 (OPS-5): four-eyes approval — a large adjustment is only requested here; a second
+            // operator with FINANCE/ADMIN scope must approve it before any money moves.
+            Instant now = clock.instant();
+            OpsApprovalRow approval = new OpsApprovalRow();
+            approval.setKind("WALLET_ADJUST");
+            approval.setRequesterId(operatorId);
+            approval.setUserId(request.userId());
+            approval.setBucket(bucket.name());
+            approval.setDeltaMicros(amount);
+            approval.setReason(reason);
+            approval.setReconciliationItemId(reconItemId);
+            approval.setStatus("PENDING");
+            approval.setCreatedAt(now);
+            approval.setExpiresAt(now.plus(Duration.ofHours(24)));
+            approvalMapper.insert(approval);
+            return new AdjustResult(
+                    null,
+                    request.userId(),
+                    bucket.name(),
+                    amount,
+                    reason,
+                    reconItemId,
+                    "PENDING_APPROVAL",
+                    approval.getId());
+        }
         // OPS-9: audit before = the wallet balance snapshot immediately before the adjustment.
         WalletEvidenceQuery.WalletSnapshot before = walletEvidenceQuery.find(request.userId());
         if (before != null) {
@@ -132,7 +171,48 @@ public class OpsWalletAdjustmentService {
                     "adjustment " + entryGroup + " amountMicros=" + amount + " reason=" + reason);
         }
         writeInTxAudit(operatorId, request.userId(), bucket.name(), amount, reason, entryGroup, reconItemId);
-        return new AdjustResult(entryGroup, request.userId(), bucket.name(), amount, reason, reconItemId);
+        return new AdjustResult(
+                entryGroup, request.userId(), bucket.name(), amount, reason, reconItemId, "APPLIED", null);
+    }
+
+    /**
+     * D2: executes an already-approved four-eyes request (called by {@code OpsApprovalService}
+     * inside its approving transaction, after the approval row is marked APPROVED).
+     */
+    /** Must run inside the approving transaction (OpsApprovalService#approve); no own tx boundary. */
+    public AdjustResult applyApproved(long approverId, OpsApprovalRow approval) {
+        opsScope.requireAny("FINANCE", "ADMIN");
+        long userId = approval.getUserId();
+        Bucket bucket = parseBucket(approval.getBucket());
+        long amount = approval.getDeltaMicros();
+        String reason = approval.getReason();
+        Long reconItemId = approval.getReconciliationItemId();
+        if (!userLookup.exists(userId)) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "用户不存在");
+        }
+        if (reconItemId != null && !reconciliationService.isItemOpen(reconItemId)) {
+            throw new ApiException(ErrorCode.RECON_ITEM_NOT_OPEN);
+        }
+        WalletEvidenceQuery.WalletSnapshot before = walletEvidenceQuery.find(userId);
+        if (before != null) {
+            Map<String, Object> snapshot = new LinkedHashMap<>();
+            snapshot.put("subBalanceMicros", before.subBalanceMicros());
+            snapshot.put("subHeldMicros", before.subHeldMicros());
+            snapshot.put("packBalanceMicros", before.packBalanceMicros());
+            snapshot.put("packHeldMicros", before.packHeldMicros());
+            com.bookfriend.gateway.aop.AuditBeforeContext.set(snapshot);
+        }
+        String entryGroup = walletService.adjust(userId, bucket, amount, reason, approverId);
+        if (reconItemId != null) {
+            reconciliationService.markResolvedInTx(
+                    reconItemId,
+                    ReconciliationService.STATUS_RESOLVED,
+                    approverId,
+                    "adjustment " + entryGroup + " amountMicros=" + amount + " reason=" + reason);
+        }
+        writeInTxAudit(approverId, userId, bucket.name(), amount, reason, entryGroup, reconItemId);
+        return new AdjustResult(
+                entryGroup, userId, bucket.name(), amount, reason, reconItemId, "APPROVED", approval.getId());
     }
 
     private void writeInTxAudit(
@@ -191,5 +271,7 @@ public class OpsWalletAdjustmentService {
             String bucket,
             long amountMicros,
             String reason,
-            Long reconciliationItemId) {}
+            Long reconciliationItemId,
+            String approvalStatus,
+            Long approvalId) {}
 }

@@ -1,5 +1,6 @@
 package com.bookfriend.gateway.admin.web;
 
+import com.bookfriend.gateway.admin.service.OpsApprovalService;
 import com.bookfriend.gateway.admin.service.OpsQueryService;
 import com.bookfriend.gateway.admin.service.OpsWalletAdjustmentService;
 import com.bookfriend.gateway.billing.service.SubscriptionRenewalService;
@@ -37,16 +38,19 @@ public class OpsFinanceController {
     private final OpsRefundService opsRefundService;
     private final OpsQueryService queryService;
     private final SubscriptionRenewalService renewalService;
+    private final OpsApprovalService approvalService;
 
     public OpsFinanceController(
             OpsWalletAdjustmentService adjustmentService,
             OpsRefundService opsRefundService,
             OpsQueryService queryService,
-            SubscriptionRenewalService renewalService) {
+            SubscriptionRenewalService renewalService,
+            OpsApprovalService approvalService) {
         this.adjustmentService = adjustmentService;
         this.opsRefundService = opsRefundService;
         this.queryService = queryService;
         this.renewalService = renewalService;
+        this.approvalService = approvalService;
     }
 
     @PostMapping("/wallet-adjustments")
@@ -60,6 +64,29 @@ public class OpsFinanceController {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "缺少 Idempotency-Key 请求头");
         }
         return adjustmentService.adjust(principal.userId(), idempotencyKey.trim(), request);
+    }
+
+    @GetMapping("/approvals")
+    @Operation(summary = "查询大额调账复核申请（keyset 分页，可按状态过滤）")
+    public OpsApprovalService.Page<OpsApprovalService.ApprovalView> approvals(
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Long beforeId,
+            @RequestParam(required = false) Integer limit) {
+        return approvalService.list(status, beforeId, limit);
+    }
+
+    @PostMapping("/approvals/{approvalId}/approve")
+    @Operation(summary = "复核通过大额调账（四眼原则：不能复核自己提交的申请）")
+    public OpsWalletAdjustmentService.AdjustResult approve(
+            @AuthenticationPrincipal AuthPrincipal principal, @PathVariable long approvalId) {
+        return approvalService.approve(principal.userId(), approvalId);
+    }
+
+    @PostMapping("/approvals/{approvalId}/reject")
+    @Operation(summary = "复核驳回大额调账（四眼原则：不能复核自己提交的申请）")
+    public OpsApprovalService.ApprovalView reject(
+            @AuthenticationPrincipal AuthPrincipal principal, @PathVariable long approvalId) {
+        return approvalService.reject(principal.userId(), approvalId);
     }
 
     @PostMapping("/subscriptions/{userId}/renew-now")

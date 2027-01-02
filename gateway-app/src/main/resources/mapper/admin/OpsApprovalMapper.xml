@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.bookfriend.gateway.admin.mapper.OpsApprovalMapper">
+
+  <sql id="cols">
+    id, kind, requester_id, approver_id, user_id, bucket, delta_micros, reason,
+    reconciliation_item_id, status, created_at, decided_at, expires_at
+  </sql>
+
+  <insert id="insert" parameterType="com.bookfriend.gateway.admin.model.OpsApprovalRow"
+          useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO ops_approvals (kind, requester_id, user_id, bucket, delta_micros, reason,
+                               reconciliation_item_id, status, created_at, expires_at)
+    VALUES (#{kind}, #{requesterId}, #{userId}, #{bucket}, #{deltaMicros}, #{reason},
+            #{reconciliationItemId}, #{status}, #{createdAt}, #{expiresAt})
+  </insert>
+
+  <select id="selectById" resultType="com.bookfriend.gateway.admin.model.OpsApprovalRow">
+    SELECT <include refid="cols"/> FROM ops_approvals WHERE id = #{id}
+  </select>
+
+  <select id="selectByIdForUpdate" resultType="com.bookfriend.gateway.admin.model.OpsApprovalRow">
+    SELECT <include refid="cols"/> FROM ops_approvals WHERE id = #{id} FOR UPDATE
+  </select>
+
+  <update id="markApproved">
+    UPDATE ops_approvals
+    SET status = 'APPROVED', approver_id = #{approverId}, decided_at = #{now}
+    WHERE id = #{id} AND status = 'PENDING'
+  </update>
+
+  <update id="markRejected">
+    UPDATE ops_approvals
+    SET status = 'REJECTED', approver_id = #{approverId}, decided_at = #{now}
+    WHERE id = #{id} AND status = 'PENDING'
+  </update>
+
+  <select id="list" resultType="com.bookfriend.gateway.admin.model.OpsApprovalRow">
+    SELECT <include refid="cols"/>
+    FROM ops_approvals
+    <where>
+      <if test="status != null">AND status = #{status}</if>
+      <if test="beforeId != null">AND id &lt; #{beforeId}</if>
+    </where>
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+</mapper>

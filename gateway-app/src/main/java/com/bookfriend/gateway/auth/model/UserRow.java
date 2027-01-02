@@ -10,6 +10,7 @@ public class UserRow {
     private String passwordHash;
     private int tokenVersion;
     private String role;
+    private String opsScope;
     private String status;
     private boolean mustChangePassword;
     private Instant pwdExpiresAt;
@@ -94,5 +95,13 @@ public class UserRow {
 
     public void setPwdExpiresAt(Instant pwdExpiresAt) {
         this.pwdExpiresAt = pwdExpiresAt;
+    }
+
+    public String getOpsScope() {
+        return opsScope;
+    }
+
+    public void setOpsScope(String opsScope) {
+        this.opsScope = opsScope;
     }
 }

@@ -21,6 +21,7 @@ import com.bookfriend.gateway.payment.config.PaymentProperties;
 import com.bookfriend.gateway.payment.mapper.PaymentOrderMapper;
 import com.bookfriend.gateway.payment.model.PaymentOrderRow;
 import com.bookfriend.gateway.payment.service.PaymentFulfillmentService;
+import com.bookfriend.gateway.port.OpsScopeGuard;
 import com.bookfriend.gateway.wallet.model.Bucket;
 import com.bookfriend.gateway.wallet.service.WalletService;
 import java.time.Clock;
@@ -67,6 +68,7 @@ public class SubscriptionRenewalService {
     private final PaymentProperties paymentProperties;
     private final GatewayProperties gatewayProperties;
     private final GatewayMetrics metrics;
+    private final OpsScopeGuard opsScope;
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
 
@@ -82,6 +84,7 @@ public class SubscriptionRenewalService {
             PaymentProperties paymentProperties,
             GatewayProperties gatewayProperties,
             GatewayMetrics metrics,
+            OpsScopeGuard opsScope,
             Clock clock,
             PlatformTransactionManager transactionManager) {
         this.subscriptionMapper = subscriptionMapper;
@@ -95,6 +98,7 @@ public class SubscriptionRenewalService {
         this.paymentProperties = paymentProperties;
         this.gatewayProperties = gatewayProperties;
         this.metrics = metrics;
+        this.opsScope = opsScope;
         this.clock = clock;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.transactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -264,6 +268,7 @@ public class SubscriptionRenewalService {
     }
 
     private String doRenewNowByOps(long operatorId, long userId) {
+        opsScope.requireAny("FINANCE", "ADMIN");
         Instant now = clock.instant();
         OpsDebit opsDebit = transactionTemplate.execute(status -> {
             SubscriptionRow subscription = subscriptionMapper.selectActiveByUserIdForUpdate(userId);

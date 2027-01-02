@@ -8,6 +8,7 @@ import com.bookfriend.gateway.config.GatewayProperties;
 import com.bookfriend.gateway.gateway.service.ChannelCatalog;
 import com.bookfriend.gateway.gateway.upstream.mapper.UpstreamChannelMapper;
 import com.bookfriend.gateway.gateway.upstream.model.UpstreamChannelRow;
+import com.bookfriend.gateway.port.OpsScopeGuard;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -52,6 +53,7 @@ public class OpsChannelService {
     private final GatewayProperties properties;
     private final ChannelGuard channelGuard;
     private final ChannelCatalog channelCatalog;
+    private final OpsScopeGuard opsScope;
     private final Clock clock;
 
     public OpsChannelService(
@@ -61,6 +63,7 @@ public class OpsChannelService {
             GatewayProperties properties,
             ChannelGuard channelGuard,
             ChannelCatalog channelCatalog,
+            OpsScopeGuard opsScope,
             Clock clock) {
         this.channelMapper = channelMapper;
         this.keyring = keyring;
@@ -68,6 +71,7 @@ public class OpsChannelService {
         this.properties = properties;
         this.channelGuard = channelGuard;
         this.channelCatalog = channelCatalog;
+        this.opsScope = opsScope;
         this.clock = clock;
     }
 
@@ -116,6 +120,7 @@ public class OpsChannelService {
             targetId = "#result != null ? #result.id() : #p1.provider()",
             before = "#p1")
     public ChannelView create(long operatorId, @Valid CreateChannelRequest request) {
+        opsScope.requireAny("ADMIN");
         String provider = requireProvider(request.provider());
         String baseUrl = validateBaseUrl(request.baseUrl());
         String apiKey = requireApiKey(request.apiKey());
@@ -156,6 +161,7 @@ public class OpsChannelService {
     @Transactional(rollbackFor = Exception.class)
     @AuditLog(action = "CHANNEL_UPDATE", targetType = "UPSTREAM_CHANNEL", targetId = "#p1")
     public ChannelView update(long operatorId, long channelId, @Valid UpdateChannelRequest request) {
+        opsScope.requireAny("ADMIN");
         if (request.isEmpty()) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "至少需要提供一个可修改字段");
         }

@@ -7,6 +7,7 @@ import com.bookfriend.gateway.auth.model.UserRow;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.id.Tokens;
+import com.bookfriend.gateway.port.OpsScopeGuard;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -28,22 +29,26 @@ public class OpsAccountService {
     private final UserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
     private final CredentialRevocationService credentialRevocationService;
+    private final OpsScopeGuard opsScope;
     private final Clock clock;
 
     public OpsAccountService(
             UserMapper userMapper,
             PasswordEncoder passwordEncoder,
             CredentialRevocationService credentialRevocationService,
+            OpsScopeGuard opsScope,
             Clock clock) {
         this.userMapper = userMapper;
         this.passwordEncoder = passwordEncoder;
         this.credentialRevocationService = credentialRevocationService;
+        this.opsScope = opsScope;
         this.clock = clock;
     }
 
     @AuditLog(action = "PASSWORD_RESET_BY_OPS", targetType = "USER", targetId = "#p1")
     @Transactional(rollbackFor = Exception.class)
     public ResetResult resetPassword(long operatorId, long userId, String rawReason) {
+        opsScope.requireAny("ADMIN");
         String reason = rawReason == null ? "" : rawReason.trim();
         if (reason.isEmpty() || reason.length() > 120) {
             // OPS-6: the operator must record why a password was reset (audited with the action).
