@@ -1,9 +1,6 @@
 package com.bookfriend.gateway.payment.service;
 
 import com.bookfriend.gateway.aop.Idempotent;
-import com.bookfriend.gateway.billing.mapper.CreditGrantMapper;
-import com.bookfriend.gateway.billing.model.CreditGrantRow;
-import com.bookfriend.gateway.billing.service.SubscriptionService;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.id.Tokens;
@@ -15,8 +12,10 @@ import com.bookfriend.gateway.payment.mapper.PaymentOrderMapper;
 import com.bookfriend.gateway.payment.mapper.RefundOrderMapper;
 import com.bookfriend.gateway.payment.model.PaymentOrderRow;
 import com.bookfriend.gateway.payment.model.RefundOrderRow;
-import com.bookfriend.gateway.wallet.mapper.WalletMapper;
-import com.bookfriend.gateway.wallet.model.WalletRow;
+import com.bookfriend.gateway.port.CreditGrantPort;
+import com.bookfriend.gateway.port.SubscriptionFulfillmentPort;
+import com.bookfriend.gateway.port.WalletEvidenceQuery;
+import com.bookfriend.gateway.port.WalletRefundPort;
 import java.time.Clock;
 import java.time.Instant;
 import net.logstash.logback.argument.StructuredArguments;
@@ -42,10 +41,10 @@ public class RefundService {
 
     private final RefundOrderMapper refundOrderMapper;
     private final PaymentOrderMapper orderMapper;
-    private final CreditGrantMapper creditGrantMapper;
-    private final WalletMapper walletMapper;
+    private final CreditGrantPort creditGrantPort;
+    private final WalletRefundPort walletRefundPort;
     private final PaymentChannelRegistry channelRegistry;
-    private final SubscriptionService subscriptionService;
+    private final SubscriptionFulfillmentPort subscriptionFulfillment;
     private final PaymentFulfillmentService fulfillmentService;
     private final GatewayMetrics metrics;
     private final Clock clock;
@@ -54,20 +53,20 @@ public class RefundService {
     public RefundService(
             RefundOrderMapper refundOrderMapper,
             PaymentOrderMapper orderMapper,
-            CreditGrantMapper creditGrantMapper,
-            WalletMapper walletMapper,
+            CreditGrantPort creditGrantPort,
+            WalletRefundPort walletRefundPort,
             PaymentChannelRegistry channelRegistry,
-            SubscriptionService subscriptionService,
+            SubscriptionFulfillmentPort subscriptionFulfillment,
             PaymentFulfillmentService fulfillmentService,
             GatewayMetrics metrics,
             Clock clock,
             PlatformTransactionManager transactionManager) {
         this.refundOrderMapper = refundOrderMapper;
         this.orderMapper = orderMapper;
-        this.creditGrantMapper = creditGrantMapper;
-        this.walletMapper = walletMapper;
+        this.creditGrantPort = creditGrantPort;
+        this.walletRefundPort = walletRefundPort;
         this.channelRegistry = channelRegistry;
-        this.subscriptionService = subscriptionService;
+        this.subscriptionFulfillment = subscriptionFulfillment;
         this.fulfillmentService = fulfillmentService;
         this.metrics = metrics;
         this.clock = clock;
@@ -202,18 +201,18 @@ public class RefundService {
         }
         // A previous SUCCESS refund is already counted in remainingFen (partial refunds); only the
         // full-refund case is blocked above by remainingFen <= 0.
-        CreditGrantRow grant = creditGrantMapper.selectByIdempotencyKeyForUpdate("pay:" + orderNo);
-        if (grant == null || grant.getRefundedAt() != null) {
+        CreditGrantPort.GrantSnapshot grant = creditGrantPort.findGrantForPaymentForUpdate(orderNo);
+        if (grant == null || grant.refundedAt() != null) {
             throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED);
         }
-        if (grant.getRemainingMicros() != grant.getAmountMicros()) {
+        if (grant.remainingMicros() != grant.amountMicros()) {
             throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED_CREDITS_USED);
         }
-        boolean subscriptionGrant = "SUBSCRIPTION".equals(grant.getBucket());
-        if (subscriptionGrant && !subscriptionService.isCurrentPeriodOrder(order.getUserId(), order.getPaidAt())) {
+        boolean subscriptionGrant = "SUBSCRIPTION".equals(grant.bucket());
+        if (subscriptionGrant && !subscriptionFulfillment.isCurrentPeriodOrder(order.getUserId(), order.getPaidAt())) {
             throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED, "仅支持退款由当前生效订阅周期对应的订单");
         }
-        WalletRow wallet = walletMapper.selectForUpdate(order.getUserId());
+        WalletEvidenceQuery.WalletSnapshot wallet = walletRefundPort.lockForUpdate(order.getUserId());
         if (wallet == null) {
             throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED_CREDITS_USED);
         }
@@ -221,12 +220,10 @@ public class RefundService {
         // proportional share), not the whole grant, so consecutive partial refunds work.
         long expectedClawback = expectedClawback(order, alreadyRefunded, amountFen);
         if (subscriptionGrant) {
-            if (wallet.getSubHeldMicros().isPositive()
-                    || wallet.getSubBalanceMicros().amount() < expectedClawback) {
+            if (wallet.subHeldMicros() > 0 || wallet.subBalanceMicros() < expectedClawback) {
                 throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED_CREDITS_USED);
             }
-        } else if (wallet.getPackHeldMicros().isPositive()
-                || wallet.getPackBalanceMicros().amount() < expectedClawback) {
+        } else if (wallet.packHeldMicros() > 0 || wallet.packBalanceMicros() < expectedClawback) {
             throw new ApiException(ErrorCode.REFUND_NOT_ALLOWED_CREDITS_USED);
         }
         // sumActiveByOrder counts APPLYING + SUCCESS; SUCCESS refunds are already deducted from

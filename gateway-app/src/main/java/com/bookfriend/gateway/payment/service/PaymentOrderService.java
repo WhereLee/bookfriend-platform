@@ -1,11 +1,6 @@
 package com.bookfriend.gateway.payment.service;
 
 import com.bookfriend.gateway.aop.Idempotent;
-import com.bookfriend.gateway.billing.mapper.CreditPackMapper;
-import com.bookfriend.gateway.billing.mapper.PlanMapper;
-import com.bookfriend.gateway.billing.mapper.SubscriptionMapper;
-import com.bookfriend.gateway.billing.model.CreditPackRow;
-import com.bookfriend.gateway.billing.model.PlanRow;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.id.Tokens;
@@ -17,6 +12,7 @@ import com.bookfriend.gateway.payment.channel.VirtualPayChannel;
 import com.bookfriend.gateway.payment.config.PaymentProperties;
 import com.bookfriend.gateway.payment.mapper.PaymentOrderMapper;
 import com.bookfriend.gateway.payment.model.PaymentOrderRow;
+import com.bookfriend.gateway.port.BillingCatalogQuery;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -37,9 +33,7 @@ public class PaymentOrderService {
     private static final int LIST_LIMIT = 50;
 
     private final PaymentOrderMapper orderMapper;
-    private final PlanMapper planMapper;
-    private final CreditPackMapper creditPackMapper;
-    private final SubscriptionMapper subscriptionMapper;
+    private final BillingCatalogQuery catalog;
     private final PaymentChannelRegistry channelRegistry;
     private final PaymentProperties properties;
     private final GatewayMetrics metrics;
@@ -47,17 +41,13 @@ public class PaymentOrderService {
 
     public PaymentOrderService(
             PaymentOrderMapper orderMapper,
-            PlanMapper planMapper,
-            CreditPackMapper creditPackMapper,
-            SubscriptionMapper subscriptionMapper,
+            BillingCatalogQuery catalog,
             PaymentChannelRegistry channelRegistry,
             PaymentProperties properties,
             GatewayMetrics metrics,
             Clock clock) {
         this.orderMapper = orderMapper;
-        this.planMapper = planMapper;
-        this.creditPackMapper = creditPackMapper;
-        this.subscriptionMapper = subscriptionMapper;
+        this.catalog = catalog;
         this.channelRegistry = channelRegistry;
         this.properties = properties;
         this.metrics = metrics;
@@ -66,18 +56,14 @@ public class PaymentOrderService {
 
     public List<ProductView> listProducts() {
         List<ProductView> products = new ArrayList<>();
-        for (PlanRow plan : planMapper.selectActiveAll()) {
+        for (BillingCatalogQuery.Product product : catalog.listActiveProducts()) {
             products.add(new ProductView(
-                    TYPE_PLAN,
-                    plan.getCode(),
-                    plan.getName(),
-                    plan.getPriceCents(),
-                    plan.getIncludedMicros(),
-                    plan.getPeriodDays()));
-        }
-        for (CreditPackRow pack : creditPackMapper.selectActiveAll()) {
-            products.add(new ProductView(
-                    TYPE_PACK, pack.getCode(), pack.getName(), pack.getPriceCents(), pack.getIncludedMicros(), null));
+                    product.productType(),
+                    product.code(),
+                    product.name(),
+                    product.priceCents(),
+                    product.includedMicros(),
+                    product.periodDays()));
         }
         return products;
     }
@@ -96,8 +82,7 @@ public class PaymentOrderService {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Idempotency-Key 过长");
         }
         ResolvedProduct product = resolveProduct(productCode);
-        if (TYPE_PLAN.equals(product.productType())
-                && subscriptionMapper.selectActiveByUserId(userId, clock.instant()) != null) {
+        if (TYPE_PLAN.equals(product.productType()) && catalog.hasActiveSubscription(userId)) {
             throw new ApiException(ErrorCode.CONFLICT, "已有生效中的订阅套餐");
         }
         Instant now = clock.instant();
@@ -188,15 +173,13 @@ public class PaymentOrderService {
         if (productCode == null || productCode.isBlank()) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "productCode 不能为空");
         }
-        PlanRow plan = planMapper.selectByCode(productCode);
-        if (plan != null && "ACTIVE".equals(plan.getStatus())) {
-            return new ResolvedProduct(
-                    TYPE_PLAN, plan.getCode(), plan.getName(), plan.getPriceCents(), plan.getIncludedMicros());
+        BillingCatalogQuery.Product plan = catalog.findActivePlan(productCode);
+        if (plan != null) {
+            return new ResolvedProduct(TYPE_PLAN, plan.code(), plan.name(), plan.priceCents(), plan.includedMicros());
         }
-        CreditPackRow pack = creditPackMapper.selectByCode(productCode);
-        if (pack != null && "ACTIVE".equals(pack.getStatus())) {
-            return new ResolvedProduct(
-                    TYPE_PACK, pack.getCode(), pack.getName(), pack.getPriceCents(), pack.getIncludedMicros());
+        BillingCatalogQuery.Product pack = catalog.findActivePack(productCode);
+        if (pack != null) {
+            return new ResolvedProduct(TYPE_PACK, pack.code(), pack.name(), pack.priceCents(), pack.includedMicros());
         }
         throw new ApiException(ErrorCode.PAYMENT_PRODUCT_NOT_FOUND);
     }

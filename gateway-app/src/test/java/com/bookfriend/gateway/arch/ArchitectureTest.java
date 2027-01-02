@@ -411,6 +411,32 @@ class ArchitectureTest {
     }
 
     @Test
+    void billingNeverDependsOnPaymentInternals() {
+        noClasses()
+                .that()
+                .resideInAPackage("com.bookfriend.gateway.billing..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAPackage("com.bookfriend.gateway.payment..")
+                .because("billing reaches the payment channel/orders only through ..port..")
+                .allowEmptyShould(true)
+                .check(productionClasses);
+    }
+
+    @Test
+    void paymentNeverDependsOnBillingOrWalletInternals() {
+        noClasses()
+                .that()
+                .resideInAPackage("com.bookfriend.gateway.payment..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage("com.bookfriend.gateway.billing..", "com.bookfriend.gateway.wallet..")
+                .because("payment reads the catalog/grants and posts wallet refunds only through ..port..")
+                .allowEmptyShould(true)
+                .check(productionClasses);
+    }
+
+    @Test
     void opsControllersMustDeclarePreAuthorize() {
         com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes()
                 .that()

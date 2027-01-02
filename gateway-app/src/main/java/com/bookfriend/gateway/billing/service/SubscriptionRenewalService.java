@@ -13,15 +13,11 @@ import com.bookfriend.gateway.common.metrics.GatewayMetrics;
 import com.bookfriend.gateway.common.money.Micros;
 import com.bookfriend.gateway.config.GatewayProperties;
 import com.bookfriend.gateway.notify.service.NotificationService;
-import com.bookfriend.gateway.payment.channel.PaymentChannel;
-import com.bookfriend.gateway.payment.channel.PaymentChannelException;
-import com.bookfriend.gateway.payment.channel.PaymentChannelRegistry;
-import com.bookfriend.gateway.payment.channel.VirtualPayChannel;
-import com.bookfriend.gateway.payment.config.PaymentProperties;
-import com.bookfriend.gateway.payment.mapper.PaymentOrderMapper;
-import com.bookfriend.gateway.payment.model.PaymentOrderRow;
-import com.bookfriend.gateway.payment.service.PaymentFulfillmentService;
 import com.bookfriend.gateway.port.OpsScopeGuard;
+import com.bookfriend.gateway.port.PaymentChannelFailure;
+import com.bookfriend.gateway.port.PaymentFulfillmentPort;
+import com.bookfriend.gateway.port.PaymentGateway;
+import com.bookfriend.gateway.port.PaymentOrderPort;
 import com.bookfriend.gateway.wallet.model.Bucket;
 import com.bookfriend.gateway.wallet.service.WalletService;
 import java.time.Clock;
@@ -59,13 +55,12 @@ public class SubscriptionRenewalService {
 
     private final SubscriptionMapper subscriptionMapper;
     private final PlanMapper planMapper;
-    private final PaymentOrderMapper orderMapper;
+    private final PaymentOrderPort paymentOrderPort;
     private final SubscriptionService subscriptionService;
-    private final PaymentChannelRegistry channelRegistry;
-    private final PaymentFulfillmentService fulfillmentService;
+    private final PaymentGateway paymentGateway;
+    private final PaymentFulfillmentPort fulfillmentPort;
     private final WalletService walletService;
     private final NotificationService notificationService;
-    private final PaymentProperties paymentProperties;
     private final GatewayProperties gatewayProperties;
     private final GatewayMetrics metrics;
     private final OpsScopeGuard opsScope;
@@ -75,13 +70,12 @@ public class SubscriptionRenewalService {
     public SubscriptionRenewalService(
             SubscriptionMapper subscriptionMapper,
             PlanMapper planMapper,
-            PaymentOrderMapper orderMapper,
+            PaymentOrderPort paymentOrderPort,
             SubscriptionService subscriptionService,
-            PaymentChannelRegistry channelRegistry,
-            PaymentFulfillmentService fulfillmentService,
+            PaymentGateway paymentGateway,
+            PaymentFulfillmentPort fulfillmentPort,
             WalletService walletService,
             NotificationService notificationService,
-            PaymentProperties paymentProperties,
             GatewayProperties gatewayProperties,
             GatewayMetrics metrics,
             OpsScopeGuard opsScope,
@@ -89,13 +83,12 @@ public class SubscriptionRenewalService {
             PlatformTransactionManager transactionManager) {
         this.subscriptionMapper = subscriptionMapper;
         this.planMapper = planMapper;
-        this.orderMapper = orderMapper;
+        this.paymentOrderPort = paymentOrderPort;
         this.subscriptionService = subscriptionService;
-        this.channelRegistry = channelRegistry;
-        this.fulfillmentService = fulfillmentService;
+        this.paymentGateway = paymentGateway;
+        this.fulfillmentPort = fulfillmentPort;
         this.walletService = walletService;
         this.notificationService = notificationService;
-        this.paymentProperties = paymentProperties;
         this.gatewayProperties = gatewayProperties;
         this.metrics = metrics;
         this.opsScope = opsScope;
@@ -153,7 +146,7 @@ public class SubscriptionRenewalService {
                 }
             }
             try {
-                channelRegistry.current().cancelAgreement(sub.getAutoDebitAgreementNo());
+                paymentGateway.cancelAgreement(sub.getAutoDebitAgreementNo());
                 subscriptionMapper.markAgreementCancelled(sub.getId(), now);
                 released++;
                 metrics.subscriptionAgreementRelease("RELEASED");
@@ -164,7 +157,7 @@ public class SubscriptionRenewalService {
                         StructuredArguments.kv("subscriptionId", sub.getId()),
                         StructuredArguments.kv("userId", sub.getUserId()),
                         StructuredArguments.kv("attempts", sub.getAgreementCancelAttempts() + 1));
-            } catch (PaymentChannelException e) {
+            } catch (PaymentChannelFailure e) {
                 subscriptionMapper.markAgreementCancelAttempt(sub.getId(), now);
                 int attempts = sub.getAgreementCancelAttempts() + 1;
                 if (attempts >= RELEASE_ALERT_AFTER_ATTEMPTS) {
@@ -288,32 +281,27 @@ public class SubscriptionRenewalService {
             // create two RENEWAL orders for the same period.
             String keyHash = Tokens.sha256Hex("renew:" + subscription.getId() + ":"
                     + subscription.getPeriodEnd().getEpochSecond());
-            PaymentOrderRow order = orderMapper.selectLatestByIdempotencyKey(userId, keyHash);
+            PaymentOrderPort.OrderView order = paymentOrderPort.findLatestByIdempotencyKey(userId, keyHash);
             if (order == null) {
                 order = insertRenewalOrder(subscription, plan, keyHash, now);
             }
-            if (PAID_FAMILY.contains(order.getStatus())) {
+            if (PAID_FAMILY.contains(order.status())) {
                 subscriptionService.renewByPaidOrder(
-                        userId,
-                        plan.getCode(),
-                        order.getIncludedMicros(),
-                        order.getOrderNo(),
-                        order.getId(),
-                        order.getCreatedAt());
+                        userId, plan.getCode(), order.includedMicros(), order.orderNo(), order.id(), order.createdAt());
                 return null;
             }
-            return new OpsDebit(order.getOrderNo(), order.getAmountFen(), plan.getName(), agreementNo);
+            return new OpsDebit(order.orderNo(), order.amountFen(), plan.getName(), agreementNo);
         });
         if (opsDebit == null) {
             return "ALREADY_RENEWED";
         }
-        PaymentChannel.DebitResult result =
+        PaymentGateway.Debit result =
                 debit(opsDebit.orderNo(), opsDebit.agreementNo(), opsDebit.amountFen(), opsDebit.planName());
         if (!"PAID".equalsIgnoreCase(result.status())) {
             throw new ApiException(ErrorCode.PAYMENT_CHANNEL_ERROR, "代扣未成功，渠道状态 " + result.status());
         }
-        orderMapper.markPaying(opsDebit.orderNo(), result.channelTradeNo(), null, clock.instant());
-        boolean renewed = fulfillmentService.onTradePaidFromQuery(
+        paymentOrderPort.markPaying(opsDebit.orderNo(), result.channelTradeNo(), null, clock.instant());
+        boolean renewed = fulfillmentPort.onTradePaidFromQuery(
                 opsDebit.orderNo(), result.channelTradeNo(), opsDebit.amountFen(), null, "OPS_RENEW", null);
         if (renewed) {
             metrics.subscriptionRenewal("OPS_RENEWED");
@@ -329,10 +317,10 @@ public class SubscriptionRenewalService {
     }
 
     private boolean attemptAutoDebit(Decision decision) {
-        PaymentChannel.DebitResult result;
+        PaymentGateway.Debit result;
         try {
             result = debit(decision.orderNo(), decision.agreementNo(), decision.amountFen(), decision.planName());
-        } catch (PaymentChannelException e) {
+        } catch (PaymentChannelFailure e) {
             recordFailure(decision, e.code());
             return false;
         } catch (ApiException e) {
@@ -346,8 +334,8 @@ public class SubscriptionRenewalService {
         // Persist the channel's success before fulfilment: if fulfilment is interrupted the order is
         // PAYING (channel trade known), so the payment repair job settles it by query. Leaving it
         // CREATED would rely on a second debit attempt, which a cancelled agreement would reject.
-        orderMapper.markPaying(decision.orderNo(), result.channelTradeNo(), null, clock.instant());
-        boolean renewed = fulfillmentService.onTradePaidFromQuery(
+        paymentOrderPort.markPaying(decision.orderNo(), result.channelTradeNo(), null, clock.instant());
+        boolean renewed = fulfillmentPort.onTradePaidFromQuery(
                 decision.orderNo(), result.channelTradeNo(), decision.amountFen(), null, "AUTO_DEBIT", null);
         if (renewed) {
             metrics.subscriptionRenewal("RENEWED");
@@ -363,14 +351,8 @@ public class SubscriptionRenewalService {
         return renewed;
     }
 
-    private PaymentChannel.DebitResult debit(String orderNo, String agreementNo, long amountFen, String planName) {
-        PaymentChannel channel = channelRegistry.current();
-        return channel.autoDebit(new PaymentChannel.DebitCommand(
-                orderNo,
-                agreementNo,
-                amountFen,
-                "BookFriend " + planName + " 续费",
-                paymentProperties.getPublicBaseUrl() + VirtualPayChannel.WEBHOOK_PATH));
+    private PaymentGateway.Debit debit(String orderNo, String agreementNo, long amountFen, String planName) {
+        return paymentGateway.autoDebit(orderNo, agreementNo, amountFen, "BookFriend " + planName + " 续费");
     }
 
     /** Decides and applies state transitions for one due subscription inside the caller transaction. */
@@ -424,18 +406,18 @@ public class SubscriptionRenewalService {
         }
         String keyHash = Tokens.sha256Hex(
                 "renew:" + subscriptionId + ":" + sub.getPeriodEnd().getEpochSecond());
-        PaymentOrderRow order = orderMapper.selectLatestByIdempotencyKey(sub.getUserId(), keyHash);
+        PaymentOrderPort.OrderView order = paymentOrderPort.findLatestByIdempotencyKey(sub.getUserId(), keyHash);
         if (order == null) {
             order = insertRenewalOrder(sub, plan, keyHash, now);
         }
-        if (PAID_FAMILY.contains(order.getStatus())) {
+        if (PAID_FAMILY.contains(order.status())) {
             boolean renewed = subscriptionService.renewByPaidOrder(
                     sub.getUserId(),
                     plan.getCode(),
-                    order.getIncludedMicros(),
-                    order.getOrderNo(),
-                    order.getId(),
-                    order.getCreatedAt());
+                    order.includedMicros(),
+                    order.orderNo(),
+                    order.id(),
+                    order.createdAt());
             return new Decision(renewed ? Action.RENEWED : Action.SKIP, sub);
         }
         return new Decision(
@@ -443,30 +425,24 @@ public class SubscriptionRenewalService {
                 sub,
                 plan.getCode(),
                 plan.getName(),
-                order.getAmountFen(),
+                order.amountFen(),
                 sub.getAutoDebitAgreementNo(),
-                order.getOrderNo(),
+                order.orderNo(),
                 graceUntil);
     }
 
-    private PaymentOrderRow insertRenewalOrder(
+    private PaymentOrderPort.OrderView insertRenewalOrder(
             SubscriptionRow subscription, PlanRow plan, String keyHash, Instant now) {
-        PaymentOrderRow order = new PaymentOrderRow();
-        order.setOrderNo("bfpay_" + Tokens.randomHex(13));
-        order.setUserId(subscription.getUserId());
-        order.setProductType("PLAN");
-        order.setPurpose("RENEWAL");
-        order.setProductCode(plan.getCode());
-        order.setAmountFen(plan.getPriceCents());
-        order.setIncludedMicros(plan.getIncludedMicros());
-        order.setStatus("CREATED");
-        order.setChannel(paymentProperties.getChannel());
-        order.setExpireAt(now.plus(renewal().getGraceHours(), ChronoUnit.HOURS));
-        order.setIdempotencyKey(keyHash);
-        order.setCreatedAt(now);
-        order.setUpdatedAt(now);
-        orderMapper.insert(order);
-        return order;
+        return paymentOrderPort.createOrder(new PaymentOrderPort.NewOrder(
+                subscription.getUserId(),
+                "PLAN",
+                "RENEWAL",
+                plan.getCode(),
+                plan.getPriceCents(),
+                plan.getIncludedMicros(),
+                keyHash,
+                now.plus(renewal().getGraceHours(), ChronoUnit.HOURS),
+                now));
     }
 
     private void recordFailure(Decision decision, String reason) {
@@ -530,7 +506,7 @@ public class SubscriptionRenewalService {
             if (subscriptionMapper.expire(subscriptionId, now) != 1) {
                 return false;
             }
-            orderMapper.closeOpenRenewals(sub.getUserId(), now);
+            paymentOrderPort.closeOpenRenewals(sub.getUserId(), now);
             Micros expired = walletService.expireBucketRemainder(sub.getUserId(), Bucket.SUBSCRIPTION);
             PlanRow plan = planMapper.selectById(sub.getPlanId());
             String planName = plan == null ? "套餐" : plan.getName();

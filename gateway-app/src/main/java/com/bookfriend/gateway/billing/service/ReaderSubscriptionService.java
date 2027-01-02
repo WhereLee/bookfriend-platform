@@ -7,14 +7,10 @@ import com.bookfriend.gateway.billing.model.SubscriptionRow;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.id.Tokens;
-import com.bookfriend.gateway.payment.channel.PaymentChannel;
-import com.bookfriend.gateway.payment.channel.PaymentChannelException;
-import com.bookfriend.gateway.payment.channel.PaymentChannelRegistry;
-import com.bookfriend.gateway.payment.channel.VirtualPayChannel;
-import com.bookfriend.gateway.payment.config.PaymentProperties;
-import com.bookfriend.gateway.payment.mapper.PaymentOrderMapper;
-import com.bookfriend.gateway.payment.model.PaymentOrderRow;
 import com.bookfriend.gateway.port.ConsumptionQuery;
+import com.bookfriend.gateway.port.PaymentChannelFailure;
+import com.bookfriend.gateway.port.PaymentGateway;
+import com.bookfriend.gateway.port.PaymentOrderPort;
 import com.bookfriend.gateway.wallet.mapper.WalletMapper;
 import com.bookfriend.gateway.wallet.model.WalletRow;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -49,11 +45,10 @@ public class ReaderSubscriptionService {
 
     private final SubscriptionMapper subscriptionMapper;
     private final PlanMapper planMapper;
-    private final PaymentOrderMapper orderMapper;
+    private final PaymentOrderPort paymentOrderPort;
     private final ConsumptionQuery consumptionQuery;
     private final WalletMapper walletMapper;
-    private final PaymentChannelRegistry channelRegistry;
-    private final PaymentProperties paymentProperties;
+    private final PaymentGateway paymentGateway;
     private final SubscriptionService subscriptionService;
     private final ObjectMapper objectMapper;
     private final Clock clock;
@@ -62,22 +57,20 @@ public class ReaderSubscriptionService {
     public ReaderSubscriptionService(
             SubscriptionMapper subscriptionMapper,
             PlanMapper planMapper,
-            PaymentOrderMapper orderMapper,
+            PaymentOrderPort paymentOrderPort,
             ConsumptionQuery consumptionQuery,
             WalletMapper walletMapper,
-            PaymentChannelRegistry channelRegistry,
-            PaymentProperties paymentProperties,
+            PaymentGateway paymentGateway,
             SubscriptionService subscriptionService,
             ObjectMapper objectMapper,
             Clock clock,
             PlatformTransactionManager transactionManager) {
         this.subscriptionMapper = subscriptionMapper;
         this.planMapper = planMapper;
-        this.orderMapper = orderMapper;
+        this.paymentOrderPort = paymentOrderPort;
         this.consumptionQuery = consumptionQuery;
         this.walletMapper = walletMapper;
-        this.channelRegistry = channelRegistry;
-        this.paymentProperties = paymentProperties;
+        this.paymentGateway = paymentGateway;
         this.subscriptionService = subscriptionService;
         this.objectMapper = objectMapper;
         this.clock = clock;
@@ -171,7 +164,7 @@ public class ReaderSubscriptionService {
         }
         if (hasAgreement) {
             try {
-                channelRegistry.current().cancelAgreement(sub.getAutoDebitAgreementNo());
+                paymentGateway.cancelAgreement(sub.getAutoDebitAgreementNo());
                 subscriptionMapper.markAgreementCancelled(sub.getId(), now);
                 log.info(
                         "subscription auto-renew cancelled",
@@ -179,7 +172,7 @@ public class ReaderSubscriptionService {
                         StructuredArguments.kv("outcome", "ok"),
                         StructuredArguments.kv("userId", userId),
                         StructuredArguments.kv("subscriptionId", sub.getId()));
-            } catch (PaymentChannelException e) {
+            } catch (PaymentChannelFailure e) {
                 // Channel unreachable: keep the reader's cancellation, retry termination in the job.
                 subscriptionMapper.markAgreementCancelAttempt(sub.getId(), now);
                 log.warn(
@@ -257,7 +250,7 @@ public class ReaderSubscriptionService {
     }
 
     private void requireNoOpenRenewalOrder(long userId, Instant now, String action) {
-        if (orderMapper.selectOpenRenewal(userId, now) != null) {
+        if (paymentOrderPort.findOpenRenewal(userId, now) != null) {
             throw new ApiException(ErrorCode.CONFLICT, "有一笔未完成的续费订单，请先完成支付或等待订单过期后再" + action);
         }
     }
@@ -271,43 +264,39 @@ public class ReaderSubscriptionService {
         if (prepared == null) {
             throw new ApiException(ErrorCode.CONFLICT, "暂无生效中的订阅，请先购买套餐");
         }
-        PaymentOrderRow order = prepared.order();
+        PaymentOrderPort.OrderView order = prepared.order();
         PlanRow plan = prepared.plan();
-        if (!PAID_FAMILY.contains(order.getStatus())
-                && (!"PAYING".equals(order.getStatus()) || order.getPayUrl() == null)) {
+        if (!PAID_FAMILY.contains(order.status()) && (!"PAYING".equals(order.status()) || order.payUrl() == null)) {
             try {
-                PaymentChannel.PrepayResult prepay = channelRegistry
-                        .current()
-                        .prepay(new PaymentChannel.PrepayCommand(
-                                order.getOrderNo(),
-                                order.getAmountFen(),
-                                "BookFriend " + plan.getName() + " 续费",
-                                paymentProperties.getPublicBaseUrl() + VirtualPayChannel.WEBHOOK_PATH,
-                                order.getExpireAt(),
-                                null));
-                orderMapper.markPaying(order.getOrderNo(), prepay.channelTradeNo(), prepay.payUrl(), now);
-            } catch (PaymentChannelException e) {
+                PaymentGateway.Prepay prepay = paymentGateway.prepay(
+                        order.orderNo(),
+                        order.amountFen(),
+                        "BookFriend " + plan.getName() + " 续费",
+                        order.expireAt(),
+                        null);
+                paymentOrderPort.markPaying(order.orderNo(), prepay.channelTradeNo(), prepay.payUrl(), now);
+            } catch (PaymentChannelFailure e) {
                 throw new ApiException(
                         e.unavailable() ? ErrorCode.PAYMENT_CHANNEL_UNAVAILABLE : ErrorCode.PAYMENT_CHANNEL_ERROR,
                         e.getMessage());
             }
-            order = orderMapper.selectByOrderNo(order.getOrderNo());
+            order = paymentOrderPort.findByOrderNo(order.orderNo());
         }
         log.info(
                 "manual renewal order ready",
                 StructuredArguments.kv("event", "subscription_manual_renewal_order"),
                 StructuredArguments.kv("outcome", "ok"),
                 StructuredArguments.kv("userId", userId),
-                StructuredArguments.kv("orderNo", order.getOrderNo()),
+                StructuredArguments.kv("orderNo", order.orderNo()),
                 StructuredArguments.kv("planCode", plan.getCode()),
-                StructuredArguments.kv("status", order.getStatus()));
+                StructuredArguments.kv("status", order.status()));
         return new RenewalOrderView(
-                order.getOrderNo(),
-                order.getAmountFen(),
-                order.getIncludedMicros(),
-                order.getStatus(),
-                order.getPayUrl(),
-                order.getExpireAt());
+                order.orderNo(),
+                order.amountFen(),
+                order.includedMicros(),
+                order.status(),
+                order.payUrl(),
+                order.expireAt());
     }
 
     private ManualRenewalOrder prepareManualRenewalOrder(long userId, Instant now) {
@@ -335,23 +324,18 @@ public class ReaderSubscriptionService {
         }
         String keyHash = Tokens.sha256Hex(
                 "renew_manual:" + sub.getId() + ":" + sub.getPeriodEnd().getEpochSecond() + ":" + plan.getCode());
-        PaymentOrderRow order = orderMapper.selectLatestByIdempotencyKey(userId, keyHash);
+        PaymentOrderPort.OrderView order = paymentOrderPort.findLatestByIdempotencyKey(userId, keyHash);
         if (order == null) {
-            order = new PaymentOrderRow();
-            order.setOrderNo("bfpay_" + Tokens.randomHex(13));
-            order.setUserId(userId);
-            order.setProductType("PLAN");
-            order.setPurpose("RENEWAL");
-            order.setProductCode(plan.getCode());
-            order.setAmountFen(plan.getPriceCents());
-            order.setIncludedMicros(plan.getIncludedMicros());
-            order.setStatus("CREATED");
-            order.setChannel(paymentProperties.getChannel());
-            order.setExpireAt(now.plusSeconds(paymentProperties.getOrderExpireSeconds()));
-            order.setIdempotencyKey(keyHash);
-            order.setCreatedAt(now);
-            order.setUpdatedAt(now);
-            orderMapper.insert(order);
+            order = paymentOrderPort.createOrder(new PaymentOrderPort.NewOrder(
+                    userId,
+                    "PLAN",
+                    "RENEWAL",
+                    plan.getCode(),
+                    plan.getPriceCents(),
+                    plan.getIncludedMicros(),
+                    keyHash,
+                    null,
+                    now));
         }
         return new ManualRenewalOrder(order, plan);
     }
@@ -409,7 +393,7 @@ public class ReaderSubscriptionService {
             int periodDays,
             Instant requestedAt) {}
 
-    private record ManualRenewalOrder(PaymentOrderRow order, PlanRow plan) {}
+    private record ManualRenewalOrder(PaymentOrderPort.OrderView order, PlanRow plan) {}
 
     /** Manual renewal order ready for the reader to pay at the cashier. */
     public record RenewalOrderView(

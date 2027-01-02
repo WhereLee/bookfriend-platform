@@ -1,12 +1,8 @@
 package com.bookfriend.gateway.payment.service;
 
-import com.bookfriend.gateway.billing.mapper.CreditGrantMapper;
-import com.bookfriend.gateway.billing.model.CreditGrantRow;
-import com.bookfriend.gateway.billing.service.SubscriptionService;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.metrics.GatewayMetrics;
-import com.bookfriend.gateway.common.money.Micros;
 import com.bookfriend.gateway.common.time.BusinessCalendar;
 import com.bookfriend.gateway.notify.service.NotificationService;
 import com.bookfriend.gateway.outbox.OutboxAppender;
@@ -18,10 +14,11 @@ import com.bookfriend.gateway.payment.mapper.RefundOrderMapper;
 import com.bookfriend.gateway.payment.model.PaymentCallbackRow;
 import com.bookfriend.gateway.payment.model.PaymentOrderRow;
 import com.bookfriend.gateway.payment.model.RefundOrderRow;
+import com.bookfriend.gateway.port.CreditGrantPort;
 import com.bookfriend.gateway.port.ReconciliationSink;
-import com.bookfriend.gateway.wallet.mapper.WalletMapper;
-import com.bookfriend.gateway.wallet.model.WalletRow;
-import com.bookfriend.gateway.wallet.service.WalletService;
+import com.bookfriend.gateway.port.SubscriptionFulfillmentPort;
+import com.bookfriend.gateway.port.WalletEvidenceQuery;
+import com.bookfriend.gateway.port.WalletRefundPort;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
@@ -54,13 +51,12 @@ public class PaymentFulfillmentService {
     private final PaymentOrderMapper orderMapper;
     private final RefundOrderMapper refundOrderMapper;
     private final PaymentCallbackMapper callbackMapper;
-    private final CreditGrantMapper creditGrantMapper;
+    private final CreditGrantPort creditGrantPort;
     private final OutboxAppender outboxAppender;
     private final ReconciliationSink reconciliationSink;
-    private final SubscriptionService subscriptionService;
+    private final SubscriptionFulfillmentPort subscriptionFulfillment;
     private final NotificationService notificationService;
-    private final WalletService walletService;
-    private final WalletMapper walletMapper;
+    private final WalletRefundPort walletRefundPort;
     private final PaymentProperties properties;
     private final GatewayMetrics metrics;
     private final ObjectMapper objectMapper;
@@ -71,13 +67,12 @@ public class PaymentFulfillmentService {
             PaymentOrderMapper orderMapper,
             RefundOrderMapper refundOrderMapper,
             PaymentCallbackMapper callbackMapper,
-            CreditGrantMapper creditGrantMapper,
+            CreditGrantPort creditGrantPort,
             OutboxAppender outboxAppender,
             ReconciliationSink reconciliationSink,
-            SubscriptionService subscriptionService,
+            SubscriptionFulfillmentPort subscriptionFulfillment,
             NotificationService notificationService,
-            WalletService walletService,
-            WalletMapper walletMapper,
+            WalletRefundPort walletRefundPort,
             PaymentProperties properties,
             GatewayMetrics metrics,
             ObjectMapper objectMapper,
@@ -86,13 +81,12 @@ public class PaymentFulfillmentService {
         this.orderMapper = orderMapper;
         this.refundOrderMapper = refundOrderMapper;
         this.callbackMapper = callbackMapper;
-        this.creditGrantMapper = creditGrantMapper;
+        this.creditGrantPort = creditGrantPort;
         this.outboxAppender = outboxAppender;
         this.reconciliationSink = reconciliationSink;
-        this.subscriptionService = subscriptionService;
+        this.subscriptionFulfillment = subscriptionFulfillment;
         this.notificationService = notificationService;
-        this.walletService = walletService;
-        this.walletMapper = walletMapper;
+        this.walletRefundPort = walletRefundPort;
         this.properties = properties;
         this.metrics = metrics;
         this.objectMapper = objectMapper;
@@ -347,10 +341,10 @@ public class PaymentFulfillmentService {
                 order.getIncludedMicros(),
                 order.getProductCode());
         if (TYPE_PACK.equals(order.getProductType())) {
-            subscriptionService.grantPackForOrder(
+            subscriptionFulfillment.grantPackForOrder(
                     order.getUserId(), order.getIncludedMicros(), order.getOrderNo(), order.getId());
         } else if ("RENEWAL".equals(order.getPurpose())) {
-            subscriptionService.renewByPaidOrder(
+            subscriptionFulfillment.renewByPaidOrder(
                     order.getUserId(),
                     order.getProductCode(),
                     order.getIncludedMicros(),
@@ -358,7 +352,7 @@ public class PaymentFulfillmentService {
                     order.getId(),
                     order.getCreatedAt());
         } else {
-            subscriptionService.activatePaidPlan(
+            subscriptionFulfillment.activatePaidPlan(
                     order.getUserId(),
                     order.getProductCode(),
                     order.getIncludedMicros(),
@@ -420,8 +414,8 @@ public class PaymentFulfillmentService {
         if (order == null) {
             throw new CallbackRejectedException("REJECTED_ORDER_NOT_FOUND", ErrorCode.PAYMENT_ORDER_NOT_FOUND, "订单不存在");
         }
-        CreditGrantRow grant = creditGrantMapper.selectByIdempotencyKeyForUpdate("pay:" + order.getOrderNo());
-        WalletRow wallet = walletMapper.selectForUpdate(order.getUserId());
+        CreditGrantPort.GrantSnapshot grant = creditGrantPort.findGrantForPaymentForUpdate(order.getOrderNo());
+        WalletEvidenceQuery.WalletSnapshot wallet = walletRefundPort.lockForUpdate(order.getUserId());
         boolean clawedBack = false;
         // D3: refunds may be partial; the order is REFUNDED only when the cumulative SUCCESS
         // refunds reach the paid amount, otherwise PARTIAL_REFUNDED. Credits are clawed back by
@@ -429,31 +423,29 @@ public class PaymentFulfillmentService {
         // under-claw the original grant.
         long successSum = refundOrderMapper.sumSuccessByOrder(order.getOrderNo());
         boolean fullyRefunded = successSum >= order.getAmountFen();
-        if (grant != null && grant.getRefundedAt() == null) {
+        if (grant != null && grant.refundedAt() == null) {
             long refundMicros = clawbackForRefund(order, refund, successSum, fullyRefunded);
-            boolean subscriptionGrant = "SUBSCRIPTION".equals(grant.getBucket());
+            boolean subscriptionGrant = "SUBSCRIPTION".equals(grant.bucket());
             boolean periodStillCurrent = !subscriptionGrant
-                    || subscriptionService.isCurrentPeriodOrder(order.getUserId(), order.getPaidAt());
+                    || subscriptionFulfillment.isCurrentPeriodOrder(order.getUserId(), order.getPaidAt());
             long available = wallet == null
                     ? 0L
                     : subscriptionGrant
-                            ? wallet.getSubBalanceMicros().amount()
-                                    - wallet.getSubHeldMicros().amount()
-                            : wallet.getPackBalanceMicros().amount()
-                                    - wallet.getPackHeldMicros().amount();
-            boolean unusedGrant = grant.getRemainingMicros() == grant.getAmountMicros();
+                            ? wallet.subBalanceMicros() - wallet.subHeldMicros()
+                            : wallet.packBalanceMicros() - wallet.packHeldMicros();
+            boolean unusedGrant = grant.remainingMicros() == grant.amountMicros();
             if (refundMicros > 0 && wallet != null && unusedGrant && periodStillCurrent && available >= refundMicros) {
                 if (subscriptionGrant) {
-                    walletService.refundSubscriptionCredit(
-                            order.getUserId(), Micros.of(refundMicros), order.getOrderNo(), refund.getRefundNo());
+                    walletRefundPort.refundSubscriptionCredit(
+                            order.getUserId(), refundMicros, order.getOrderNo(), refund.getRefundNo());
                 } else {
-                    walletService.refundPackCredit(
-                            order.getUserId(), Micros.of(refundMicros), order.getOrderNo(), refund.getRefundNo());
+                    walletRefundPort.refundPackCredit(
+                            order.getUserId(), refundMicros, order.getOrderNo(), refund.getRefundNo());
                 }
                 if (fullyRefunded) {
-                    creditGrantMapper.markRefunded(grant.getId(), refund.getRefundNo(), now);
+                    creditGrantPort.markRefunded(grant.id(), refund.getRefundNo(), now);
                     if (subscriptionGrant) {
-                        subscriptionService.expirePeriodFundedBy(order.getUserId(), order.getPaidAt(), now);
+                        subscriptionFulfillment.expirePeriodFundedBy(order.getUserId(), order.getPaidAt(), now);
                     }
                 }
                 clawedBack = true;
