@@ -23,7 +23,6 @@ import java.util.List;
 import net.logstash.logback.argument.StructuredArguments;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -71,8 +70,8 @@ public class DevSeedConfiguration {
             PasswordEncoder passwordEncoder,
             Keyring keyring,
             Clock clock,
-            @Value("${bf.gateway.dev-seed.mock-upstream-base-url:http://127.0.0.1:18090/v1}")
-                    String mockUpstreamBaseUrl) {
+            GatewayProperties gatewayProperties) {
+        String mockUpstreamBaseUrl = gatewayProperties.getDevSeed().getMockUpstreamBaseUrl();
         return args -> {
             Instant now = clock.instant();
             boolean seededCatalog = false;

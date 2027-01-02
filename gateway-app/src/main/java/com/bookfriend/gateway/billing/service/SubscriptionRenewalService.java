@@ -575,7 +575,7 @@ public class SubscriptionRenewalService {
         return offsets;
     }
 
-    private GatewayProperties.Renewal renewal() {
+    private com.bookfriend.gateway.config.Renewal renewal() {
         return gatewayProperties.getBilling().getRenewal();
     }
 
