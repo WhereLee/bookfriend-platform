@@ -5,7 +5,9 @@ import static com.bookfriend.gateway.support.WebTestSupport.postJson;
 import static com.bookfriend.gateway.support.WebTestSupport.uniqueEmail;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.bookfriend.gateway.metering.mapper.PricingRuleMapper;
 import com.bookfriend.gateway.metering.model.PriceSnapshot;
+import com.bookfriend.gateway.metering.model.PricingRuleRow;
 import com.bookfriend.gateway.metering.service.PricingService;
 import com.bookfriend.gateway.support.DbCleanup;
 import java.net.http.HttpResponse;
@@ -21,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
@@ -42,6 +45,12 @@ class OpsPricingCacheIntegrationTest {
 
     @Autowired
     PricingService pricingService;
+
+    @Autowired
+    PricingRuleMapper pricingRuleMapper;
+
+    @Autowired
+    StringRedisTemplate redis;
 
     private final List<Long> userIds = new ArrayList<>();
     private final List<Long> pricingIds = new ArrayList<>();
@@ -120,5 +129,49 @@ class OpsPricingCacheIntegrationTest {
         // The derived multiplier is evicted together with the price cache; the captured v1 snapshot is immutable.
         assertThat(pricingService.multiplierFor(model)).isEqualTo(5000.0);
         assertThat(cached.inputUnitPrice()).isEqualTo(1_000_000L);
+    }
+
+    @Test
+    void redisVersionBumpFromAnotherInstanceRefreshesCachedPrice() throws Exception {
+        String email = uniqueEmail("price-cross-ops");
+        HttpResponse<String> reg = postJson(
+                port, "/api/auth/register", null, "{\"email\":\"" + email + "\",\"password\":\"" + PASSWORD + "\"}");
+        long opsId = json(reg.body()).get("user").get("id").asLong();
+        userIds.add(opsId);
+        jdbc.update("UPDATE users SET role = 'OPS' WHERE id = ?", opsId);
+        HttpResponse<String> login = postJson(
+                port, "/api/auth/login", null, "{\"email\":\"" + email + "\",\"password\":\"" + PASSWORD + "\"}");
+        String opsToken = json(login.body()).get("accessToken").asText();
+        String model = "cache-cross-" + UUID.randomUUID().toString().substring(0, 10);
+
+        HttpResponse<String> first = postJson(
+                port,
+                "/api/ops/pricing-rules",
+                opsToken,
+                "{\"model\":\"" + model + "\",\"inputPriceMicrosPerMillion\":1000000,"
+                        + "\"outputPriceMicrosPerMillion\":2000000,\"effectiveFrom\":\"2026-01-01T00:00:00Z\"}");
+        assertThat(first.statusCode()).isEqualTo(201);
+        long firstId = json(first.body()).get("id").asLong();
+        pricingIds.add(firstId);
+        // Warm this instance's Caffeine entry (60s TTL) with the v1 price.
+        assertThat(pricingService.resolveEffective(model).priceRuleId()).isEqualTo(firstId);
+
+        // Simulate another gateway node appending v2 and bumping the shared Redis version only.
+        PricingRuleRow v2 = new PricingRuleRow();
+        v2.setModel(model);
+        v2.setInputPriceMicrosPerMillion(2_000_000L);
+        v2.setOutputPriceMicrosPerMillion(3_000_000L);
+        v2.setEffectiveFrom(Instant.now().minusSeconds(5).truncatedTo(ChronoUnit.MILLIS));
+        v2.setCreatedBy(opsId);
+        v2.setCreatedAt(Instant.now());
+        assertThat(pricingRuleMapper.insert(v2)).isEqualTo(1);
+        pricingIds.add(v2.getId());
+        redis.opsForValue().increment("bf:gw:pricing:ver");
+
+        // OPS-7: the cache key includes the shared Redis version, so this instance refetches without a local evict.
+        PriceSnapshot refreshed = pricingService.resolveEffective(model);
+        assertThat(refreshed.priceRuleId()).isEqualTo(v2.getId());
+        assertThat(refreshed.inputUnitPrice()).isEqualTo(2_000_000L);
+        assertThat(refreshed.outputUnitPrice()).isEqualTo(3_000_000L);
     }
 }

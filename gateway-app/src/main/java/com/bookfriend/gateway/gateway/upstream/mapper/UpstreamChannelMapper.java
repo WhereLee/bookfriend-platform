@@ -13,6 +13,9 @@ public interface UpstreamChannelMapper {
 
     List<UpstreamChannelRow> selectAll();
 
+    /** Locks all channel rows for the current transaction (OPS-10 last-channel guard serialization). */
+    List<UpstreamChannelRow> selectAllForUpdate();
+
     UpstreamChannelRow selectById(@Param("id") long id);
 
     int insert(UpstreamChannelRow row);

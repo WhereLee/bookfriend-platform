@@ -180,7 +180,15 @@ public class OpsChannelService {
         if (request.isEmpty()) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "至少需要提供一个可修改字段");
         }
-        UpstreamChannelRow row = requireChannel(channelId);
+        requireChannel(channelId);
+        // OPS-10: lock the channel table for this transaction so two concurrent disables of the last
+        // two ACTIVE channels cannot both pass the "another active channel remains" guard; the
+        // locked read also returns the fresh row with its current optimistic version.
+        List<UpstreamChannelRow> lockedChannels = channelMapper.selectAllForUpdate();
+        UpstreamChannelRow row = lockedChannels.stream()
+                .filter(channel -> channel.getId() != null && channel.getId() == channelId)
+                .findFirst()
+                .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "上游通道不存在"));
         // OPS-9: audit before = the actual stored row (safe fields only, never key material).
         java.util.Map<String, Object> before = new java.util.LinkedHashMap<>();
         before.put("baseUrl", row.getBaseUrl());
@@ -224,7 +232,7 @@ public class OpsChannelService {
             }
             if (STATUS_DISABLED.equals(request.status())
                     && STATUS_ACTIVE.equals(row.getStatus())
-                    && channelMapper.selectAll().stream()
+                    && lockedChannels.stream()
                             .noneMatch(
                                     other -> other.getId() != channelId && STATUS_ACTIVE.equals(other.getStatus()))) {
                 throw new ApiException(ErrorCode.CONFLICT, "至少需要保留一个启用中的上游通道；请先启用其它通道");

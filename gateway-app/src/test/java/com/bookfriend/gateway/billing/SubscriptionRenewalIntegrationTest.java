@@ -3,6 +3,7 @@ package com.bookfriend.gateway.billing;
 import static com.bookfriend.gateway.support.WebTestSupport.delete;
 import static com.bookfriend.gateway.support.WebTestSupport.get;
 import static com.bookfriend.gateway.support.WebTestSupport.json;
+import static com.bookfriend.gateway.support.WebTestSupport.patchJson;
 import static com.bookfriend.gateway.support.WebTestSupport.postJson;
 import static com.bookfriend.gateway.support.WebTestSupport.uniqueEmail;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -920,6 +921,65 @@ class SubscriptionRenewalIntegrationTest {
     }
 
     // ---------- helpers ----------
+
+    @Test
+    void activeSubscriberBlocksPlanTermsChangeAndLegacyInactivePlanStillRenews() throws Exception {
+        Session reader = register("renew-plan-guard");
+        String planCode = createPlan();
+        buyPlan(reader, planCode, "vpa_it_" + unique());
+        PlanRow plan = planByCode(planCode);
+        Session ops = register("renew-plan-ops");
+        String opsToken = opsTokenFor(ops);
+
+        // OPS-1: a plan with active subscribers cannot be deactivated or repriced through the ops API.
+        HttpResponse<String> deactivate =
+                patchJson(port, "/api/ops/plans/" + plan.getId(), opsToken, "{\"status\":\"INACTIVE\"}");
+        assertThat(deactivate.statusCode()).isEqualTo(409);
+        assertThat(json(deactivate.body()).get("error").get("message").asText()).contains("在售订阅");
+        HttpResponse<String> reprice =
+                patchJson(port, "/api/ops/plans/" + plan.getId(), opsToken, "{\"priceCents\":2990}");
+        assertThat(reprice.statusCode()).isEqualTo(409);
+        // Display-name-only edits stay allowed (not a commercial term).
+        HttpResponse<String> rename =
+                patchJson(port, "/api/ops/plans/" + plan.getId(), opsToken, "{\"name\":\"历史套餐（改名）\"}");
+        assertThat(rename.statusCode()).isEqualTo(200);
+
+        // OPS-1 legacy path: a subscription whose plan was deactivated before the guard still renews
+        // on the frozen plan definition instead of being EXPIREd.
+        jdbc.update("UPDATE plans SET status = 'INACTIVE' WHERE id = ?", plan.getId());
+        setPeriodEnd(reader.userId(), Instant.now().minusSeconds(5));
+        assertThat(renewalService.processDue()).isEqualTo(1);
+        Map<String, Object> renewed = subscriptionRow(reader.userId());
+        assertThat(renewed.get("status")).isEqualTo("ACTIVE");
+        assertThat(((Number) renewed.get("renewal_failures")).intValue()).isZero();
+        assertThat(STUB.requestsTo("/vp/v1/agreements/debit")).hasSize(1);
+        assertThat(jdbc.queryForObject("SELECT status FROM plans WHERE id = ?", String.class, plan.getId()))
+                .isEqualTo("INACTIVE");
+    }
+
+    @Test
+    void disabledSubscriberIsSkippedByRenewalAndLosesAccess() throws Exception {
+        Session reader = register("renew-disabled");
+        String planCode = createPlan();
+        buyPlan(reader, planCode, "vpa_it_" + unique());
+        setPeriodEnd(reader.userId(), Instant.now().minusSeconds(5));
+        jdbc.update("UPDATE users SET status = 'DISABLED' WHERE id = ?", reader.userId());
+
+        // OPS-2: the renewal job neither auto-debits nor expires disabled accounts.
+        assertThat(renewalService.processDue()).isZero();
+        Map<String, Object> sub = subscriptionRow(reader.userId());
+        assertThat(sub.get("status")).isEqualTo("ACTIVE");
+        assertThat(((Number) sub.get("renewal_failures")).intValue()).isZero();
+        assertThat(STUB.requestsTo("/vp/v1/agreements/debit")).isEmpty();
+        assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM payment_orders WHERE user_id = ? AND purpose = 'RENEWAL'",
+                        Integer.class,
+                        reader.userId()))
+                .isZero();
+        // AUTH-1: the disabled reader's already-issued access token stops working immediately.
+        assertThat(get(port, "/api/me/subscription", reader.accessToken(), null).statusCode())
+                .isEqualTo(401);
+    }
 
     private Session register(String prefix) throws Exception {
         String email = uniqueEmail(prefix);

@@ -42,6 +42,13 @@
     ORDER BY id
   </select>
 
+  <select id="selectAllForUpdate" resultMap="UpstreamChannelRowMap">
+    SELECT <include refid="channelColumns"/>
+    FROM upstream_channels
+    ORDER BY id
+    FOR UPDATE
+  </select>
+
   <select id="selectById" resultMap="UpstreamChannelRowMap">
     SELECT <include refid="channelColumns"/>
     FROM upstream_channels

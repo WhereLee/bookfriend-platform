@@ -23,6 +23,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -611,6 +616,9 @@ class OpsManagementIntegrationTest {
                 "{\"status\":\"DISABLED\",\"reason\":\"违规测试\"}");
         assertThat(disabled.statusCode()).isEqualTo(200);
         assertThat(json(disabled.body()).get("status").asText()).isEqualTo("DISABLED");
+        // AUTH-1: the disabled account's already-issued access token stops working immediately.
+        assertThat(get(port, "/api/me/sessions", reader.token(), null).statusCode())
+                .isEqualTo(401);
         assertThat(jdbc.queryForObject("SELECT status FROM users WHERE id = ?", String.class, reader.userId()))
                 .isEqualTo("DISABLED");
         assertThat(get(port, "/v1/models", serviceToken, null).statusCode()).isEqualTo(401);
@@ -741,6 +749,93 @@ class OpsManagementIntegrationTest {
         assertThat(audits.get("items").isArray()).isTrue();
         assertThat(get(port, "/api/ops/audit-logs?limit=0", ops.token(), null).statusCode())
                 .isEqualTo(400);
+    }
+
+    @Test
+    void lastActiveOpsCannotBeDisabledAndOldAccessTokenIsRejected() throws Exception {
+        Session opsA = registerOps("last-ops-a");
+        Session opsB = registerOps("last-ops-b");
+
+        HttpResponse<String> disabledB = patch(
+                port,
+                "/api/ops/users/" + opsB.userId() + "/status",
+                opsA.token(),
+                "{\"status\":\"DISABLED\",\"reason\":\"轮岗交接\"}");
+        assertThat(disabledB.statusCode()).isEqualTo(200);
+        // AUTH-1: the disabled operator's existing access token is rejected immediately.
+        assertThat(get(port, "/api/ops/overview", opsB.token(), null).statusCode())
+                .isEqualTo(401);
+
+        // opsA is the last active OPS account: it cannot be disabled and stays operational.
+        HttpResponse<String> selfDisable = patch(
+                port,
+                "/api/ops/users/" + opsA.userId() + "/status",
+                opsA.token(),
+                "{\"status\":\"DISABLED\",\"reason\":\"退出\"}");
+        assertThat(selfDisable.statusCode()).isEqualTo(409);
+        assertThat(jdbc.queryForObject("SELECT status FROM users WHERE id = ?", String.class, opsA.userId()))
+                .isEqualTo("ACTIVE");
+        assertThat(get(port, "/api/ops/overview", opsA.token(), null).statusCode())
+                .isEqualTo(200);
+    }
+
+    @Test
+    void concurrentChannelDisablesKeepAtLeastOneActiveChannel() throws Exception {
+        Session ops = registerOps("ch-race-ops");
+        List<Long> otherActive =
+                jdbc.queryForList("SELECT id FROM upstream_channels WHERE status = 'ACTIVE'", Long.class);
+        try {
+            for (Long id : otherActive) {
+                jdbc.update("UPDATE upstream_channels SET status = 'DISABLED' WHERE id = ?", id);
+            }
+            long first = createChannel(ops, "race-a-" + unique());
+            long second = createChannel(ops, "race-b-" + unique());
+            ExecutorService pool = Executors.newFixedThreadPool(2);
+            CountDownLatch start = new CountDownLatch(1);
+            try {
+                Future<Integer> f1 = pool.submit(() -> {
+                    start.await();
+                    return patch(port, "/api/ops/channels/" + first, ops.token(), "{\"status\":\"DISABLED\"}")
+                            .statusCode();
+                });
+                Future<Integer> f2 = pool.submit(() -> {
+                    start.await();
+                    return patch(port, "/api/ops/channels/" + second, ops.token(), "{\"status\":\"DISABLED\"}")
+                            .statusCode();
+                });
+                start.countDown();
+                // OPS-10: optimistic locking + the last-channel guard leave exactly one success and one 409.
+                assertThat(List.of(f1.get(15, TimeUnit.SECONDS), f2.get(15, TimeUnit.SECONDS)))
+                        .containsExactlyInAnyOrder(200, 409);
+            } finally {
+                pool.shutdownNow();
+            }
+            assertThat(jdbc.queryForObject(
+                            "SELECT COUNT(*) FROM upstream_channels WHERE status = 'ACTIVE' AND id IN (?, ?)",
+                            Integer.class,
+                            first,
+                            second))
+                    .isEqualTo(1);
+        } finally {
+            for (Long id : otherActive) {
+                jdbc.update("UPDATE upstream_channels SET status = 'ACTIVE' WHERE id = ?", id);
+            }
+        }
+    }
+
+    private long createChannel(Session ops, String model) throws Exception {
+        HttpResponse<String> created = postJson(
+                port,
+                "/api/ops/channels",
+                ops.token(),
+                "{\"provider\":\"it-provider\",\"baseUrl\":\"http://127.0.0.1:18099/v1/\","
+                        + "\"apiKey\":\"sk-race-key-abcd\",\"models\":[{\"id\":\"" + model
+                        + "\",\"displayName\":\"Race\",\"contextWindow\":8192,\"maxOutputTokens\":1024}],"
+                        + "\"weight\":10,\"maxConcurrency\":2}");
+        assertThat(created.statusCode()).isEqualTo(201);
+        long id = json(created.body()).get("id").asLong();
+        channelIds.add(id);
+        return id;
     }
 
     private HttpResponse<String> patch(int port, String path, String token, String body) throws Exception {

@@ -896,6 +896,16 @@ class PaymentIntegrationTest {
         assertThat(blankReason.statusCode()).isEqualTo(400);
         HttpResponse<String> noKey = postJson(port, path, opsToken, "{\"reason\":\"客服补偿退款\"}");
         assertThat(noKey.statusCode()).isEqualTo(400);
+        HttpResponse<String> longReason = postJson(
+                port,
+                path,
+                opsToken,
+                "{\"reason\":\"" + "x".repeat(256) + "\"}",
+                Map.of("Idempotency-Key", "rk-long-reason"));
+        assertThat(longReason.statusCode()).isEqualTo(400);
+        HttpResponse<String> longKey =
+                postJson(port, path, opsToken, "{\"reason\":\"客服补偿退款\"}", Map.of("Idempotency-Key", "k".repeat(129)));
+        assertThat(longKey.statusCode()).isEqualTo(400);
 
         HttpResponse<String> applied =
                 postJson(port, path, opsToken, "{\"reason\":\"客服补偿退款\"}", Map.of("Idempotency-Key", "rk-ops-1"));

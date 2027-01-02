@@ -289,8 +289,10 @@ public class SubscriptionService {
                 && pendingPlan.getCode().equals(planCode)
                 && !pendingPlan.getId().equals(subscription.getPlanId());
         PlanRow plan = changeApplies ? pendingPlan : currentPlan;
-        if (plan == null || (!changeApplies && !STATUS_ACTIVE.equals(plan.getStatus()))) {
-            throw new ApiException(ErrorCode.CONFLICT, "套餐不存在或已下架");
+        // OPS-1: an existing subscriber renews on the frozen definition even after the plan was
+        // deactivated (only new sales are blocked); a pending plan change is still honoured.
+        if (plan == null) {
+            throw new ApiException(ErrorCode.CONFLICT, "套餐不存在");
         }
         if (!plan.getCode().equals(planCode)) {
             throw new ApiException(ErrorCode.CONFLICT, "续费套餐与当前订阅不一致");
