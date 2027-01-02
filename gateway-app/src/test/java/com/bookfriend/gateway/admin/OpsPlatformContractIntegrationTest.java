@@ -154,7 +154,15 @@ class OpsPlatformContractIntegrationTest {
         }
         HttpResponse<String> ops = get(port, "/ops", null, null);
         assertThat(ops.statusCode()).isEqualTo(200);
-        assertThat(ops.body()).contains("BookFriend 运营页").contains("/app/ops.js");
+        assertThat(ops.body())
+                .contains("BookFriend 运营页")
+                .contains("/app/ops-core.js")
+                .contains("/app/ops-overview.js")
+                .contains("/app/ops-gateway.js")
+                .contains("/app/ops-finance.js")
+                .contains("/app/ops-support.js")
+                .contains("/app/ops-accounts.js")
+                .contains("/app/ops.js");
         assertNoInlineScript(ops.body());
         assertSecurityHeaders(ops);
 
@@ -170,7 +178,28 @@ class OpsPlatformContractIntegrationTest {
         assertThat(js.body()).contains("use strict").doesNotContain("innerHTML");
         HttpResponse<String> opsJs = get(port, "/app/ops.js", null, null);
         assertThat(opsJs.statusCode()).isEqualTo(200);
+        assertThat(opsJs.headers().firstValue("Content-Type").orElse("")).contains("javascript");
+        // OPS-13: ops.js is split into module assets; every module is served and the combined
+        // source keeps all ticket/support endpoints and has no unsafe DOM/script sinks.
+        List<String> opsModules = List.of(
+                "/app/ops-core.js",
+                "/app/ops-overview.js",
+                "/app/ops-gateway.js",
+                "/app/ops-finance.js",
+                "/app/ops-support.js",
+                "/app/ops-accounts.js");
+        StringBuilder combined = new StringBuilder(opsJs.body());
+        for (String module : opsModules) {
+            HttpResponse<String> asset = get(port, module, null, null);
+            assertThat(asset.statusCode()).as(module).isEqualTo(200);
+            assertThat(asset.headers().firstValue("Content-Type").orElse("")).contains("javascript");
+            combined.append(asset.body());
+        }
         assertThat(opsJs.body())
+                .doesNotContain("innerHTML")
+                .doesNotContain("eval(")
+                .contains("renderOps");
+        assertThat(combined.toString())
                 .doesNotContain("innerHTML")
                 .doesNotContain("eval(")
                 .contains("/api/ops/tickets")
@@ -187,7 +216,10 @@ class OpsPlatformContractIntegrationTest {
                 .contains("ticket-timeline")
                 .contains("知识库拦截")
                 .contains("助手草稿采用")
-                .contains("/assistant");
+                .contains("/assistant")
+                .contains("/api/ops/approvals")
+                .contains("/reset-password")
+                .contains("/api/ops/requests");
         HttpResponse<String> readerJs = get(port, "/app/reader.js", null, null);
         assertThat(readerJs.statusCode()).isEqualTo(200);
         assertThat(readerJs.body())
