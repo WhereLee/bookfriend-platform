@@ -178,9 +178,10 @@ class SupportKbLifecycleIntegrationTest {
                 .isEqualTo(400);
         JsonNode metrics = json(
                 get(port, "/api/ops/support/metrics", ops.accessToken(), null).body());
-        // The reader's only vote ended as "unhelpful": the article counters reflect the current
-        // vote (no double counting), while the interaction ledger keeps the earlier helpful vote.
-        assertThat(metrics.get("kbHelpfulCount").asInt()).isEqualTo(0);
+        // SUP-22: ops metrics now read the same detail-row ledger as deflection (distinct
+        // user+article per kind within the lookback window), so the earlier helpful vote still
+        // counts here even though the per-article counter reflects the reader's current vote.
+        assertThat(metrics.get("kbHelpfulCount").asInt()).isGreaterThanOrEqualTo(1);
         assertThat(metrics.get("kbUnhelpfulCount").asInt()).isGreaterThanOrEqualTo(1);
         assertThat(metrics.get("kbHelpfulFeedbackCount").asInt()).isGreaterThanOrEqualTo(1);
         assertThat(metrics.get("kbHelpfulRate").isNull()).isFalse();
