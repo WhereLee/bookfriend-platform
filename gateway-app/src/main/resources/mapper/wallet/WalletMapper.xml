@@ -37,6 +37,13 @@
     WHERE user_id = #{userId}
   </select>
 
+  <select id="selectByUserIds" resultMap="WalletRowMap">
+    SELECT <include refid="walletColumns"/>
+    FROM wallets
+    WHERE user_id IN
+    <foreach collection="userIds" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+  </select>
+
   <select id="selectForUpdate" resultMap="WalletRowMap">
     SELECT <include refid="walletColumns"/>
     FROM wallets

@@ -75,4 +75,14 @@
     LIMIT #{limit}
   </select>
 
+  <select id="sumPlatformConsumption" resultType="long">
+    SELECT COALESCE(SUM(e.amount_micros), 0)
+    FROM ledger_entries e
+    JOIN ledger_accounts a ON a.id = e.account_id
+    WHERE a.account_type = 'SYS_CONSUMPTION'
+      AND e.entry_type = 'CONSUMPTION'
+      AND e.created_at &gt;= #{from}
+      AND e.created_at &lt; #{to}
+  </select>
+
 </mapper>

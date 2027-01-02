@@ -77,4 +77,7 @@ public interface SubscriptionMapper {
 
     /** Active subscriptions currently on this plan (as current or pending plan). */
     long countActiveByPlanId(@Param("planId") long planId);
+
+    /** Ops overview: subscriptions currently in ACTIVE status. */
+    long countActive();
 }

@@ -20,4 +20,9 @@ public class ConsumptionQueryImpl implements ConsumptionQuery {
     public long subscriptionConsumption(long userId, Instant from, Instant to) {
         return ledgerMapper.sumConsumption(userId, Bucket.SUBSCRIPTION.accountType(), from, to);
     }
+
+    @Override
+    public long platformConsumption(Instant from, Instant to) {
+        return ledgerMapper.sumPlatformConsumption(from, to);
+    }
 }

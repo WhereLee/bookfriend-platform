@@ -2,6 +2,8 @@ package com.bookfriend.gateway.wallet.mapper;
 
 import com.bookfriend.gateway.wallet.model.WalletRow;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -15,6 +17,9 @@ public interface WalletMapper {
     int insert(WalletRow wallet);
 
     WalletRow selectByUserId(@Param("userId") long userId);
+
+    /** Read-only batch lookup for list views (missing wallets are simply absent from the result). */
+    List<WalletRow> selectByUserIds(@Param("userIds") Collection<Long> userIds);
 
     /** Locks the wallet row for the current transaction (needed to compute the bucket split). */
     WalletRow selectForUpdate(@Param("userId") long userId);

@@ -64,4 +64,20 @@
     WHERE role = 'OPS' AND status = 'ACTIVE' AND id &lt;&gt; #{userId}
   </select>
 
+  <select id="countDisabled" resultType="long">
+    SELECT COUNT(*) FROM users WHERE status &lt;&gt; 'ACTIVE'
+  </select>
+
+  <select id="selectForOps" resultType="com.bookfriend.gateway.auth.model.UserRow">
+    SELECT id, email, role, status, created_at
+    FROM users
+    <where>
+      <if test="query != null and query != ''">
+        AND (email LIKE CONCAT('%', #{query}, '%') OR CAST(id AS CHAR) = #{query})
+      </if>
+      <if test="beforeId != null">AND id &lt; #{beforeId}</if>
+    </where>
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
 </mapper>

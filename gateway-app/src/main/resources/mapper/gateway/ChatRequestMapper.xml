@@ -82,4 +82,32 @@
     WHERE user_id = #{userId} AND request_id = #{requestId}
   </select>
 
+  <select id="countBetween" resultType="long">
+    SELECT COUNT(*)
+    FROM chat_requests
+    WHERE created_at &gt;= #{from} AND created_at &lt; #{to}
+  </select>
+
+  <select id="countErrorsBetween" resultType="long">
+    SELECT COUNT(*)
+    FROM chat_requests
+    WHERE created_at &gt;= #{from} AND created_at &lt; #{to}
+      AND status IN ('UPSTREAM_FAILED', 'TIMEOUT')
+  </select>
+
+  <select id="selectForOps" resultType="com.bookfriend.gateway.gateway.model.OpsRequestRow">
+    SELECT id, request_id, user_id, model, stream, status, settle_status, prompt_tokens,
+           completion_tokens, cost_micros, usage_source, error_code, created_at, finished_at
+    FROM chat_requests
+    <where>
+      <if test="userId != null">AND user_id = #{userId}</if>
+      <if test="status != null and status != ''">AND status = #{status}</if>
+      <if test="model != null and model != ''">AND model = #{model}</if>
+      <if test="requestId != null and requestId != ''">AND request_id = #{requestId}</if>
+      <if test="beforeId != null">AND id &lt; #{beforeId}</if>
+    </where>
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
 </mapper>

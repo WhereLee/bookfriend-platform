@@ -34,6 +34,11 @@ public class OutboxOpsPortImpl implements OutboxOpsPort {
         return outboxEventMapper.resetToPending(id, clock.instant()) == 1;
     }
 
+    @Override
+    public long countByStatus(String status) {
+        return outboxEventMapper.countByStatus(status);
+    }
+
     private static OutboxEventView view(OutboxEventRow row) {
         return new OutboxEventView(
                 row.getId(),

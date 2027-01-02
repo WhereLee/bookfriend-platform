@@ -94,4 +94,10 @@
     LIMIT #{limit}
   </select>
 
+  <select id="sumSuccessFen" resultType="long">
+    SELECT COALESCE(SUM(amount_fen), 0)
+    FROM refund_orders
+    WHERE status = 'SUCCESS'
+  </select>
+
 </mapper>

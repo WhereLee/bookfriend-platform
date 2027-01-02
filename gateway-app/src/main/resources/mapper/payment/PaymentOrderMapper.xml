@@ -140,4 +140,10 @@
     LIMIT #{limit}
   </select>
 
+  <select id="sumPaidFen" resultType="long">
+    SELECT COALESCE(SUM(amount_fen), 0)
+    FROM payment_orders
+    WHERE status IN ('PAID', 'PARTIAL_REFUNDED', 'REFUNDED')
+  </select>
+
 </mapper>

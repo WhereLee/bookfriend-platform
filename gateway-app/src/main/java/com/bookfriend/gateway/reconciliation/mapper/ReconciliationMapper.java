@@ -1,6 +1,7 @@
 package com.bookfriend.gateway.reconciliation.mapper;
 
 import com.bookfriend.gateway.reconciliation.model.LedgerGroupSumRow;
+import com.bookfriend.gateway.reconciliation.model.ReconKindCountRow;
 import com.bookfriend.gateway.reconciliation.model.ReconciliationItemRow;
 import com.bookfriend.gateway.reconciliation.model.ReconciliationRunRow;
 import com.bookfriend.gateway.reconciliation.model.SettledRequestCheckRow;
@@ -78,4 +79,10 @@ public interface ReconciliationMapper {
     List<WalletCheckRow> selectWalletChecks();
 
     List<LedgerGroupSumRow> selectUnbalancedGroups();
+
+    /** Ops overview: count of OPEN diff items grouped by kind. */
+    List<ReconKindCountRow> countOpenByKind();
+
+    /** Ops overview: creation time of the oldest OPEN diff item, {@code null} when none. */
+    Instant oldestOpenCreatedAt();
 }

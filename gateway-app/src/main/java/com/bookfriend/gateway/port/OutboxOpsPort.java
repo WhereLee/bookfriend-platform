@@ -14,6 +14,9 @@ public interface OutboxOpsPort {
     /** Returns {@code true} when a FAILED event was reset to PENDING. */
     boolean replay(long id);
 
+    /** Number of events currently in the given status (e.g. PENDING / FAILED). */
+    long countByStatus(String status);
+
     record OutboxEventView(
             long id,
             String eventType,

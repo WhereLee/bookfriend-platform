@@ -45,4 +45,7 @@ public interface RefundOrderMapper {
             @Param("status") String status,
             @Param("beforeId") Long beforeId,
             @Param("limit") int limit);
+
+    /** Ops overview: total amount in fen of refunds that reached SUCCESS. */
+    long sumSuccessFen();
 }

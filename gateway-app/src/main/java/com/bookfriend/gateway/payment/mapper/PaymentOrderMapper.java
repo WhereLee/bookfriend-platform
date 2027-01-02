@@ -59,4 +59,7 @@ public interface PaymentOrderMapper {
             @Param("userId") Long userId,
             @Param("beforeId") Long beforeId,
             @Param("limit") int limit);
+
+    /** Ops overview: gross paid amount in fen (orders in PAID / PARTIAL_REFUNDED / REFUNDED). */
+    long sumPaidFen();
 }

@@ -44,6 +44,16 @@ public class PaymentOpsQueryService {
         return new Page<>(items, next);
     }
 
+    /** Ops overview: gross paid amount in fen over all captured orders. */
+    public long grossPaidFen() {
+        return paymentOrderMapper.sumPaidFen();
+    }
+
+    /** Ops overview: total refunded amount in fen over SUCCESS refunds. */
+    public long refundedFen() {
+        return refundOrderMapper.sumSuccessFen();
+    }
+
     public Page<RefundAdminView> refunds(String orderNo, String status, Long beforeId, Integer limit) {
         int size = normalizeLimit(limit);
         String cleanStatus = requireEnum(status, REFUND_STATUSES, "status");

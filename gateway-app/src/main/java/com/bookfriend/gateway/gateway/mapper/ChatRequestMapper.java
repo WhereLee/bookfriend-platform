@@ -75,4 +75,19 @@ public interface ChatRequestMapper {
 
     com.bookfriend.gateway.gateway.model.ChatRequestViewRow selectDetailByRequestId(
             @Param("userId") long userId, @Param("requestId") String requestId);
+
+    /** Ops overview: requests created in {@code [from, to)} across all readers. */
+    long countBetween(@Param("from") Instant from, @Param("to") Instant to);
+
+    /** Ops overview: requests in {@code [from, to)} that ended UPSTREAM_FAILED or TIMEOUT. */
+    long countErrorsBetween(@Param("from") Instant from, @Param("to") Instant to);
+
+    /** Ops request lookup across all readers (no content columns). */
+    java.util.List<com.bookfriend.gateway.gateway.model.OpsRequestRow> selectForOps(
+            @Param("userId") Long userId,
+            @Param("status") String status,
+            @Param("model") String model,
+            @Param("requestId") String requestId,
+            @Param("beforeId") Long beforeId,
+            @Param("limit") int limit);
 }

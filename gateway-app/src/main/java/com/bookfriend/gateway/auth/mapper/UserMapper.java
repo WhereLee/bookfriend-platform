@@ -16,6 +16,13 @@ public interface UserMapper {
 
     long count();
 
+    /** Ops overview: accounts whose status is not ACTIVE (disabled / suspended). */
+    long countDisabled();
+
+    /** Ops user list: keyset page of identity columns only (no credentials / session state). */
+    java.util.List<UserRow> selectForOps(
+            @Param("query") String query, @Param("beforeId") Long beforeId, @Param("limit") int limit);
+
     int updateStatus(@Param("id") long id, @Param("status") String status, @Param("now") java.time.Instant now);
 
     int updatePassword(

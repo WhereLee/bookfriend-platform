@@ -1,7 +1,7 @@
-package com.bookfriend.gateway.admin.model;
+package com.bookfriend.gateway.reconciliation.model;
 
-/** Grouped count projection (e.g. open reconciliation items per kind). */
-public class KindCountRow {
+/** Open reconciliation item count grouped by kind (ops overview projection). */
+public class ReconKindCountRow {
 
     private String kind;
     private long count;

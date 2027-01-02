@@ -43,4 +43,7 @@ public interface OutboxEventMapper {
 
     /** PAY-NEW-3: resets one FAILED event to PENDING so the relay retries it from scratch. */
     int resetToPending(@Param("id") long id, @Param("now") Instant now);
+
+    /** Ops overview: number of events currently in the given status. */
+    long countByStatus(@Param("status") String status);
 }

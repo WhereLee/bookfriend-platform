@@ -1,6 +1,5 @@
 package com.bookfriend.gateway.admin.web;
 
-import com.bookfriend.gateway.admin.model.AdminUserRow;
 import com.bookfriend.gateway.admin.service.OpsQueryService;
 import com.bookfriend.gateway.auth.service.OpsUserService;
 import com.bookfriend.gateway.common.security.AuthPrincipal;
@@ -42,7 +41,7 @@ public class OpsQueryController {
 
     @GetMapping("/users")
     @Operation(summary = "查询用户与钱包余额（keyset 分页，可按邮箱/ID 过滤）")
-    public OpsQueryService.Page<AdminUserRow> users(
+    public OpsQueryService.Page<OpsQueryService.UserAdminView> users(
             @RequestParam(required = false) String query,
             @RequestParam(required = false) Long beforeId,
             @RequestParam(required = false) Integer limit) {

@@ -152,4 +152,16 @@
     ORDER BY entry_group
   </select>
 
+  <select id="countOpenByKind" resultType="com.bookfriend.gateway.reconciliation.model.ReconKindCountRow">
+    SELECT kind, COUNT(*) AS count
+    FROM reconciliation_items
+    WHERE status = 'OPEN'
+    GROUP BY kind
+    ORDER BY kind
+  </select>
+
+  <select id="oldestOpenCreatedAt" resultType="java.time.Instant">
+    SELECT MIN(created_at) FROM reconciliation_items WHERE status = 'OPEN'
+  </select>
+
 </mapper>

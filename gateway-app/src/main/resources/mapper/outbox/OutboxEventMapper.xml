@@ -70,4 +70,8 @@
     SET status = 'PENDING', attempts = 0, last_error = NULL, next_attempt_at = #{now}
     WHERE id = #{id} AND status = 'FAILED'
   </update>
+  <select id="countByStatus" resultType="long">
+    SELECT COUNT(*) FROM outbox_events WHERE status = #{status}
+  </select>
+
 </mapper>

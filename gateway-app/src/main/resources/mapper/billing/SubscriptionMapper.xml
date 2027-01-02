@@ -201,4 +201,8 @@
     WHERE id = #{id} AND status = 'ACTIVE'
   </update>
 
+  <select id="countActive" resultType="long">
+    SELECT COUNT(*) FROM subscriptions WHERE status = 'ACTIVE'
+  </select>
+
 </mapper>

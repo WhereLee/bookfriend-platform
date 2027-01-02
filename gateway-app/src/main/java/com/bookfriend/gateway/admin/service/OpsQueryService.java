@@ -1,9 +1,5 @@
 package com.bookfriend.gateway.admin.service;
 
-import com.bookfriend.gateway.admin.mapper.OpsQueryMapper;
-import com.bookfriend.gateway.admin.model.AdminRequestRow;
-import com.bookfriend.gateway.admin.model.AdminUserRow;
-import com.bookfriend.gateway.admin.model.KindCountRow;
 import com.bookfriend.gateway.aop.service.AuditQueryService;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
@@ -11,7 +7,15 @@ import com.bookfriend.gateway.common.time.BusinessCalendar;
 import com.bookfriend.gateway.config.MetadataCache;
 import com.bookfriend.gateway.gateway.upstream.OpsChannelService;
 import com.bookfriend.gateway.payment.service.PaymentOpsQueryService;
+import com.bookfriend.gateway.port.ConsumptionQuery;
+import com.bookfriend.gateway.port.OpsReconQuery;
+import com.bookfriend.gateway.port.OpsRequestQuery;
+import com.bookfriend.gateway.port.OpsSubscriptionQuery;
+import com.bookfriend.gateway.port.OpsUserQuery;
+import com.bookfriend.gateway.port.OutboxOpsPort;
+import com.bookfriend.gateway.port.WalletEvidenceQuery;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -25,10 +29,11 @@ import org.springframework.stereotype.Service;
 /**
  * Read-only ops queries: overview aggregates, orders, refunds, users, audit logs, requests.
  *
- * <p>This class is an application-level read composer: orders/refunds, audit logs and channel health
- * are delegated to the owning domains ({@link PaymentOpsQueryService}, {@link AuditQueryService},
- * {@link OpsChannelService}); only the admin-owned cross-domain read model ({@link OpsQueryMapper})
- * stays here.
+ * <p>This class is an application-level read composer with no SQL of its own: every domain owns its
+ * rows behind a read port/service ({@link OpsUserQuery}, {@link OpsSubscriptionQuery},
+ * {@link PaymentOpsQueryService}, {@link ConsumptionQuery}, {@link OpsRequestQuery},
+ * {@link OpsReconQuery}, {@link OutboxOpsPort}, {@link AuditQueryService},
+ * {@link OpsChannelService}) and admin only joins their views into ops DTOs.
  */
 @Service
 public class OpsQueryService {
@@ -41,8 +46,14 @@ public class OpsQueryService {
     private static final Set<String> REQUEST_STATUSES =
             Set.of("ADMITTED", "STREAMING", "COMPLETED", "UPSTREAM_FAILED", "CLIENT_CANCELLED", "TIMEOUT");
 
-    private final OpsQueryMapper opsQueryMapper;
+    private final OpsUserQuery opsUserQuery;
+    private final WalletEvidenceQuery walletEvidenceQuery;
+    private final OpsSubscriptionQuery opsSubscriptionQuery;
     private final PaymentOpsQueryService paymentOpsQueryService;
+    private final ConsumptionQuery consumptionQuery;
+    private final OpsRequestQuery opsRequestQuery;
+    private final OpsReconQuery opsReconQuery;
+    private final OutboxOpsPort outboxOpsPort;
     private final AuditQueryService auditQueryService;
     private final OpsChannelService opsChannelService;
     private final BusinessCalendar calendar;
@@ -50,15 +61,27 @@ public class OpsQueryService {
     private final Clock clock;
 
     public OpsQueryService(
-            OpsQueryMapper opsQueryMapper,
+            OpsUserQuery opsUserQuery,
+            WalletEvidenceQuery walletEvidenceQuery,
+            OpsSubscriptionQuery opsSubscriptionQuery,
             PaymentOpsQueryService paymentOpsQueryService,
+            ConsumptionQuery consumptionQuery,
+            OpsRequestQuery opsRequestQuery,
+            OpsReconQuery opsReconQuery,
+            OutboxOpsPort outboxOpsPort,
             AuditQueryService auditQueryService,
             OpsChannelService opsChannelService,
             BusinessCalendar calendar,
             MetadataCache metadataCache,
             Clock clock) {
-        this.opsQueryMapper = opsQueryMapper;
+        this.opsUserQuery = opsUserQuery;
+        this.walletEvidenceQuery = walletEvidenceQuery;
+        this.opsSubscriptionQuery = opsSubscriptionQuery;
         this.paymentOpsQueryService = paymentOpsQueryService;
+        this.consumptionQuery = consumptionQuery;
+        this.opsRequestQuery = opsRequestQuery;
+        this.opsReconQuery = opsReconQuery;
+        this.outboxOpsPort = outboxOpsPort;
         this.auditQueryService = auditQueryService;
         this.opsChannelService = opsChannelService;
         this.calendar = calendar;
@@ -76,15 +99,13 @@ public class OpsQueryService {
         LocalDate bizDate = calendar.bizDate(now);
         Instant from = calendar.startOfDay(bizDate);
         Instant to = calendar.endOfDay(bizDate);
-        long grossPaidFen = opsQueryMapper.sumPaidFen();
-        long refundedFen = opsQueryMapper.sumRefundedFen();
+        long grossPaidFen = paymentOpsQueryService.grossPaidFen();
+        long refundedFen = paymentOpsQueryService.refundedFen();
         Map<String, Long> openReconByKind = new LinkedHashMap<>();
         openReconByKind.put("USAGE", 0L);
         openReconByKind.put("LEDGER", 0L);
         openReconByKind.put("PAYMENT", 0L);
-        for (KindCountRow row : opsQueryMapper.countOpenReconByKind()) {
-            openReconByKind.put(row.getKind(), row.getCount());
-        }
+        openReconByKind.putAll(opsReconQuery.countOpenByKind());
         List<ChannelHealth> channels = new ArrayList<>();
         for (OpsChannelService.ChannelHealthView row : opsChannelService.health()) {
             channels.add(new ChannelHealth(
@@ -96,25 +117,25 @@ public class OpsQueryService {
                     row.maxConcurrency(),
                     row.circuitState()));
         }
-        Instant oldestOpen = opsQueryMapper.oldestOpenReconCreatedAt();
+        Instant oldestOpen = opsReconQuery.oldestOpenCreatedAt();
         Long oldestOpenReconAgeHours = oldestOpen == null
                 ? null
-                : Math.max(0L, java.time.Duration.between(oldestOpen, now).toHours());
+                : Math.max(0L, Duration.between(oldestOpen, now).toHours());
         return new OverviewView(
                 bizDate.toString(),
-                opsQueryMapper.countUsers(),
-                opsQueryMapper.countDisabledUsers(),
-                opsQueryMapper.countActiveSubscriptions(),
+                opsUserQuery.countAll(),
+                opsUserQuery.countDisabled(),
+                opsSubscriptionQuery.countActive(),
                 grossPaidFen,
                 refundedFen,
                 grossPaidFen - refundedFen,
-                opsQueryMapper.sumConsumptionMicros(from, to),
-                opsQueryMapper.countRequestsBetween(from, to),
-                opsQueryMapper.countErrorRequestsBetween(from, to),
+                consumptionQuery.platformConsumption(from, to),
+                opsRequestQuery.countBetween(from, to),
+                opsRequestQuery.countErrorsBetween(from, to),
                 openReconByKind,
                 oldestOpenReconAgeHours,
-                opsQueryMapper.countOutboxByStatus("PENDING"),
-                opsQueryMapper.countOutboxByStatus("FAILED"),
+                outboxOpsPort.countByStatus("PENDING"),
+                outboxOpsPort.countByStatus("FAILED"),
                 channels);
     }
 
@@ -161,21 +182,36 @@ public class OpsQueryService {
         return new Page<>(items, page.nextBeforeId());
     }
 
-    public Page<AdminUserRow> users(String query, Long beforeId, Integer limit) {
+    public Page<UserAdminView> users(String query, Long beforeId, Integer limit) {
         int size = normalizeLimit(limit);
         String cleanQuery = blankToNull(query);
         if (cleanQuery != null && cleanQuery.length() > MAX_QUERY_CHARS) {
-            // OPS-16: bound the search term and escape LIKE wildcards so "%" cannot scan the table.
+            // OPS-16: bound the search term; LIKE wildcard escaping lives in the auth-owned adapter.
             throw new ApiException(ErrorCode.INVALID_REQUEST, "query 长度不能超过 " + MAX_QUERY_CHARS + " 个字符");
         }
-        String escapedQuery = cleanQuery == null
-                ? null
-                : cleanQuery.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
-        List<AdminUserRow> rows = opsQueryMapper.selectUsers(escapedQuery, beforeId, size + 1);
-        boolean hasMore = rows.size() > size;
-        List<AdminUserRow> page = hasMore ? rows.subList(0, size) : rows;
-        Long next = hasMore ? page.get(page.size() - 1).getId() : null;
-        return new Page<>(page, next);
+        OpsUserQuery.Page page = opsUserQuery.page(cleanQuery, beforeId, size);
+        List<Long> userIds =
+                page.items().stream().map(OpsUserQuery.UserSummary::id).toList();
+        Map<Long, WalletEvidenceQuery.WalletSnapshot> wallets = walletEvidenceQuery.snapshots(userIds);
+        List<UserAdminView> items = new ArrayList<>(page.items().size());
+        for (OpsUserQuery.UserSummary user : page.items()) {
+            WalletEvidenceQuery.WalletSnapshot wallet = wallets.get(user.id());
+            long subBalance = wallet == null ? 0L : wallet.subBalanceMicros();
+            long subHeld = wallet == null ? 0L : wallet.subHeldMicros();
+            long packBalance = wallet == null ? 0L : wallet.packBalanceMicros();
+            long packHeld = wallet == null ? 0L : wallet.packHeldMicros();
+            items.add(new UserAdminView(
+                    user.id(),
+                    user.email(),
+                    user.role(),
+                    user.status(),
+                    user.createdAt(),
+                    subBalance,
+                    subHeld,
+                    packBalance,
+                    packHeld));
+        }
+        return new Page<>(items, page.nextBeforeId());
     }
 
     public Page<AuditLogView> auditLogs(
@@ -209,29 +245,26 @@ public class OpsQueryService {
         int size = normalizeLimit(limit);
         String cleanStatus = normalizeRequestStatus(status);
         String cleanModel = normalizeModel(model);
-        List<AdminRequestRow> rows = opsQueryMapper.selectRequests(
-                userId, cleanStatus, cleanModel, blankToNull(requestId), beforeId, size + 1);
-        boolean hasMore = rows.size() > size;
-        List<AdminRequestRow> page = hasMore ? rows.subList(0, size) : rows;
-        List<RequestAdminView> items = page.stream()
+        OpsRequestQuery.Page page =
+                opsRequestQuery.page(userId, cleanStatus, cleanModel, blankToNull(requestId), beforeId, size);
+        List<RequestAdminView> items = page.items().stream()
                 .map(row -> new RequestAdminView(
-                        row.getId(),
-                        row.getRequestId(),
-                        row.getUserId(),
-                        row.getModel(),
-                        row.isStream(),
-                        row.getStatus(),
-                        row.getSettleStatus(),
-                        row.getPromptTokens(),
-                        row.getCompletionTokens(),
-                        row.getCostMicros(),
-                        row.getUsageSource(),
-                        row.getErrorCode(),
-                        row.getCreatedAt(),
-                        row.getFinishedAt()))
+                        row.id(),
+                        row.requestId(),
+                        row.userId(),
+                        row.model(),
+                        row.stream(),
+                        row.status(),
+                        row.settleStatus(),
+                        row.promptTokens(),
+                        row.completionTokens(),
+                        row.costMicros(),
+                        row.usageSource(),
+                        row.errorCode(),
+                        row.createdAt(),
+                        row.finishedAt()))
                 .toList();
-        Long next = hasMore ? items.get(items.size() - 1).id() : null;
-        return new Page<>(items, next);
+        return new Page<>(items, page.nextBeforeId());
     }
 
     private static String blankToNull(String value) {
@@ -339,6 +372,18 @@ public class OpsQueryService {
             String afterJson,
             String traceId,
             Instant createdAt) {}
+
+    /** Ops view of an account joined with its wallet balances (zero balances when no wallet). */
+    public record UserAdminView(
+            long id,
+            String email,
+            String role,
+            String status,
+            Instant createdAt,
+            long subBalanceMicros,
+            long subHeldMicros,
+            long packBalanceMicros,
+            long packHeldMicros) {}
 
     public record RequestAdminView(
             Long id,

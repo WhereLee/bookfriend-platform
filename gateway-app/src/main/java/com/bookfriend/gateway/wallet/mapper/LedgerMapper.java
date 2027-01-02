@@ -38,6 +38,9 @@ public interface LedgerMapper {
             @Param("from") Instant from,
             @Param("to") Instant to);
 
+    /** Ops overview: platform consumption booked on SYS_CONSUMPTION entries in {@code [from, to)}. */
+    long sumPlatformConsumption(@Param("from") Instant from, @Param("to") Instant to);
+
     java.util.List<com.bookfriend.gateway.wallet.model.LedgerEntryViewRow> selectByUser(
             @Param("userId") long userId, @Param("beforeId") Long beforeId, @Param("limit") int limit);
 }

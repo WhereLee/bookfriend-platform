@@ -1,11 +1,11 @@
-package com.bookfriend.gateway.admin.model;
+package com.bookfriend.gateway.gateway.model;
 
 import java.time.Instant;
 
-/** Ops read model of {@code chat_requests} across readers (still no message content columns). */
-public class AdminRequestRow {
+/** Gateway-owned ops row of {@code chat_requests} across readers (no content columns exist). */
+public class OpsRequestRow {
 
-    private long id;
+    private Long id;
     private String requestId;
     private long userId;
     private String model;
@@ -20,11 +20,11 @@ public class AdminRequestRow {
     private Instant createdAt;
     private Instant finishedAt;
 
-    public long getId() {
+    public Long getId() {
         return id;
     }
 
-    public void setId(long id) {
+    public void setId(Long id) {
         this.id = id;
     }
 
