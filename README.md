@@ -259,3 +259,5 @@ CORS：`bf.gateway.cors.allowed-origins`（`GATEWAY_CORS_ALLOWED_ORIGINS`，逗�
 > 第二十八轮（G3/G4/G5：`f577fbe`、`8790d75`、`1f83a3b`）：`PAY-13` 账单校验和 fail-closed 校验（`ChannelBillChecksum`）+ 模拟器失败注入（`/vp/sim/injection` 仅测试开启，`REFUND_FAILED`/`DEBIT_FAILED`）；`V29` `users.ops_scope` 四档 + `ops_approvals` 大额调账四眼复核（阈值默认 ¥50、24h 过期、禁止自批）+ AUDITOR 只读拦截器 + 各域服务作用域校验；`OPS-25` `GatewayProperties` 拆分为独立配置类、`@Value` 收口。验证 `mvn -B clean verify` → gateway **196** + virtualpay **20** = **216 例 0 失败**。
 
 > 第二十九轮（G6 `8204e4b`，`OPS-13`）：`ops.js` 拆为 `ops-core/overview/gateway/finance/support/accounts.js` 6 个模块 + 引导脚本（`ops.html` 按序引入）；运营页新增大额调账复核、订单/退款查询与退款、请求查询、用户重置密码、套餐/额度包改价与上下架、对账运行记录；契约测试改为逐模块校验。验证 gateway **196** + virtualpay **20** = **216 例 0 失败**。中危 52/52 清零。
+
+> 第三十轮（H1 `49d6d16`，低危 9 条）：`V30` 请求结算终态 `CLOSED_UNSETTLED`/`SETTLE_FAILED`；时间线消息表为主源 + 审计降级；钱包发放/释放归属与影响行数校验；429 `X-RateLimit-Scope` 头 + TPM 预占输出上限默认 1024；webhook 500 统一 `code` 信封；`/api/ops/outbox` 查询与 FAILED 重放。验证 gateway **199** + virtualpay **20** = **219 例 0 失败**。
