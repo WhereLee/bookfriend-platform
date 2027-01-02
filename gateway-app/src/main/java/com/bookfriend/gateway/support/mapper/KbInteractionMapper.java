@@ -11,5 +11,11 @@ public interface KbInteractionMapper {
 
     int insert(KbInteractionRow row);
 
-    KbInteractionStatsRow selectStats(@Param("windowMinutes") int windowMinutes);
+    /**
+     * SUP-22: all KB counters come from detail rows ({@code kb_interactions}) with an optional
+     * lower time bound ({@code since == null} means all time), so helpfulness and deflection
+     * share one source of truth.
+     */
+    KbInteractionStatsRow selectStats(
+            @Param("windowMinutes") int windowMinutes, @Param("since") java.time.Instant since);
 }

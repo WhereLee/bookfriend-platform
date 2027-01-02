@@ -19,9 +19,14 @@ public class AuditTrailQueryImpl implements AuditTrailQuery {
 
     @Override
     public List<AuditEntry> latestForTarget(String targetType, String targetId, int limit) {
+        return pageForTarget(targetType, targetId, null, limit);
+    }
+
+    @Override
+    public List<AuditEntry> pageForTarget(String targetType, String targetId, Long beforeId, int limit) {
         List<AuditEntry> entries = new ArrayList<>();
         auditMapper
-                .selectPage(null, null, targetType, targetId, null, limit)
+                .selectPage(null, null, targetType, targetId, beforeId, limit)
                 .forEach(row -> entries.add(new AuditEntry(
                         row.getId(),
                         row.getActorType(),

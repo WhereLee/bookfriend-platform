@@ -22,5 +22,8 @@ public interface SupportTicketAttachmentMapper {
 
     long sumBytesByUploaderSince(@Param("uploaderId") long uploaderId, @Param("since") java.time.Instant since);
 
+    /** SUP-16: storage keys still referenced by rows (used by the orphan file cleaner). */
+    List<String> listStorageKeys();
+
     SupportTicketAttachmentRow selectMeta(@Param("ticketId") long ticketId, @Param("id") long id);
 }

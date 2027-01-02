@@ -171,12 +171,71 @@ public class SupportTicketAttachmentService {
                 row.getId(), row.getFileName(), contentType, content.length, uploaderRole, now);
     }
 
+    /**
+     * SUP-16: content-addressed files are written to a temp file first and only renamed into place
+     * after the database transaction commits, so a rolled-back insert never leaves an orphan behind
+     * and concurrent uploads of the same bytes never observe a half-written target.
+     */
     private void writeFile(String key, byte[] content) {
+        Path dir = Path.of(supportProperties.getAttachmentDir());
+        Path target = dir.resolve(key);
+        Path temp = null;
         try {
-            Path dir = Path.of(supportProperties.getAttachmentDir());
             Files.createDirectories(dir);
-            Files.write(dir.resolve(key), content, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+            if (Files.exists(target)) {
+                return; // same sha256 content already stored
+            }
+            temp = dir.resolve(key + ".tmp-" + java.util.UUID.randomUUID());
+            Files.write(temp, content, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            final Path staging = temp;
+            if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+                org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                        new org.springframework.transaction.support.TransactionSynchronization() {
+                            @Override
+                            public void afterCommit() {
+                                try {
+                                    Files.move(
+                                            staging,
+                                            target,
+                                            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                                            java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                                } catch (IOException e) {
+                                    try {
+                                        Files.move(staging, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                                    } catch (IOException fallback) {
+                                        log.error(
+                                                "attachment file move failed",
+                                                StructuredArguments.kv("event", "attachment_file_move_failed"),
+                                                StructuredArguments.kv("outcome", "failed"),
+                                                fallback);
+                                    }
+                                }
+                            }
+
+                            @Override
+                            public void afterCompletion(int status) {
+                                if (status
+                                        != org.springframework.transaction.support.TransactionSynchronization
+                                                .STATUS_COMMITTED) {
+                                    try {
+                                        Files.deleteIfExists(staging);
+                                    } catch (IOException ignored) {
+                                        // best effort: the orphan cleaner sweeps stale temp files
+                                    }
+                                }
+                            }
+                        });
+            } else {
+                Files.move(temp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (IOException e) {
+            if (temp != null) {
+                try {
+                    Files.deleteIfExists(temp);
+                } catch (IOException ignored) {
+                    // best effort
+                }
+            }
             throw new IllegalStateException("failed to store attachment file", e);
         }
     }

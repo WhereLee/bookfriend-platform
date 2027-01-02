@@ -7,6 +7,7 @@ import static org.mockito.Mockito.mock;
 import com.bookfriend.gateway.common.metrics.GatewayMetrics;
 import com.bookfriend.gateway.config.SupportAssistantProperties;
 import com.bookfriend.gateway.support.assistant.LlmTicketAssistant;
+import com.bookfriend.gateway.support.assistant.SupportAssistantGuard;
 import com.bookfriend.gateway.support.assistant.TemplateTicketAssistant;
 import com.bookfriend.gateway.support.mapper.AssistantRunMapper;
 import com.bookfriend.gateway.support.mapper.SupportTicketMapper;
@@ -20,16 +21,18 @@ class SupportAssistantServiceProviderTest {
     private static SupportAssistantService service(SupportAssistantProperties properties, boolean llmConfigured) {
         LlmTicketAssistant llm = mock(LlmTicketAssistant.class);
         org.mockito.Mockito.when(llm.configured()).thenReturn(llmConfigured);
+        Clock clock = Clock.systemUTC();
         return new SupportAssistantService(
                 mock(SupportTicketMapper.class),
                 mock(SupportEvidenceService.class),
                 mock(TemplateTicketAssistant.class),
                 llm,
+                new SupportAssistantGuard(properties, clock),
                 properties,
                 mock(AssistantRunMapper.class),
                 new ObjectMapper(),
                 mock(GatewayMetrics.class),
-                Clock.systemUTC());
+                clock);
     }
 
     @Test

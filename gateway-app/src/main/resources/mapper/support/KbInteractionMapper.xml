@@ -13,6 +13,8 @@
       COALESCE(SUM(CASE WHEN kind = 'SEARCH' THEN 1 ELSE 0 END), 0) AS search_count,
       COALESCE(COUNT(DISTINCT CASE WHEN kind = 'HELPFUL' AND user_id IS NOT NULL
           THEN CONCAT(user_id, ':', COALESCE(article_id, 0)) END), 0) AS helpful_count,
+      COALESCE(COUNT(DISTINCT CASE WHEN kind = 'UNHELPFUL' AND user_id IS NOT NULL
+          THEN CONCAT(user_id, ':', COALESCE(article_id, 0)) END), 0) AS unhelpful_count,
       COALESCE(COUNT(DISTINCT CASE WHEN kind = 'HELPFUL' AND user_id IS NOT NULL
           AND NOT EXISTS (
             SELECT 1 FROM support_tickets t
@@ -21,6 +23,9 @@
               AND t.created_at &lt; DATE_ADD(e.created_at, INTERVAL #{windowMinutes} MINUTE)
           ) THEN CONCAT(user_id, ':', COALESCE(article_id, 0)) END), 0) AS deflected_count
     FROM kb_interactions e
+    <where>
+      <if test="since != null">e.created_at &gt;= #{since}</if>
+    </where>
   </select>
 
 </mapper>

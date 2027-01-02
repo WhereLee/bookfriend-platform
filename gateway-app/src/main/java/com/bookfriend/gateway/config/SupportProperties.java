@@ -61,6 +61,10 @@ public class SupportProperties {
     @Min(1)
     private int kbDeflectionWindowMinutes = 1440;
 
+    /** SUP-22: lookback window (days) for KB metrics; 0 counts all time. */
+    @Min(0)
+    private int kbMetricsWindowDays = 30;
+
     public long getFirstResponseMinutes() {
         return firstResponseMinutes;
     }
@@ -153,6 +157,14 @@ public class SupportProperties {
 
     public void setAutoCloseDays(int autoCloseDays) {
         this.autoCloseDays = autoCloseDays;
+    }
+
+    public int getKbMetricsWindowDays() {
+        return kbMetricsWindowDays;
+    }
+
+    public void setKbMetricsWindowDays(int kbMetricsWindowDays) {
+        this.kbMetricsWindowDays = kbMetricsWindowDays;
     }
 
     public int getKbDeflectionWindowMinutes() {

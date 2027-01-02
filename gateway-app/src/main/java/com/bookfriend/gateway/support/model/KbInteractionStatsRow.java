@@ -5,6 +5,7 @@ public class KbInteractionStatsRow {
 
     private Integer searchCount;
     private Integer helpfulCount;
+    private Integer unhelpfulCount;
     private Integer deflectedCount;
 
     public Integer getSearchCount() {
@@ -29,5 +30,13 @@ public class KbInteractionStatsRow {
 
     public void setDeflectedCount(Integer deflectedCount) {
         this.deflectedCount = deflectedCount;
+    }
+
+    public Integer getUnhelpfulCount() {
+        return unhelpfulCount;
+    }
+
+    public void setUnhelpfulCount(Integer unhelpfulCount) {
+        this.unhelpfulCount = unhelpfulCount;
     }
 }

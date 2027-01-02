@@ -31,7 +31,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class SupportTimelineService {
 
-    private static final int AUDIT_PAGE_LIMIT = 2000;
+    private static final int AUDIT_PAGE_LIMIT = 500;
+    private static final int MAX_AUDIT_ROWS = 5000;
     private static final int EXCERPT_CHARS = 80;
     private static final Logger log = LoggerFactory.getLogger(SupportTimelineService.class);
     private static final int DEFAULT_PAGE_SIZE = 50;
@@ -63,7 +64,8 @@ public class SupportTimelineService {
     /** D6: cursor-paginated timeline, ordered by (at, seq); default 50, max 200 per page. */
     public TimelinePage forOps(String ticketNo, String cursor, Integer limit) {
         SupportTicketRow ticket = requireTicket(ticketNo);
-        return page(build(ticket, true), cursor, limit);
+        BuildResult built = build(ticket, true);
+        return page(built.entries(), cursor, limit, built.auditTruncated());
     }
 
     public TimelinePage forReader(long userId, String ticketNo) {
@@ -75,11 +77,12 @@ public class SupportTimelineService {
         if (ticket == null || ticket.getUserId() != userId) {
             throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
         }
-        return page(build(ticket, false), cursor, limit);
+        BuildResult built = build(ticket, false);
+        return page(built.entries(), cursor, limit, built.auditTruncated());
     }
 
     /** Applies keyset pagination over the fully ordered entries and returns the page + next cursor. */
-    private TimelinePage page(List<Entry> entries, String rawCursor, Integer rawLimit) {
+    private TimelinePage page(List<Entry> entries, String rawCursor, Integer rawLimit, boolean auditTruncated) {
         int size = rawLimit == null ? DEFAULT_PAGE_SIZE : rawLimit;
         if (size < 1 || size > MAX_PAGE_SIZE) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "limit 取值范围 1-" + MAX_PAGE_SIZE);
@@ -100,7 +103,7 @@ public class SupportTimelineService {
             Entry last = pageEntries.get(pageEntries.size() - 1);
             nextCursor = encodeCursor(last);
         }
-        return new TimelinePage(items, nextCursor);
+        return new TimelinePage(items, nextCursor, auditTruncated);
     }
 
     private static boolean afterCursor(Entry entry, Cursor cursor) {
@@ -155,7 +158,7 @@ public class SupportTimelineService {
         return ticket;
     }
 
-    private List<Entry> build(SupportTicketRow ticket, boolean opsView) {
+    private BuildResult build(SupportTicketRow ticket, boolean opsView) {
         List<Entry> entries = new ArrayList<>();
         long seq = 0;
         entries.add(new Entry(
@@ -207,9 +210,31 @@ public class SupportTimelineService {
             }
         }
 
-        List<AuditTrailQuery.AuditEntry> auditRows;
+        // SUP-28: page through the audit trail by id cursor instead of reading only one capped
+        // block; only when the hard safety cap is hit does the timeline report auditTruncated.
+        List<AuditTrailQuery.AuditEntry> auditRows = new ArrayList<>();
+        boolean auditTruncated = false;
         try {
-            auditRows = auditTrailQuery.latestForTarget("TICKET", ticket.getTicketNo(), AUDIT_PAGE_LIMIT);
+            Long beforeId = null;
+            while (auditRows.size() < MAX_AUDIT_ROWS) {
+                List<AuditTrailQuery.AuditEntry> page =
+                        auditTrailQuery.pageForTarget("TICKET", ticket.getTicketNo(), beforeId, AUDIT_PAGE_LIMIT);
+                if (page == null || page.isEmpty()) {
+                    break;
+                }
+                auditRows.addAll(page);
+                if (page.size() < AUDIT_PAGE_LIMIT) {
+                    break;
+                }
+                Long lastId = page.get(page.size() - 1).id();
+                if (lastId == null || lastId.equals(beforeId)) {
+                    break;
+                }
+                beforeId = lastId;
+                if (auditRows.size() >= MAX_AUDIT_ROWS) {
+                    auditTruncated = true;
+                }
+            }
         } catch (RuntimeException e) {
             // AUTH-12: an audit read failure degrades the timeline to domain facts instead of 500.
             log.warn(
@@ -261,10 +286,13 @@ public class SupportTimelineService {
                     detail));
         }
 
+        // SUP-28: chronological order by (created_at, source id) so ties resolve by row id.
         entries.sort(Comparator.comparing(Entry::at, Comparator.nullsLast(Comparator.naturalOrder()))
                 .thenComparingLong(Entry::seq));
-        return entries;
+        return new BuildResult(entries, auditTruncated);
     }
+
+    private record BuildResult(List<Entry> entries, boolean auditTruncated) {}
 
     private String opsName(String raw) {
         if (raw == null || raw.isBlank()) {
@@ -334,8 +362,11 @@ public class SupportTimelineService {
     public record TimelineItem(
             Instant at, String action, String label, String actorType, String actorName, String detail) {}
 
-    /** One cursor page of timeline entries; {@code nextCursor} is null when there is no more. */
-    public record TimelinePage(List<TimelineItem> items, String nextCursor) {}
+    /**
+     * One cursor page of timeline entries; {@code nextCursor} is null when there is no more and
+     * {@code auditTruncated} is true only when the safety cap on audit rows was reached (SUP-28).
+     */
+    public record TimelinePage(List<TimelineItem> items, String nextCursor, boolean auditTruncated) {}
 
     private record Cursor(long atMs, long seq) {}
 }

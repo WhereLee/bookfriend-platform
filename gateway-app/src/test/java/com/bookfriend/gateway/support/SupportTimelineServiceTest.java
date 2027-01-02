@@ -49,7 +49,8 @@ class SupportTimelineServiceTest {
         reply.setCreatedAt(Instant.parse("2027-01-01T00:10:00Z"));
         when(ticketMapper.listMessages(1L)).thenReturn(List.of(opening, reply));
 
-        when(auditQuery.latestForTarget(eq("TICKET"), eq("btk_degraded1"), anyInt()))
+        when(auditQuery.pageForTarget(
+                        eq("TICKET"), eq("btk_degraded1"), org.mockito.ArgumentMatchers.isNull(), anyInt()))
                 .thenThrow(new IllegalStateException("audit store down"));
 
         SupportTimelineService service =

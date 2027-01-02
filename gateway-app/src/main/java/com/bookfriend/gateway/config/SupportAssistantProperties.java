@@ -27,6 +27,22 @@ public class SupportAssistantProperties {
     @Min(32)
     private int maxTokens = 400;
 
+    /** SUP-13: per-operator assistant generations allowed per minute (0 disables the limit). */
+    @Min(0)
+    private int rateLimitPerMinute = 30;
+
+    /** SUP-13: consecutive LLM failures that open the circuit (0 disables the breaker). */
+    @Min(0)
+    private int circuitFailureThreshold = 5;
+
+    /** SUP-13: how long the circuit stays open before the LLM is tried again. */
+    @Min(0)
+    private long circuitOpenSeconds = 60;
+
+    /** SUP-13: short TTL for repeated (ticket, kind, revision) results; 0 disables caching. */
+    @Min(0)
+    private long cacheTtlSeconds = 15;
+
     public String getProvider() {
         return provider;
     }
@@ -73,5 +89,37 @@ public class SupportAssistantProperties {
 
     public void setMaxTokens(int maxTokens) {
         this.maxTokens = maxTokens;
+    }
+
+    public int getRateLimitPerMinute() {
+        return rateLimitPerMinute;
+    }
+
+    public void setRateLimitPerMinute(int rateLimitPerMinute) {
+        this.rateLimitPerMinute = rateLimitPerMinute;
+    }
+
+    public int getCircuitFailureThreshold() {
+        return circuitFailureThreshold;
+    }
+
+    public void setCircuitFailureThreshold(int circuitFailureThreshold) {
+        this.circuitFailureThreshold = circuitFailureThreshold;
+    }
+
+    public long getCircuitOpenSeconds() {
+        return circuitOpenSeconds;
+    }
+
+    public void setCircuitOpenSeconds(long circuitOpenSeconds) {
+        this.circuitOpenSeconds = circuitOpenSeconds;
+    }
+
+    public long getCacheTtlSeconds() {
+        return cacheTtlSeconds;
+    }
+
+    public void setCacheTtlSeconds(long cacheTtlSeconds) {
+        this.cacheTtlSeconds = cacheTtlSeconds;
     }
 }

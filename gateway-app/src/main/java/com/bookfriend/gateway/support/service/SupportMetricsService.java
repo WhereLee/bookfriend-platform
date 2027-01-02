@@ -7,11 +7,12 @@ import com.bookfriend.gateway.support.mapper.KbInteractionMapper;
 import com.bookfriend.gateway.support.mapper.SupportTicketMapper;
 import com.bookfriend.gateway.support.model.AdoptedDraftRow;
 import com.bookfriend.gateway.support.model.AssistantStatsRow;
-import com.bookfriend.gateway.support.model.KbArticleRow;
 import com.bookfriend.gateway.support.model.KbInteractionStatsRow;
 import com.bookfriend.gateway.support.model.SupportMetricsRow;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Clock;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -33,34 +34,37 @@ public class SupportMetricsService {
     private final KbInteractionMapper kbInteractionMapper;
     private final AssistantRunMapper assistantRunMapper;
     private final SupportProperties supportProperties;
+    private final Clock clock;
 
     public SupportMetricsService(
             SupportTicketMapper ticketMapper,
             KbArticleMapper kbArticleMapper,
             KbInteractionMapper kbInteractionMapper,
             AssistantRunMapper assistantRunMapper,
-            SupportProperties supportProperties) {
+            SupportProperties supportProperties,
+            Clock clock) {
         this.ticketMapper = ticketMapper;
         this.kbArticleMapper = kbArticleMapper;
         this.kbInteractionMapper = kbInteractionMapper;
         this.assistantRunMapper = assistantRunMapper;
         this.supportProperties = supportProperties;
+        this.clock = clock;
     }
 
     public TicketMetrics metrics() {
         SupportMetricsRow row = ticketMapper.selectMetrics();
         Double firstResponseMedian = medianMinutes(ticketMapper.selectFirstResponseSeconds());
         Double resolveMedian = medianMinutes(ticketMapper.selectResolveSeconds());
-        int helpful = 0;
-        int unhelpful = 0;
-        for (KbArticleRow article : kbArticleMapper.listAll()) {
-            helpful += article.getHelpfulCount() == null ? 0 : article.getHelpfulCount();
-            unhelpful += article.getUnhelpfulCount() == null ? 0 : article.getUnhelpfulCount();
-        }
         int satisfied = nz(row == null ? null : row.getSatisfiedCount());
         int unsatisfied = nz(row == null ? null : row.getUnsatisfiedCount());
+        // SUP-22: helpful/unhelpful now come from the same detail-row counters as deflection
+        // (counted on kb_interactions with a lookback window), not the article aggregate columns.
+        int kbWindowDays = supportProperties.getKbMetricsWindowDays();
+        java.time.Instant since = kbWindowDays > 0 ? clock.instant().minus(kbWindowDays, ChronoUnit.DAYS) : null;
         KbInteractionStatsRow kbStats =
-                kbInteractionMapper.selectStats(supportProperties.getKbDeflectionWindowMinutes());
+                kbInteractionMapper.selectStats(supportProperties.getKbDeflectionWindowMinutes(), since);
+        int helpful = kbStats == null ? 0 : nz(kbStats.getHelpfulCount());
+        int unhelpful = kbStats == null ? 0 : nz(kbStats.getUnhelpfulCount());
         int kbSearchCount = kbStats == null ? 0 : nz(kbStats.getSearchCount());
         int kbHelpfulFeedbackCount = kbStats == null ? 0 : nz(kbStats.getHelpfulCount());
         int kbDeflectedCount = kbStats == null ? 0 : nz(kbStats.getDeflectedCount());
