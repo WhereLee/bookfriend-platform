@@ -1,7 +1,8 @@
-package com.bookfriend.gateway.query.model;
+package com.bookfriend.gateway.gateway.model;
 
-/** Per-model usage aggregate over a reader's chat requests. */
-public class UsageModelRow {
+/** Per-model usage aggregate over a reader's chat requests (gateway-owned read row). */
+public class ChatUsageModelRow {
+
     private String model;
     private long requests;
     private long failedRequests;

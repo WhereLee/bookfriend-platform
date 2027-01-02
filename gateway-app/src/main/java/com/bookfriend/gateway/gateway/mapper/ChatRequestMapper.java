@@ -90,4 +90,26 @@ public interface ChatRequestMapper {
             @Param("requestId") String requestId,
             @Param("beforeId") Long beforeId,
             @Param("limit") int limit);
+
+    /** Reader usage summary: per-model aggregate over the reader's requests in {@code [from, to)}. */
+    java.util.List<com.bookfriend.gateway.gateway.model.ChatUsageModelRow> sumByModel(
+            @Param("userId") long userId, @Param("from") Instant from, @Param("to") Instant to);
+
+    /** Reader usage summary: per-client-feature aggregate in {@code [from, to)}. */
+    java.util.List<com.bookfriend.gateway.gateway.model.ChatUsageClientRow> sumByClient(
+            @Param("userId") long userId, @Param("from") Instant from, @Param("to") Instant to);
+
+    /** Reader usage summary: per-business-day aggregate in {@code [from, to)}. */
+    java.util.List<com.bookfriend.gateway.gateway.model.ChatUsageDailyRow> sumDaily(
+            @Param("userId") long userId,
+            @Param("from") Instant from,
+            @Param("to") Instant to,
+            @Param("offsetMinutes") int offsetMinutes);
+
+    /** Reader usage summary: failed-request accounting in {@code [from, to)}. */
+    com.bookfriend.gateway.gateway.model.ChatUsageFailedRow failedStats(
+            @Param("userId") long userId, @Param("from") Instant from, @Param("to") Instant to);
+
+    /** Reader usage summary: total cost micros in {@code [from, to)}. */
+    long sumCost(@Param("userId") long userId, @Param("from") Instant from, @Param("to") Instant to);
 }

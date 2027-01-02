@@ -1,7 +1,8 @@
-package com.bookfriend.gateway.query.model;
+package com.bookfriend.gateway.gateway.model;
 
-/** Per-business-day usage aggregate (business timezone via minute offset). */
-public class UsageDailyRow {
+/** Per-day usage aggregate over a reader's chat requests (business-day formatted). */
+public class ChatUsageDailyRow {
+
     private String day;
     private long requests;
     private long costMicros;

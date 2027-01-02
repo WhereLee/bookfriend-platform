@@ -41,6 +41,7 @@ public class WalletEvidenceQueryImpl implements WalletEvidenceQuery {
                 row.getSubBalanceMicros().amount(),
                 row.getSubHeldMicros().amount(),
                 row.getPackBalanceMicros().amount(),
-                row.getPackHeldMicros().amount());
+                row.getPackHeldMicros().amount(),
+                row.getUpdatedAt());
     }
 }

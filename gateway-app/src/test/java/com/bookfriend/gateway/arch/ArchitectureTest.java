@@ -373,6 +373,44 @@ class ArchitectureTest {
     }
 
     @Test
+    void queryReadModelUsesPortsInsteadOfForeignMappersOrRows() {
+        noClasses()
+                .that()
+                .resideInAPackage("com.bookfriend.gateway.query..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage(
+                        "com.bookfriend.gateway.aop.mapper..",
+                        "com.bookfriend.gateway.auth.mapper..",
+                        "com.bookfriend.gateway.billing.mapper..",
+                        "com.bookfriend.gateway.gateway.mapper..",
+                        "com.bookfriend.gateway.gateway.upstream.mapper..",
+                        "com.bookfriend.gateway.metering.mapper..",
+                        "com.bookfriend.gateway.notify.mapper..",
+                        "com.bookfriend.gateway.outbox.mapper..",
+                        "com.bookfriend.gateway.payment.mapper..",
+                        "com.bookfriend.gateway.reconciliation.mapper..",
+                        "com.bookfriend.gateway.support.mapper..",
+                        "com.bookfriend.gateway.wallet.mapper..",
+                        "com.bookfriend.gateway.aop.model..",
+                        "com.bookfriend.gateway.auth.model..",
+                        "com.bookfriend.gateway.billing.model..",
+                        "com.bookfriend.gateway.gateway.model..",
+                        "com.bookfriend.gateway.gateway.upstream.model..",
+                        "com.bookfriend.gateway.metering.model..",
+                        "com.bookfriend.gateway.notify.model..",
+                        "com.bookfriend.gateway.outbox.model..",
+                        "com.bookfriend.gateway.payment.model..",
+                        "com.bookfriend.gateway.reconciliation.model..",
+                        "com.bookfriend.gateway.support.model..",
+                        "com.bookfriend.gateway.wallet.model..")
+                .because(
+                        "query is a presentation read layer: it composes domain read ports and must not reach into other domains' mappers or persistence rows")
+                .allowEmptyShould(true)
+                .check(productionClasses);
+    }
+
+    @Test
     void opsControllersMustDeclarePreAuthorize() {
         com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes()
                 .that()

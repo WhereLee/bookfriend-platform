@@ -1,5 +1,6 @@
 package com.bookfriend.gateway.port;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.Map;
 
@@ -11,5 +12,10 @@ public interface WalletEvidenceQuery {
     /** Batch lookup for list views: users without a wallet row are absent from the result map. */
     Map<Long, WalletSnapshot> snapshots(Collection<Long> userIds);
 
-    record WalletSnapshot(long subBalanceMicros, long subHeldMicros, long packBalanceMicros, long packHeldMicros) {}
+    record WalletSnapshot(
+            long subBalanceMicros,
+            long subHeldMicros,
+            long packBalanceMicros,
+            long packHeldMicros,
+            Instant updatedAt) {}
 }

@@ -1,7 +1,8 @@
-package com.bookfriend.gateway.query.model;
+package com.bookfriend.gateway.gateway.model;
 
-/** Failed-request accounting: whether failed requests were charged (estimated) or released. */
-public class UsageFailedRow {
+/** Failed-request accounting aggregate (counts and charged micros) over a reader's chat requests. */
+public class ChatUsageFailedRow {
+
     private long failedCount;
     private long chargedCount;
     private long releasedCount;

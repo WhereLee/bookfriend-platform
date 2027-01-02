@@ -6,12 +6,8 @@ import com.bookfriend.gateway.common.api.ErrorAction;
 import com.bookfriend.gateway.common.api.ErrorActionProvider;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.time.BusinessCalendar;
-import com.bookfriend.gateway.metering.service.PricingService;
-import com.bookfriend.gateway.query.mapper.ReaderStatsMapper;
-import com.bookfriend.gateway.query.model.UsageClientRow;
-import com.bookfriend.gateway.query.model.UsageDailyRow;
-import com.bookfriend.gateway.query.model.UsageFailedRow;
-import com.bookfriend.gateway.query.model.UsageModelRow;
+import com.bookfriend.gateway.port.PricingMultiplierQuery;
+import com.bookfriend.gateway.port.ReaderUsageQuery;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -23,6 +19,8 @@ import org.springframework.stereotype.Service;
 /**
  * Reader usage summary: period usage, per-model/per-client breakdown, failed-request accounting,
  * recent burn and estimated days remaining, plus the same actionable options as the 402 error.
+ * Request aggregates come from {@link ReaderUsageQuery} (gateway-owned SQL); pricing multipliers
+ * from {@link PricingMultiplierQuery} (metering).
  */
 @Service
 public class UsageSummaryService {
@@ -31,27 +29,27 @@ public class UsageSummaryService {
     private static final int MAX_RANGE_DAYS = 400;
     private static final int BURN_WINDOW_DAYS = 7;
 
-    private final ReaderStatsMapper statsMapper;
+    private final ReaderUsageQuery usageQuery;
     private final ReaderQueryService readerQueryService;
     private final ReaderSubscriptionService subscriptionService;
     private final ErrorActionProvider errorActionProvider;
-    private final PricingService pricingService;
+    private final PricingMultiplierQuery pricingMultiplierQuery;
     private final BusinessCalendar calendar;
     private final Clock clock;
 
     public UsageSummaryService(
-            ReaderStatsMapper statsMapper,
+            ReaderUsageQuery usageQuery,
             ReaderQueryService readerQueryService,
             ReaderSubscriptionService subscriptionService,
             ErrorActionProvider errorActionProvider,
-            PricingService pricingService,
+            PricingMultiplierQuery pricingMultiplierQuery,
             BusinessCalendar calendar,
             Clock clock) {
-        this.statsMapper = statsMapper;
+        this.usageQuery = usageQuery;
         this.readerQueryService = readerQueryService;
         this.subscriptionService = subscriptionService;
         this.errorActionProvider = errorActionProvider;
-        this.pricingService = pricingService;
+        this.pricingMultiplierQuery = pricingMultiplierQuery;
         this.calendar = calendar;
         this.clock = clock;
     }
@@ -84,26 +82,24 @@ public class UsageSummaryService {
 
         ReaderQueryService.WalletView wallet = readerQueryService.wallet(userId);
         int offsetMinutes = calendar.offsetMinutesAt(from);
-        List<ModelUsage> byModel = statsMapper.sumByModel(userId, from, to).stream()
-                .map(row -> toModelUsage(row))
+        List<ModelUsage> byModel = usageQuery.modelUsage(userId, from, to).stream()
+                .map(this::toModelUsage)
                 .toList();
-        List<ClientUsage> byClient = statsMapper.sumByClient(userId, from, to).stream()
+        List<ClientUsage> byClient = usageQuery.clientUsage(userId, from, to).stream()
                 .map(UsageSummaryService::toClientUsage)
                 .toList();
-        List<DailyUsage> daily = statsMapper.sumDaily(userId, from, to, offsetMinutes).stream()
+        List<DailyUsage> daily = usageQuery.dailyUsage(userId, from, to, offsetMinutes).stream()
                 .map(UsageSummaryService::toDailyUsage)
                 .toList();
-        UsageFailedRow failedRow = statsMapper.failedStats(userId, from, to);
-        FailedUsage failed = failedRow == null
-                ? new FailedUsage(0L, 0L, 0L, 0L)
-                : new FailedUsage(
-                        failedRow.getFailedCount(),
-                        failedRow.getChargedCount(),
-                        failedRow.getReleasedCount(),
-                        failedRow.getChargedMicros());
+        ReaderUsageQuery.FailedStats failedRow = usageQuery.failedStats(userId, from, to);
+        FailedUsage failed = new FailedUsage(
+                failedRow.failedCount(),
+                failedRow.chargedCount(),
+                failedRow.releasedCount(),
+                failedRow.chargedMicros());
 
         Instant burnFrom = now.minus(BURN_WINDOW_DAYS, ChronoUnit.DAYS);
-        long burnWindowMicros = statsMapper.sumCost(userId, burnFrom, now.plusSeconds(1));
+        long burnWindowMicros = usageQuery.sumCost(userId, burnFrom, now.plusSeconds(1));
         long dailyBurnMicros = burnWindowMicros / BURN_WINDOW_DAYS;
         Long estimatedDaysRemaining = null;
         if (dailyBurnMicros > 0) {
@@ -125,23 +121,23 @@ public class UsageSummaryService {
                 actions.isEmpty() ? null : actions);
     }
 
-    private ModelUsage toModelUsage(UsageModelRow row) {
+    private ModelUsage toModelUsage(ReaderUsageQuery.ModelUsage row) {
         return new ModelUsage(
-                row.getModel(),
-                row.getRequests(),
-                row.getFailedRequests(),
-                row.getPromptTokens(),
-                row.getCompletionTokens(),
-                row.getCostMicros(),
-                pricingService.multiplierFor(row.getModel()));
+                row.model(),
+                row.requests(),
+                row.failedRequests(),
+                row.promptTokens(),
+                row.completionTokens(),
+                row.costMicros(),
+                pricingMultiplierQuery.multiplierFor(row.model()));
     }
 
-    private static ClientUsage toClientUsage(UsageClientRow row) {
-        return new ClientUsage(row.getClientFeature(), row.getRequests(), row.getFailedRequests(), row.getCostMicros());
+    private static ClientUsage toClientUsage(ReaderUsageQuery.ClientUsage row) {
+        return new ClientUsage(row.clientFeature(), row.requests(), row.failedRequests(), row.costMicros());
     }
 
-    private static DailyUsage toDailyUsage(UsageDailyRow row) {
-        return new DailyUsage(row.getDay(), row.getRequests(), row.getCostMicros());
+    private static DailyUsage toDailyUsage(ReaderUsageQuery.DailyUsage row) {
+        return new DailyUsage(row.day(), row.requests(), row.costMicros());
     }
 
     private static Instant parseInstant(String raw, String name) {

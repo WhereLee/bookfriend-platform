@@ -110,4 +110,56 @@
     LIMIT #{limit}
   </select>
 
+  <select id="sumByModel" resultType="com.bookfriend.gateway.gateway.model.ChatUsageModelRow">
+    SELECT model,
+           COUNT(*) AS requests,
+           COALESCE(SUM(CASE WHEN status &lt;&gt; 'COMPLETED' THEN 1 ELSE 0 END), 0) AS failed_requests,
+           COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+           COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+           COALESCE(SUM(cost_micros), 0) AS cost_micros
+    FROM chat_requests
+    WHERE user_id = #{userId} AND created_at &gt;= #{from} AND created_at &lt; #{to}
+    GROUP BY model
+    ORDER BY cost_micros DESC, model
+  </select>
+
+  <select id="sumByClient" resultType="com.bookfriend.gateway.gateway.model.ChatUsageClientRow">
+    SELECT COALESCE(client_feature, 'default') AS client_feature,
+           COUNT(*) AS requests,
+           COALESCE(SUM(CASE WHEN status &lt;&gt; 'COMPLETED' THEN 1 ELSE 0 END), 0) AS failed_requests,
+           COALESCE(SUM(cost_micros), 0) AS cost_micros
+    FROM chat_requests
+    WHERE user_id = #{userId} AND created_at &gt;= #{from} AND created_at &lt; #{to}
+    GROUP BY COALESCE(client_feature, 'default')
+    ORDER BY cost_micros DESC, client_feature
+  </select>
+
+  <select id="sumDaily" resultType="com.bookfriend.gateway.gateway.model.ChatUsageDailyRow">
+    SELECT DATE_FORMAT(DATE_ADD(created_at, INTERVAL #{offsetMinutes} MINUTE), '%Y-%m-%d') AS day,
+           COUNT(*) AS requests,
+           COALESCE(SUM(cost_micros), 0) AS cost_micros
+    FROM chat_requests
+    WHERE user_id = #{userId} AND created_at &gt;= #{from} AND created_at &lt; #{to}
+    GROUP BY DATE_FORMAT(DATE_ADD(created_at, INTERVAL #{offsetMinutes} MINUTE), '%Y-%m-%d')
+    ORDER BY day
+  </select>
+
+  <select id="failedStats" resultType="com.bookfriend.gateway.gateway.model.ChatUsageFailedRow">
+    SELECT COALESCE(SUM(CASE WHEN status &lt;&gt; 'COMPLETED' THEN 1 ELSE 0 END), 0) AS failed_count,
+           COALESCE(SUM(CASE WHEN status &lt;&gt; 'COMPLETED' AND settle_status = 'SETTLED'
+                                  AND cost_micros &gt; 0 THEN 1 ELSE 0 END), 0) AS charged_count,
+           COALESCE(SUM(CASE WHEN status &lt;&gt; 'COMPLETED' AND settle_status = 'RELEASED'
+                             THEN 1 ELSE 0 END), 0) AS released_count,
+           COALESCE(SUM(CASE WHEN status &lt;&gt; 'COMPLETED' AND settle_status = 'SETTLED'
+                             THEN cost_micros ELSE 0 END), 0) AS charged_micros
+    FROM chat_requests
+    WHERE user_id = #{userId} AND created_at &gt;= #{from} AND created_at &lt; #{to}
+  </select>
+
+  <select id="sumCost" resultType="long">
+    SELECT COALESCE(SUM(cost_micros), 0)
+    FROM chat_requests
+    WHERE user_id = #{userId} AND created_at &gt;= #{from} AND created_at &lt; #{to}
+  </select>
+
 </mapper>
