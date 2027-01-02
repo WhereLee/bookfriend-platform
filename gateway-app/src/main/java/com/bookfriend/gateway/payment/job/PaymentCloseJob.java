@@ -1,6 +1,6 @@
 package com.bookfriend.gateway.payment.job;
 
-import com.bookfriend.gateway.jobs.JobLock;
+import com.bookfriend.gateway.common.lock.JobLock;
 import com.bookfriend.gateway.payment.service.PaymentMaintenanceService;
 import java.time.Duration;
 import net.logstash.logback.argument.StructuredArguments;

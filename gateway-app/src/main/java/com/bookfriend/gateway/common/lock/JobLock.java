@@ -1,4 +1,4 @@
-package com.bookfriend.gateway.jobs;
+package com.bookfriend.gateway.common.lock;
 
 import java.time.Clock;
 import java.time.Duration;

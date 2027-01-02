@@ -1,5 +1,6 @@
-package com.bookfriend.gateway.config;
+package com.bookfriend.gateway.bootstrap;
 
+import com.bookfriend.gateway.config.MqProperties;
 import com.bookfriend.gateway.mq.GatewayMessageListener;
 import org.apache.rocketmq.client.consumer.DefaultMQPushConsumer;
 import org.apache.rocketmq.client.exception.MQClientException;

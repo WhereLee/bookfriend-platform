@@ -1,5 +1,6 @@
 package com.bookfriend.gateway.jobs;
 
+import com.bookfriend.gateway.common.lock.JobLock;
 import com.bookfriend.gateway.common.time.BusinessCalendar;
 import com.bookfriend.gateway.payment.service.PaymentReconciliationService;
 import com.bookfriend.gateway.reconciliation.service.ReconciliationService;

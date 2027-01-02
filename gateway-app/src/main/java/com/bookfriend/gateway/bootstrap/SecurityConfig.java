@@ -1,4 +1,4 @@
-package com.bookfriend.gateway.config;
+package com.bookfriend.gateway.bootstrap;
 
 import com.bookfriend.gateway.auth.security.BearerAuthenticator;
 import com.bookfriend.gateway.auth.security.BearerTokenAuthFilter;
@@ -6,6 +6,7 @@ import com.bookfriend.gateway.common.security.OpenAiSecurityErrorWriter;
 import com.bookfriend.gateway.common.security.RestAccessDeniedHandler;
 import com.bookfriend.gateway.common.security.RestAuthenticationEntryPoint;
 import com.bookfriend.gateway.common.security.SecurityErrorWriter;
+import com.bookfriend.gateway.config.GatewayProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;

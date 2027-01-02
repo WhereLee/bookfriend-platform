@@ -1,4 +1,4 @@
-package com.bookfriend.gateway.config;
+package com.bookfriend.gateway.bootstrap;
 
 import com.bookfriend.gateway.auth.security.OpsAuditorReadOnlyInterceptor;
 import com.bookfriend.gateway.port.OpsScopeGuard;

@@ -231,7 +231,10 @@ class ArchitectureTest {
     void onlyAuthAndSeedTouchIdentityPersistence() {
         noClasses()
                 .that()
-                .resideOutsideOfPackages("com.bookfriend.gateway.auth..", "com.bookfriend.gateway.config..")
+                .resideOutsideOfPackages(
+                        "com.bookfriend.gateway.auth..",
+                        "com.bookfriend.gateway.config..",
+                        "com.bookfriend.gateway.bootstrap..")
                 .should()
                 .dependOnClassesThat()
                 .haveFullyQualifiedName("com.bookfriend.gateway.auth.mapper.UserMapper")
@@ -241,7 +244,10 @@ class ArchitectureTest {
                 .check(productionClasses);
         noClasses()
                 .that()
-                .resideOutsideOfPackages("com.bookfriend.gateway.auth..", "com.bookfriend.gateway.config..")
+                .resideOutsideOfPackages(
+                        "com.bookfriend.gateway.auth..",
+                        "com.bookfriend.gateway.config..",
+                        "com.bookfriend.gateway.bootstrap..")
                 .should()
                 .dependOnClassesThat()
                 .haveFullyQualifiedName("com.bookfriend.gateway.auth.mapper.RefreshTokenMapper")
@@ -250,7 +256,10 @@ class ArchitectureTest {
                 .check(productionClasses);
         noClasses()
                 .that()
-                .resideOutsideOfPackages("com.bookfriend.gateway.auth..", "com.bookfriend.gateway.config..")
+                .resideOutsideOfPackages(
+                        "com.bookfriend.gateway.auth..",
+                        "com.bookfriend.gateway.config..",
+                        "com.bookfriend.gateway.bootstrap..")
                 .should()
                 .dependOnClassesThat()
                 .haveFullyQualifiedName("com.bookfriend.gateway.auth.mapper.ServiceTokenMapper")
@@ -259,7 +268,10 @@ class ArchitectureTest {
                 .check(productionClasses);
         noClasses()
                 .that()
-                .resideOutsideOfPackages("com.bookfriend.gateway.auth..", "com.bookfriend.gateway.config..")
+                .resideOutsideOfPackages(
+                        "com.bookfriend.gateway.auth..",
+                        "com.bookfriend.gateway.config..",
+                        "com.bookfriend.gateway.bootstrap..")
                 .should()
                 .dependOnClassesThat()
                 .haveFullyQualifiedName("com.bookfriend.gateway.auth.model.UserRow")
@@ -433,6 +445,20 @@ class ArchitectureTest {
                 .resideInAnyPackage("com.bookfriend.gateway.billing..", "com.bookfriend.gateway.wallet..")
                 .because("payment reads the catalog/grants and posts wallet refunds only through ..port..")
                 .allowEmptyShould(true)
+                .check(productionClasses);
+    }
+
+    /**
+     * I 波收尾: the top-level slices form a DAG. Domains meet only through ..port.., shared read
+     * services or the bootstrap composition root, so no domain can depend back on a caller.
+     */
+    @Test
+    void topLevelPackagesAreFreeOfCycles() {
+        com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices()
+                .matching("com.bookfriend.gateway.(*)..")
+                .should()
+                .beFreeOfCycles()
+                .because("domains must stay acyclic: cross-domain contracts live in ..port.. and wiring in bootstrap")
                 .check(productionClasses);
     }
 

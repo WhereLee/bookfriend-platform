@@ -1,6 +1,7 @@
 package com.bookfriend.gateway.jobs;
 
 import com.bookfriend.gateway.auth.service.AuthRetentionService;
+import com.bookfriend.gateway.common.lock.JobLock;
 import java.time.Duration;
 import net.logstash.logback.argument.StructuredArguments;
 import org.slf4j.Logger;

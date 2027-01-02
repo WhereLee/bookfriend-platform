@@ -1,5 +1,6 @@
 package com.bookfriend.gateway.jobs;
 
+import com.bookfriend.gateway.common.lock.JobLock;
 import com.bookfriend.gateway.support.service.SupportAttachmentCleanupService;
 import java.time.Duration;
 import net.logstash.logback.argument.StructuredArguments;

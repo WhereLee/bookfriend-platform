@@ -1,4 +1,4 @@
-package com.bookfriend.gateway.config;
+package com.bookfriend.gateway.bootstrap;
 
 import com.bookfriend.gateway.auth.mapper.UserMapper;
 import com.bookfriend.gateway.auth.model.UserRow;
@@ -11,6 +11,7 @@ import com.bookfriend.gateway.billing.service.EntitlementService;
 import com.bookfriend.gateway.billing.service.SubscriptionService;
 import com.bookfriend.gateway.common.crypto.Keyring;
 import com.bookfriend.gateway.common.money.Micros;
+import com.bookfriend.gateway.config.GatewayProperties;
 import com.bookfriend.gateway.gateway.upstream.mapper.UpstreamChannelMapper;
 import com.bookfriend.gateway.gateway.upstream.model.UpstreamChannelRow;
 import com.bookfriend.gateway.metering.mapper.PricingRuleMapper;
