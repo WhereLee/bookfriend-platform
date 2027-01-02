@@ -261,3 +261,5 @@ CORS：`bf.gateway.cors.allowed-origins`（`GATEWAY_CORS_ALLOWED_ORIGINS`，逗�
 > 第二十九轮（G6 `8204e4b`，`OPS-13`）：`ops.js` 拆为 `ops-core/overview/gateway/finance/support/accounts.js` 6 个模块 + 引导脚本（`ops.html` 按序引入）；运营页新增大额调账复核、订单/退款查询与退款、请求查询、用户重置密码、套餐/额度包改价与上下架、对账运行记录；契约测试改为逐模块校验。验证 gateway **196** + virtualpay **20** = **216 例 0 失败**。中危 52/52 清零。
 
 > 第三十轮（H1 `49d6d16`，低危 9 条）：`V30` 请求结算终态 `CLOSED_UNSETTLED`/`SETTLE_FAILED`；时间线消息表为主源 + 审计降级；钱包发放/释放归属与影响行数校验；429 `X-RateLimit-Scope` 头 + TPM 预占输出上限默认 1024；webhook 500 统一 `code` 信封；`/api/ops/outbox` 查询与 FAILED 重放。验证 gateway **199** + virtualpay **20** = **219 例 0 失败**。
+
+> 第三十一轮（H2a `6d30d94`，工单域低危）：`V31` 通知 kind 加 `TICKET_REOPENED`、`assistant_runs` 加 `adopted_at/adopted_by`；retriage 写 `OPS_OVERRIDE` 与重开通知；`FOR UPDATE OF t` 只锁工单行；按优先级 SLA 配置；重复候选 24h/200 专查；草稿采纳归属与一次性占坑；assistant provider 启动校验与 degraded 语义；附件 UTF-8/PDF 校验与用户 24h 上传配额；KB q≤64 与已发布目录缓存；唯一键冲突 409；CSV 公式注入中和；区间上限修正；无钱包全 0 视图。验证 CI gateway **203** + virtualpay **20** = **223 例 0 失败**。
