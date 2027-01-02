@@ -1,8 +1,7 @@
 package com.bookfriend.gateway.admin.service;
 
 import com.bookfriend.gateway.common.log.LogMasking;
-import com.bookfriend.gateway.notify.model.OutboundMessageRow;
-import com.bookfriend.gateway.notify.service.OutboundMessageService;
+import com.bookfriend.gateway.port.OutboundOpsQuery;
 import java.time.Instant;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -18,27 +17,27 @@ public class OpsOutboundService {
     private static final Pattern CODE_PATTERN = Pattern.compile("(?<!\\d)\\d{6}(?!\\d)");
     private static final Pattern PHONE_PATTERN = Pattern.compile("^(\\+?\\d{2,3})\\d+(\\d{4})$");
 
-    private final OutboundMessageService outboundMessageService;
+    private final OutboundOpsQuery outboundOpsQuery;
 
-    public OpsOutboundService(OutboundMessageService outboundMessageService) {
-        this.outboundMessageService = outboundMessageService;
+    public OpsOutboundService(OutboundOpsQuery outboundOpsQuery) {
+        this.outboundOpsQuery = outboundOpsQuery;
     }
 
     public OutboundPage recent(Integer limit) {
-        return new OutboundPage(outboundMessageService.recent(limit).stream()
+        return new OutboundPage(outboundOpsQuery.recent(limit).stream()
                 .map(OpsOutboundService::masked)
                 .toList());
     }
 
-    private static OutboundMessageView masked(OutboundMessageRow row) {
+    private static OutboundMessageView masked(OutboundOpsQuery.OutboundMessage row) {
         return new OutboundMessageView(
-                row.getId(),
-                row.getChannel(),
-                maskRecipient(row.getRecipient()),
-                row.getTemplate(),
-                row.getSubject(),
-                maskBody(row.getBody()),
-                row.getCreatedAt());
+                row.id(),
+                row.channel(),
+                maskRecipient(row.recipient()),
+                row.template(),
+                row.subject(),
+                maskBody(row.body()),
+                row.createdAt());
     }
 
     private static String maskRecipient(String recipient) {

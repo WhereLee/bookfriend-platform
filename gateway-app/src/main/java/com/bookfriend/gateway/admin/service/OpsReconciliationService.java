@@ -5,8 +5,7 @@ import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.time.BusinessCalendar;
 import com.bookfriend.gateway.payment.service.PaymentReconciliationService;
-import com.bookfriend.gateway.reconciliation.model.ReconciliationItemRow;
-import com.bookfriend.gateway.reconciliation.model.ReconciliationRunRow;
+import com.bookfriend.gateway.port.OpsReconQuery;
 import com.bookfriend.gateway.reconciliation.service.ReconciliationService;
 import java.time.Clock;
 import java.time.Instant;
@@ -21,16 +20,19 @@ import org.springframework.stereotype.Service;
 public class OpsReconciliationService {
 
     private final ReconciliationService reconciliationService;
+    private final OpsReconQuery opsReconQuery;
     private final PaymentReconciliationService paymentReconciliationService;
     private final BusinessCalendar calendar;
     private final Clock clock;
 
     public OpsReconciliationService(
             ReconciliationService reconciliationService,
+            OpsReconQuery opsReconQuery,
             PaymentReconciliationService paymentReconciliationService,
             BusinessCalendar calendar,
             Clock clock) {
         this.reconciliationService = reconciliationService;
+        this.opsReconQuery = opsReconQuery;
         this.paymentReconciliationService = paymentReconciliationService;
         this.calendar = calendar;
         this.clock = clock;
@@ -70,8 +72,7 @@ public class OpsReconciliationService {
     }
 
     public Page<ReconRunView> listRuns(String kind, LocalDate bizDate, Long beforeId, Integer limit) {
-        ReconciliationService.Page<ReconciliationRunRow> page =
-                reconciliationService.listRuns(kind, bizDate, beforeId, limit);
+        OpsReconQuery.Page<OpsReconQuery.RunView> page = opsReconQuery.listRuns(kind, bizDate, beforeId, limit);
         return new Page<>(
                 page.items().stream().map(OpsReconciliationService::runView).toList(), page.nextBeforeId());
     }
@@ -85,14 +86,14 @@ public class OpsReconciliationService {
             Long runId,
             Long beforeId,
             Integer limit) {
-        ReconciliationService.Page<ReconciliationItemRow> page =
-                reconciliationService.listItems(kind, status, type, requestId, orderNo, runId, beforeId, limit);
+        OpsReconQuery.Page<OpsReconQuery.ItemView> page =
+                opsReconQuery.listItems(kind, status, type, requestId, orderNo, runId, beforeId, limit);
         return new Page<>(
                 page.items().stream().map(OpsReconciliationService::itemView).toList(), page.nextBeforeId());
     }
 
     public ReconItemView getItem(long itemId) {
-        return itemView(reconciliationService.getItem(itemId));
+        return itemView(opsReconQuery.getItem(itemId));
     }
 
     /** OPS-NEW-3: diff resolution goes through the admin service (no web -> domain call). */
@@ -101,28 +102,27 @@ public class OpsReconciliationService {
         return itemView(reconciliationService.resolveItem(operatorId, itemId, action, note));
     }
 
-    private static ReconRunView runView(ReconciliationRunRow row) {
-        return new ReconRunView(
-                row.getId(), row.getKind(), row.getBizDate(), row.getStatus(), row.getStartedAt(), row.getFinishedAt());
+    private static ReconRunView runView(OpsReconQuery.RunView row) {
+        return new ReconRunView(row.id(), row.kind(), row.bizDate(), row.status(), row.startedAt(), row.finishedAt());
     }
 
-    private static ReconItemView itemView(ReconciliationItemRow row) {
+    private static ReconItemView itemView(OpsReconQuery.ItemView row) {
         return new ReconItemView(
-                row.getId(),
-                row.getRunId(),
-                row.getKind(),
-                row.getRequestId(),
-                row.getOrderNo(),
-                row.getChannelId(),
-                row.getLocalMicros(),
-                row.getExternalMicros(),
-                row.getDiffMicros(),
-                row.getType(),
-                row.getStatus(),
-                row.getResolvedBy(),
-                row.getNote(),
-                row.getCreatedAt(),
-                row.getResolvedAt());
+                row.id(),
+                row.runId(),
+                row.kind(),
+                row.requestId(),
+                row.orderNo(),
+                row.channelId(),
+                row.localMicros(),
+                row.externalMicros(),
+                row.diffMicros(),
+                row.type(),
+                row.status(),
+                row.resolvedBy(),
+                row.note(),
+                row.createdAt(),
+                row.resolvedAt());
     }
 
     public record Page<T>(List<T> items, Long nextBeforeId) {}

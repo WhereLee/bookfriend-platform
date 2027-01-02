@@ -346,6 +346,33 @@ class ArchitectureTest {
     }
 
     @Test
+    void adminNeverDependsOnForeignDomainModels() {
+        noClasses()
+                .that()
+                .resideInAPackage("com.bookfriend.gateway.admin..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage(
+                        "com.bookfriend.gateway.aop.model..",
+                        "com.bookfriend.gateway.auth.model..",
+                        "com.bookfriend.gateway.billing.model..",
+                        "com.bookfriend.gateway.gateway.model..",
+                        "com.bookfriend.gateway.gateway.upstream.model..",
+                        "com.bookfriend.gateway.metering.model..",
+                        "com.bookfriend.gateway.notify.model..",
+                        "com.bookfriend.gateway.outbox.model..",
+                        "com.bookfriend.gateway.payment.model..",
+                        "com.bookfriend.gateway.query.model..",
+                        "com.bookfriend.gateway.reconciliation.model..",
+                        "com.bookfriend.gateway.support.model..",
+                        "com.bookfriend.gateway.wallet.model..")
+                .because(
+                        "admin is an application layer over domain read ports/services; foreign persistence rows and enums stay inside their domain")
+                .allowEmptyShould(true)
+                .check(productionClasses);
+    }
+
+    @Test
     void opsControllersMustDeclarePreAuthorize() {
         com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes()
                 .that()

@@ -12,10 +12,9 @@ import com.bookfriend.gateway.common.trace.TraceContext;
 import com.bookfriend.gateway.config.GatewayProperties;
 import com.bookfriend.gateway.port.OpsScopeGuard;
 import com.bookfriend.gateway.port.UserLookup;
+import com.bookfriend.gateway.port.WalletAdjustmentPort;
 import com.bookfriend.gateway.port.WalletEvidenceQuery;
 import com.bookfriend.gateway.reconciliation.service.ReconciliationService;
-import com.bookfriend.gateway.wallet.model.Bucket;
-import com.bookfriend.gateway.wallet.service.WalletService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.validation.constraints.NotNull;
@@ -44,7 +43,7 @@ public class OpsWalletAdjustmentService {
 
     private final UserLookup userLookup;
     private final WalletEvidenceQuery walletEvidenceQuery;
-    private final WalletService walletService;
+    private final WalletAdjustmentPort walletAdjustmentPort;
     private final ReconciliationService reconciliationService;
     private final AuditWriter auditWriter;
     private final OpsScopeGuard opsScope;
@@ -57,7 +56,7 @@ public class OpsWalletAdjustmentService {
     public OpsWalletAdjustmentService(
             UserLookup userLookup,
             WalletEvidenceQuery walletEvidenceQuery,
-            WalletService walletService,
+            WalletAdjustmentPort walletAdjustmentPort,
             ReconciliationService reconciliationService,
             AuditWriter auditWriter,
             OpsScopeGuard opsScope,
@@ -68,7 +67,7 @@ public class OpsWalletAdjustmentService {
             Clock clock) {
         this.userLookup = userLookup;
         this.walletEvidenceQuery = walletEvidenceQuery;
-        this.walletService = walletService;
+        this.walletAdjustmentPort = walletAdjustmentPort;
         this.reconciliationService = reconciliationService;
         this.auditWriter = auditWriter;
         this.opsScope = opsScope;
@@ -91,7 +90,7 @@ public class OpsWalletAdjustmentService {
         if (request.userId() == null || request.userId() <= 0) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "userId 不合法");
         }
-        Bucket bucket = parseBucket(request.bucket());
+        String bucket = normalizeBucket(request.bucket());
         long amount = request.amountMicros() == null ? 0L : request.amountMicros();
         if (amount == 0L) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "amountMicros 不能为 0");
@@ -109,7 +108,7 @@ public class OpsWalletAdjustmentService {
         if (dailyLimit > 0) {
             Instant now = clock.instant();
             Instant dayStart = calendar.startOfDay(calendar.bizDate(now));
-            long bookedToday = walletService.adjustmentsSince(dayStart);
+            long bookedToday = walletAdjustmentPort.adjustmentsSince(dayStart);
             if (bookedToday + abs > dailyLimit) {
                 throw new ApiException(ErrorCode.ADJUSTMENT_DAILY_LIMIT_EXCEEDED);
             }
@@ -136,7 +135,7 @@ public class OpsWalletAdjustmentService {
             approval.setKind("WALLET_ADJUST");
             approval.setRequesterId(operatorId);
             approval.setUserId(request.userId());
-            approval.setBucket(bucket.name());
+            approval.setBucket(bucket);
             approval.setDeltaMicros(amount);
             approval.setReason(reason);
             approval.setReconciliationItemId(reconItemId);
@@ -145,14 +144,7 @@ public class OpsWalletAdjustmentService {
             approval.setExpiresAt(now.plus(Duration.ofHours(24)));
             approvalMapper.insert(approval);
             return new AdjustResult(
-                    null,
-                    request.userId(),
-                    bucket.name(),
-                    amount,
-                    reason,
-                    reconItemId,
-                    "PENDING_APPROVAL",
-                    approval.getId());
+                    null, request.userId(), bucket, amount, reason, reconItemId, "PENDING_APPROVAL", approval.getId());
         }
         // OPS-9: audit before = the wallet balance snapshot immediately before the adjustment.
         WalletEvidenceQuery.WalletSnapshot before = walletEvidenceQuery.find(request.userId());
@@ -164,7 +156,7 @@ public class OpsWalletAdjustmentService {
             snapshot.put("packHeldMicros", before.packHeldMicros());
             com.bookfriend.gateway.aop.AuditBeforeContext.set(snapshot);
         }
-        String entryGroup = walletService.adjust(request.userId(), bucket, amount, reason, operatorId);
+        String entryGroup = walletAdjustmentPort.adjust(request.userId(), bucket, amount, reason, operatorId);
         if (reconItemId != null) {
             reconciliationService.markResolvedInTx(
                     reconItemId,
@@ -172,9 +164,8 @@ public class OpsWalletAdjustmentService {
                     operatorId,
                     "adjustment " + entryGroup + " amountMicros=" + amount + " reason=" + reason);
         }
-        writeInTxAudit(operatorId, request.userId(), bucket.name(), amount, reason, entryGroup, reconItemId);
-        return new AdjustResult(
-                entryGroup, request.userId(), bucket.name(), amount, reason, reconItemId, "APPLIED", null);
+        writeInTxAudit(operatorId, request.userId(), bucket, amount, reason, entryGroup, reconItemId);
+        return new AdjustResult(entryGroup, request.userId(), bucket, amount, reason, reconItemId, "APPLIED", null);
     }
 
     /**
@@ -185,7 +176,7 @@ public class OpsWalletAdjustmentService {
     public AdjustResult applyApproved(long approverId, OpsApprovalRow approval) {
         opsScope.requireAny("FINANCE", "ADMIN");
         long userId = approval.getUserId();
-        Bucket bucket = parseBucket(approval.getBucket());
+        String bucket = normalizeBucket(approval.getBucket());
         long amount = approval.getDeltaMicros();
         String reason = approval.getReason();
         Long reconItemId = approval.getReconciliationItemId();
@@ -204,7 +195,7 @@ public class OpsWalletAdjustmentService {
             snapshot.put("packHeldMicros", before.packHeldMicros());
             com.bookfriend.gateway.aop.AuditBeforeContext.set(snapshot);
         }
-        String entryGroup = walletService.adjust(userId, bucket, amount, reason, approverId);
+        String entryGroup = walletAdjustmentPort.adjust(userId, bucket, amount, reason, approverId);
         if (reconItemId != null) {
             reconciliationService.markResolvedInTx(
                     reconItemId,
@@ -212,9 +203,8 @@ public class OpsWalletAdjustmentService {
                     approverId,
                     "adjustment " + entryGroup + " amountMicros=" + amount + " reason=" + reason);
         }
-        writeInTxAudit(approverId, userId, bucket.name(), amount, reason, entryGroup, reconItemId);
-        return new AdjustResult(
-                entryGroup, userId, bucket.name(), amount, reason, reconItemId, "APPROVED", approval.getId());
+        writeInTxAudit(approverId, userId, bucket, amount, reason, entryGroup, reconItemId);
+        return new AdjustResult(entryGroup, userId, bucket, amount, reason, reconItemId, "APPROVED", approval.getId());
     }
 
     private void writeInTxAudit(
@@ -250,12 +240,12 @@ public class OpsWalletAdjustmentService {
                 TraceContext.currentTraceId());
     }
 
-    private static Bucket parseBucket(String raw) {
-        if ("SUBSCRIPTION".equals(raw)) {
-            return Bucket.SUBSCRIPTION;
+    private static String normalizeBucket(String raw) {
+        if (WalletAdjustmentPort.BUCKET_SUBSCRIPTION.equals(raw)) {
+            return WalletAdjustmentPort.BUCKET_SUBSCRIPTION;
         }
-        if ("PACK".equals(raw)) {
-            return Bucket.PACK;
+        if (WalletAdjustmentPort.BUCKET_PACK.equals(raw)) {
+            return WalletAdjustmentPort.BUCKET_PACK;
         }
         throw new ApiException(ErrorCode.INVALID_REQUEST, "bucket 仅支持 SUBSCRIPTION 或 PACK");
     }

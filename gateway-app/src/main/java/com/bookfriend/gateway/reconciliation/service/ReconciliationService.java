@@ -6,10 +6,10 @@ import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.id.Tokens;
 import com.bookfriend.gateway.common.metrics.GatewayMetrics;
 import com.bookfriend.gateway.common.time.BusinessCalendar;
+import com.bookfriend.gateway.port.OpsReconQuery;
 import com.bookfriend.gateway.reconciliation.mapper.ReconciliationMapper;
 import com.bookfriend.gateway.reconciliation.model.LedgerGroupSumRow;
 import com.bookfriend.gateway.reconciliation.model.ReconciliationItemRow;
-import com.bookfriend.gateway.reconciliation.model.ReconciliationRunRow;
 import com.bookfriend.gateway.reconciliation.model.SettledRequestCheckRow;
 import com.bookfriend.gateway.reconciliation.model.StuckHoldRow;
 import com.bookfriend.gateway.reconciliation.model.WalletCheckRow;
@@ -84,59 +84,16 @@ public class ReconciliationService {
         return execute(KIND_LEDGER, bizDate, () -> doRunLedger(bizDate));
     }
 
-    /** OPS-14: keyset-paginated run list (id descending) with an explicit page shape. */
-    public Page<ReconciliationRunRow> listRuns(String kind, LocalDate bizDate, Long beforeId, Integer limit) {
-        String safeKind = kind == null || kind.isBlank() ? null : requireKind(kind);
-        int size = normalizeLimit(limit);
-        List<ReconciliationRunRow> rows = reconciliationMapper.selectRuns(safeKind, bizDate, beforeId, size + 1);
-        boolean hasMore = rows.size() > size;
-        List<ReconciliationRunRow> page = hasMore ? rows.subList(0, size) : rows;
-        Long next = hasMore ? page.get(page.size() - 1).getId() : null;
-        return new Page<>(page, next);
-    }
-
-    /** OPS-14: keyset-paginated diff list; queries {@code size + 1} to compute {@code nextBeforeId}. */
-    public Page<ReconciliationItemRow> listItems(
-            String kind,
-            String status,
-            String type,
-            String requestId,
-            String orderNo,
-            Long runId,
-            Long beforeId,
-            Integer limit) {
-        String safeKind = kind == null || kind.isBlank() ? null : requireKind(kind);
-        String safeStatus = status == null || status.isBlank() ? null : requireStatus(status);
-        int size = normalizeLimit(limit);
-        List<ReconciliationItemRow> rows = reconciliationMapper.selectItems(
-                safeKind,
-                safeStatus,
-                blankToNull(type),
-                blankToNull(requestId),
-                blankToNull(orderNo),
-                runId,
-                beforeId,
-                size + 1);
-        boolean hasMore = rows.size() > size;
-        List<ReconciliationItemRow> page = hasMore ? rows.subList(0, size) : rows;
-        Long next = hasMore ? page.get(page.size() - 1).getId() : null;
-        return new Page<>(page, next);
-    }
-
-    /** OPS-14: keyset page shape shared by run and item listings. */
-    public record Page<T>(List<T> items, Long nextBeforeId) {}
-
-    private static String blankToNull(String value) {
+    static String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
     }
 
     /** Read-only status probe used by ops adjustment before resolving an item. */
     public boolean isItemOpen(long itemId) {
-        ReconciliationItemRow item = getItem(itemId);
-        return STATUS_OPEN.equals(item.getStatus());
+        return STATUS_OPEN.equals(loadItem(itemId).getStatus());
     }
 
-    public ReconciliationItemRow getItem(long itemId) {
+    private ReconciliationItemRow loadItem(long itemId) {
         ReconciliationItemRow item = reconciliationMapper.selectItemById(itemId);
         if (item == null) {
             throw new ApiException(ErrorCode.NOT_FOUND, "对账差异不存在");
@@ -148,7 +105,7 @@ public class ReconciliationService {
     @org.springframework.security.access.prepost.PreAuthorize("hasRole('OPS')")
     @Transactional(rollbackFor = Exception.class)
     @AuditLog(action = "RECON_ITEM_RESOLVE", targetType = "RECON_ITEM", targetId = "#p1")
-    public ReconciliationItemRow resolveItem(long operatorId, long itemId, String action, String note) {
+    public OpsReconQuery.ItemView resolveItem(long operatorId, long itemId, String action, String note) {
         String targetStatus;
         if ("CONFIRM".equals(action)) {
             targetStatus = STATUS_RESOLVED;
@@ -158,23 +115,23 @@ public class ReconciliationService {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "action 仅支持 CONFIRM 或 IGNORE");
         }
         String cleanNote = requireNote(note);
-        ReconciliationItemRow item = getItem(itemId);
+        ReconciliationItemRow item = loadItem(itemId);
         if (!STATUS_OPEN.equals(item.getStatus())) {
             throw new ApiException(ErrorCode.CONFLICT, "该差异已处置");
         }
         markResolvedInTx(itemId, targetStatus, operatorId, cleanNote);
-        return getItem(itemId);
+        return itemView(loadItem(itemId));
     }
 
     /**
      * Marks an OPEN item resolved inside the caller's transaction (used by wallet-adjustment
-     * linking). Returns the updated row or throws when the item is missing / already handled.
+     * linking). Returns the updated view or throws when the item is missing / already handled.
      */
-    public ReconciliationItemRow markResolvedInTx(long itemId, String status, long resolvedBy, String resolutionNote) {
+    public OpsReconQuery.ItemView markResolvedInTx(long itemId, String status, long resolvedBy, String resolutionNote) {
         if (!STATUS_RESOLVED.equals(status) && !STATUS_IGNORED.equals(status)) {
             throw new IllegalArgumentException("unsupported resolution status: " + status);
         }
-        ReconciliationItemRow item = getItem(itemId);
+        ReconciliationItemRow item = loadItem(itemId);
         if (!STATUS_OPEN.equals(item.getStatus())) {
             throw new ApiException(ErrorCode.CONFLICT, "该差异已处置");
         }
@@ -193,7 +150,26 @@ public class ReconciliationService {
                 StructuredArguments.kv("itemType", item.getType()),
                 StructuredArguments.kv("status", status),
                 StructuredArguments.kv("resolvedBy", resolvedBy));
-        return getItem(itemId);
+        return itemView(loadItem(itemId));
+    }
+
+    static OpsReconQuery.ItemView itemView(ReconciliationItemRow row) {
+        return new OpsReconQuery.ItemView(
+                row.getId(),
+                row.getRunId(),
+                row.getKind(),
+                row.getRequestId(),
+                row.getOrderNo(),
+                row.getChannelId(),
+                row.getLocalMicros(),
+                row.getExternalMicros(),
+                row.getDiffMicros(),
+                row.getType(),
+                row.getStatus(),
+                row.getResolvedBy(),
+                row.getNote(),
+                row.getCreatedAt(),
+                row.getResolvedAt());
     }
 
     private RunResult execute(String kind, LocalDate bizDate, java.util.function.Supplier<RunResult> body) {
@@ -399,21 +375,21 @@ public class ReconciliationService {
         return 1;
     }
 
-    private static String requireKind(String kind) {
+    static String requireKind(String kind) {
         if (!KINDS.contains(kind)) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "kind 仅支持 USAGE、LEDGER 或 PAYMENT");
         }
         return kind;
     }
 
-    private static String requireStatus(String status) {
+    static String requireStatus(String status) {
         if (!ITEM_STATUSES.contains(status)) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "status 仅支持 OPEN、RESOLVED 或 IGNORED");
         }
         return status;
     }
 
-    private static int normalizeLimit(Integer limit) {
+    static int normalizeLimit(Integer limit) {
         if (limit == null) {
             return DEFAULT_LIMIT;
         }
