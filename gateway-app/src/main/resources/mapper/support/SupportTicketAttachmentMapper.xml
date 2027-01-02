@@ -38,4 +38,14 @@
     SELECT COUNT(*) FROM support_ticket_attachments WHERE ticket_id = #{ticketId}
   </select>
 
+  <select id="countByUploaderSince" resultType="int">
+    SELECT COUNT(*) FROM support_ticket_attachments
+    WHERE uploader_id = #{uploaderId} AND created_at &gt;= #{since}
+  </select>
+
+  <select id="sumBytesByUploaderSince" resultType="long">
+    SELECT COALESCE(SUM(size_bytes), 0) FROM support_ticket_attachments
+    WHERE uploader_id = #{uploaderId} AND created_at &gt;= #{since}
+  </select>
+
 </mapper>

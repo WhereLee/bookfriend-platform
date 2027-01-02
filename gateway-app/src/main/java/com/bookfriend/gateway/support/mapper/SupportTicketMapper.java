@@ -23,6 +23,13 @@ public interface SupportTicketMapper {
     List<SupportTicketRow> listByUser(
             @Param("userId") long userId, @Param("beforeId") Long beforeId, @Param("limit") int limit);
 
+    /** SUP-23: duplicate-detection candidates within the 24h window (newest first, hard cap). */
+    List<SupportTicketRow> listDuplicateCandidates(
+            @Param("userId") long userId,
+            @Param("category") String category,
+            @Param("since") Instant since,
+            @Param("limit") int limit);
+
     List<SupportTicketRow> listForOps(
             @Param("status") String status, @Param("beforeId") Long beforeId, @Param("limit") int limit);
 
@@ -96,6 +103,7 @@ public interface SupportTicketMapper {
             @Param("category") String category,
             @Param("priority") String priority,
             @Param("tags") String tags,
+            @Param("resolveDueAt") Instant resolveDueAt,
             @Param("now") Instant now);
 
     int rate(

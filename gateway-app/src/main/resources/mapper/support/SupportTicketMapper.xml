@@ -40,7 +40,21 @@
     FROM support_tickets t
     LEFT JOIN support_staff st ON st.user_id = t.assigned_ops_id
     WHERE t.ticket_no = #{ticketNo}
-    FOR UPDATE
+    FOR UPDATE OF t
+  </select>
+
+  <!-- SUP-32: lock only the ticket row; FOR UPDATE OF t keeps the staff join read-only so a
+       busy staff row does not serialize every ticket operation on that operator. -->
+  <select id="listDuplicateCandidates" resultType="com.bookfriend.gateway.support.model.SupportTicketRow">
+    SELECT <include refid="ticketColumns"/>,
+           (SELECT m.body FROM support_ticket_messages m
+             WHERE m.ticket_id = t.id AND m.author_role = 'READER'
+             ORDER BY m.id ASC LIMIT 1) AS description
+    FROM support_tickets t
+    LEFT JOIN support_staff st ON st.user_id = t.assigned_ops_id
+    WHERE t.user_id = #{userId} AND t.category = #{category} AND t.created_at &gt;= #{since}
+    ORDER BY t.id DESC
+    LIMIT #{limit}
   </select>
 
   <select id="listByUser" resultType="com.bookfriend.gateway.support.model.SupportTicketRow">
@@ -228,6 +242,8 @@
   <update id="updateTriageByOps">
     UPDATE support_tickets
     SET category = #{category}, priority = #{priority}, tags = #{tags}, priority_source = 'OPS',
+        triage_rule = 'OPS_OVERRIDE',
+        resolve_due_at = CASE WHEN status IN ('OPEN', 'IN_PROGRESS') THEN #{resolveDueAt} ELSE resolve_due_at END,
         updated_at = #{now}
     WHERE id = #{id}
   </update>

@@ -77,15 +77,36 @@ public class SupportAssistantService {
         this.clock = clock;
     }
 
+    /** SUP-15: fail at startup instead of silently treating an unknown provider value as auto. */
+    @jakarta.annotation.PostConstruct
+    void validateProvider() {
+        String configured = normalizedProvider();
+        if (!"auto".equals(configured) && !"template".equals(configured) && !"llm".equals(configured)) {
+            throw new IllegalStateException("bf.gateway.support.assistant.provider must be auto, template or llm; got: "
+                    + properties.getProvider());
+        }
+    }
+
+    private String normalizedProvider() {
+        return properties.getProvider() == null
+                ? "auto"
+                : properties.getProvider().trim().toLowerCase(Locale.ROOT);
+    }
+
     public AssistantStatus status() {
         boolean llmConfigured = llmAssistant.configured();
-        boolean templateOnly = "template".equalsIgnoreCase(properties.getProvider()) || !llmConfigured;
+        String configured = normalizedProvider();
+        boolean templateOnly = "template".equals(configured) || ("auto".equals(configured) && !llmConfigured);
+        // SUP-15: explicit llm without credentials stays visible as provider=llm + degraded=true.
+        boolean llmUnavailable = "llm".equals(configured) && !llmConfigured;
         return new AssistantStatus(
                 templateOnly ? "template" : "llm",
                 llmConfigured,
-                !llmConfigured,
+                llmUnavailable,
                 llmConfigured ? properties.getModel() : null,
-                llmConfigured ? null : "未配置模型，已使用确定性模板（template provider）");
+                llmUnavailable
+                        ? "已配置 llm 但缺少 base-url/api-key，已回退确定性模板"
+                        : (llmConfigured ? null : "未配置模型，已使用确定性模板（template provider）"));
     }
 
     @AuditLog(action = "ASSISTANT_GENERATED", targetType = "TICKET", targetId = "#p1")
@@ -124,21 +145,21 @@ public class SupportAssistantService {
         long startedNanos = System.nanoTime();
         String provider = "TEMPLATE";
         String model = null;
-        boolean degraded = true;
+        // SUP-15: degraded means "the LLM was intended but could not be used"; a deliberately
+        // configured template provider is a normal OK run, not a degraded one.
+        boolean degraded = false;
         String status = "OK";
         AssistantDraft draft = null;
-        String configured = properties.getProvider() == null
-                ? "auto"
-                : properties.getProvider().trim().toLowerCase(Locale.ROOT);
+        String configured = normalizedProvider();
         boolean useLlm = !"template".equals(configured) && llmAssistant.configured();
         if (useLlm) {
             try {
                 draft = llmAssistant.generate(kind, context);
                 provider = "LLM";
                 model = properties.getModel();
-                degraded = false;
             } catch (RuntimeException e) {
                 status = "FALLBACK";
+                degraded = true;
                 log.warn(
                         "assistant llm failed; falling back to template",
                         StructuredArguments.kv("event", "support_assistant_fallback"),
@@ -149,6 +170,7 @@ public class SupportAssistantService {
             }
         } else if ("llm".equals(configured)) {
             status = "FALLBACK";
+            degraded = true;
         }
         if (draft == null) {
             draft = templateAssistant.generate(kind, context);

@@ -18,6 +18,12 @@ public class SupportProperties {
     @Min(1)
     private long resolveMinutes = 1440;
 
+    /**
+     * SUP-24: optional per-priority override of the resolution SLA in minutes (keys P1/P2/P3).
+     * Empty keeps the single {@code resolve-minutes} value for every priority.
+     */
+    private java.util.Map<String, Long> resolveMinutesByPriority = new java.util.LinkedHashMap<>();
+
     /** Mailbox that receives mock SLA breach alerts (recorded in {@code outbound_messages}). */
     @NotBlank
     private String opsAlertEmail = "ops@bookfriend.local";
@@ -29,6 +35,14 @@ public class SupportProperties {
     /** Maximum number of attachments kept per ticket. */
     @Min(1)
     private int maxAttachmentsPerTicket = 5;
+
+    /** SUP-18: rolling 24h upload count per user (0 disables the quota). */
+    @Min(0)
+    private int attachmentDailyCountLimit = 50;
+
+    /** SUP-18: rolling 24h upload bytes per user (0 disables the quota). */
+    @Min(0)
+    private long attachmentDailyBytesLimit = 20L * 1024 * 1024;
 
     /** Attachment storage backend: {@code db} (MEDIUMBLOB in-row, default) or {@code file}. */
     private String attachmentStorage = "db";
@@ -59,6 +73,20 @@ public class SupportProperties {
         return resolveMinutes;
     }
 
+    /** Resolution SLA minutes for a priority, falling back to {@code resolveMinutes}. */
+    public long resolveMinutesFor(String priority) {
+        Long override = priority == null ? null : resolveMinutesByPriority.get(priority);
+        return override != null && override > 0 ? override : resolveMinutes;
+    }
+
+    public java.util.Map<String, Long> getResolveMinutesByPriority() {
+        return resolveMinutesByPriority;
+    }
+
+    public void setResolveMinutesByPriority(java.util.Map<String, Long> resolveMinutesByPriority) {
+        this.resolveMinutesByPriority = resolveMinutesByPriority;
+    }
+
     public void setResolveMinutes(long resolveMinutes) {
         this.resolveMinutes = resolveMinutes;
     }
@@ -77,6 +105,22 @@ public class SupportProperties {
 
     public void setMaxAttachmentBytes(long maxAttachmentBytes) {
         this.maxAttachmentBytes = maxAttachmentBytes;
+    }
+
+    public int getAttachmentDailyCountLimit() {
+        return attachmentDailyCountLimit;
+    }
+
+    public void setAttachmentDailyCountLimit(int attachmentDailyCountLimit) {
+        this.attachmentDailyCountLimit = attachmentDailyCountLimit;
+    }
+
+    public long getAttachmentDailyBytesLimit() {
+        return attachmentDailyBytesLimit;
+    }
+
+    public void setAttachmentDailyBytesLimit(long attachmentDailyBytesLimit) {
+        this.attachmentDailyBytesLimit = attachmentDailyBytesLimit;
     }
 
     public int getMaxAttachmentsPerTicket() {

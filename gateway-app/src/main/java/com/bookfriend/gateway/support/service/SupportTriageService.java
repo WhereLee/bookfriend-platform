@@ -29,7 +29,7 @@ public class SupportTriageService {
             String description,
             String requestId,
             String orderNo,
-            List<SupportTicketRow> recentSameUser,
+            List<SupportTicketRow> candidates24h,
             Instant now) {
         LinkedHashSet<String> tags = new LinkedHashSet<>();
         if (orderNo != null) {
@@ -81,21 +81,27 @@ public class SupportTriageService {
             rule = "CATEGORY_OTHER";
         }
 
-        String duplicateOf = findDuplicate(category, subject, requestId, orderNo, recentSameUser, now);
+        String duplicateOf = findDuplicate(category, subject, description, requestId, orderNo, candidates24h, now);
         return new TriageResult(priority, "RULE", String.join(",", tagList), rule, duplicateOf);
     }
 
+    /**
+     * SUP-23: candidates come from the dedicated 24h window query (limit 200), and the textual
+     * comparison uses title + description so reworded titles about the same issue still match.
+     */
     private static String findDuplicate(
             String category,
             String subject,
+            String description,
             String requestId,
             String orderNo,
-            List<SupportTicketRow> recent,
+            List<SupportTicketRow> candidates,
             Instant now) {
-        if (recent == null) {
+        if (candidates == null) {
             return null;
         }
-        for (SupportTicketRow row : recent) {
+        String text = (subject == null ? "" : subject) + " " + (description == null ? "" : description);
+        for (SupportTicketRow row : candidates) {
             if (row.getCreatedAt() == null || row.getCreatedAt().isBefore(now.minus(DUPLICATE_WINDOW))) {
                 continue;
             }
@@ -104,7 +110,9 @@ public class SupportTriageService {
             }
             boolean samePin = (requestId != null && requestId.equals(row.getRequestId()))
                     || (orderNo != null && orderNo.equals(row.getOrderNo()));
-            if (samePin || similarity(subject, row.getSubject()) >= SUBJECT_SIMILARITY_THRESHOLD) {
+            String other = (row.getSubject() == null ? "" : row.getSubject()) + " "
+                    + (row.getDescription() == null ? "" : row.getDescription());
+            if (samePin || similarity(text, other) >= SUBJECT_SIMILARITY_THRESHOLD) {
                 return row.getTicketNo();
             }
         }

@@ -148,6 +148,14 @@ public class GlobalExceptionHandler {
         return response(request, ErrorCode.FORBIDDEN, ErrorCode.FORBIDDEN.defaultMessage(), null, null);
     }
 
+    /** SUP-21: a unique-key race (e.g. two operators creating the same slug) is a 409, not a 500. */
+    @ExceptionHandler(org.springframework.dao.DuplicateKeyException.class)
+    public ResponseEntity<Object> handleDuplicateKey(
+            org.springframework.dao.DuplicateKeyException ex, HttpServletRequest request) {
+        logByStatus(ErrorCode.CONFLICT, "duplicate key");
+        return response(request, ErrorCode.CONFLICT, "资源已存在或状态冲突，请刷新后重试", null, null);
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Object> handleUnexpected(Exception ex, HttpServletRequest request) {
         log.error(

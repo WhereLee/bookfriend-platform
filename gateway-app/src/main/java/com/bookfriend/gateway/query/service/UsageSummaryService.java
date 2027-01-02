@@ -75,7 +75,7 @@ public class UsageSummaryService {
             if (!to.isAfter(from)) {
                 throw new ApiException(ErrorCode.INVALID_REQUEST, "to 必须晚于 from");
             }
-            if (Duration.between(from, to).toDays() > MAX_RANGE_DAYS) {
+            if (Duration.between(from, to).compareTo(Duration.ofDays(MAX_RANGE_DAYS)) > 0) {
                 throw new ApiException(ErrorCode.INVALID_REQUEST, "查询区间不能超过 " + MAX_RANGE_DAYS + " 天");
             }
         } else {

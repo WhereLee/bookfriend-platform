@@ -157,10 +157,17 @@ public class SupportTicketService {
         ticket.setStatus(STATUS_OPEN);
         ticket.setCreatedAt(now);
         ticket.setUpdatedAt(now);
-        ticket.setFirstResponseDueAt(now.plusSeconds(supportProperties.getFirstResponseMinutes() * 60L));
-        ticket.setResolveDueAt(now.plusSeconds(supportProperties.getResolveMinutes() * 60L));
         SupportTriageService.TriageResult triage = triageService.triage(
-                category, subject, description, requestId, orderNo, ticketMapper.listByUser(userId, null, 20), now);
+                category,
+                subject,
+                description,
+                requestId,
+                orderNo,
+                ticketMapper.listDuplicateCandidates(userId, category, now.minusSeconds(24 * 3600L), 200),
+                now);
+        // SUP-24: the resolution SLA follows the triaged priority when a per-priority table is set.
+        ticket.setFirstResponseDueAt(now.plusSeconds(supportProperties.getFirstResponseMinutes() * 60L));
+        ticket.setResolveDueAt(now.plusSeconds(supportProperties.resolveMinutesFor(triage.priority()) * 60L));
         ticket.setPriority(triage.priority());
         ticket.setPrioritySource(triage.prioritySource());
         ticket.setTags(triage.tags());
@@ -234,6 +241,11 @@ public class SupportTicketService {
                     : ticketMapper.reopenResolved(ticket.getId(), reopened, now, newResolveDueAt);
             if (reopenedRows != 1) {
                 throw new ApiException(ErrorCode.CONFLICT, "工单状态已变化，请刷新后重试");
+            }
+            // SUP-11: a reopen puts the ticket back on the assignee's desk, so tell them.
+            if (ticket.getAssignedOpsId() != null) {
+                notificationService.ticketReopened(
+                        ticket.getId(), ticket.getAssignedOpsId(), ticketNo, ticket.getSubject());
             }
         } else {
             ticketMapper.touch(ticket.getId(), now);
@@ -340,6 +352,15 @@ public class SupportTicketService {
             }
             if (!"DRAFT".equals(run.getKind())) {
                 throw new ApiException(ErrorCode.INVALID_REQUEST, "只有回复草稿可以被采用");
+            }
+            if (run.getCreatedBy() == null || run.getCreatedBy().longValue() != operatorId) {
+                // SUP-14: a draft can only be adopted by the operator who generated it.
+                throw new ApiException(ErrorCode.FORBIDDEN, "只能采用自己生成的助手草稿");
+            }
+            if (assistantRunMapper.claimAdoption(assistantRunId, operatorId, now) != 1) {
+                // SUP-14: conditional claim makes a draft adoptable at most once, so the adoption
+                // rate (adopted / draft runs) can never exceed 100%.
+                throw new ApiException(ErrorCode.CONFLICT, "该助手草稿已被采用，不能重复采用");
             }
         }
         if (ticket.getAssignedOpsId() == null) {
@@ -653,7 +674,9 @@ public class SupportTicketService {
             }
             tags = String.join(",", parsed);
         }
-        ticketMapper.updateTriageByOps(ticket.getId(), category, priority, tags, now);
+        // SUP-24: retriage re-anchors the resolution SLA against the (possibly new) priority.
+        Instant newResolveDueAt = now.plusSeconds(supportProperties.resolveMinutesFor(priority) * 60L);
+        ticketMapper.updateTriageByOps(ticket.getId(), category, priority, tags, newResolveDueAt, now);
         log.info(
                 "support ticket retriaged",
                 StructuredArguments.kv("event", "support_ticket_retriaged"),

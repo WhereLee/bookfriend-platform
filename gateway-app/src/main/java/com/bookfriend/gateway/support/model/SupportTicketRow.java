@@ -214,6 +214,10 @@ public class SupportTicketRow {
     private Instant assignedAt;
     private Integer reopenCount;
     private String staffName;
+
+    /** Transient: first reader message body, filled by the duplicate-candidate query (SUP-23). */
+    private String description;
+
     private Integer satisfaction;
     private String satisfactionNote;
     private Instant ratedAt;
@@ -312,5 +316,13 @@ public class SupportTicketRow {
 
     public void setRatedAt(Instant ratedAt) {
         this.ratedAt = ratedAt;
+    }
+
+    public String getDescription() {
+        return description;
+    }
+
+    public void setDescription(String description) {
+        this.description = description;
     }
 }

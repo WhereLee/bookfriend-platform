@@ -5,6 +5,7 @@ import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.id.Tokens;
 import com.bookfriend.gateway.common.metrics.GatewayMetrics;
+import com.bookfriend.gateway.config.MetadataCache;
 import com.bookfriend.gateway.port.OpsScopeGuard;
 import com.bookfriend.gateway.support.mapper.KbArticleMapper;
 import com.bookfriend.gateway.support.mapper.KbInteractionMapper;
@@ -41,12 +42,15 @@ public class SupportKbService {
     private static final int MAX_TAGS = 8;
 
     private static final int MAX_QUERY_LOG_CHARS = 200;
+    private static final int MAX_QUERY_CHARS = 64;
+    private static final String CACHE_PUBLISHED = "support:kb:published";
 
     private final KbArticleMapper articleMapper;
     private final KbInteractionMapper interactionMapper;
     private final KbVoteMapper voteMapper;
     private final GatewayMetrics metrics;
     private final OpsScopeGuard opsScope;
+    private final MetadataCache metadataCache;
     private final Clock clock;
 
     public SupportKbService(
@@ -55,12 +59,14 @@ public class SupportKbService {
             KbVoteMapper voteMapper,
             GatewayMetrics metrics,
             OpsScopeGuard opsScope,
+            MetadataCache metadataCache,
             Clock clock) {
         this.articleMapper = articleMapper;
         this.interactionMapper = interactionMapper;
         this.voteMapper = voteMapper;
         this.metrics = metrics;
         this.opsScope = opsScope;
+        this.metadataCache = metadataCache;
         this.clock = clock;
     }
 
@@ -93,6 +99,7 @@ public class SupportKbService {
         row.setCreatedAt(now);
         row.setUpdatedAt(now);
         articleMapper.insert(row);
+        metadataCache.invalidate(CACHE_PUBLISHED);
         log.info(
                 "kb article created",
                 StructuredArguments.kv("event", "kb_article_created"),
@@ -117,6 +124,7 @@ public class SupportKbService {
         existing.setStatus(validateStatus(rawStatus, existing.getStatus()));
         existing.setUpdatedAt(clock.instant());
         articleMapper.updateArticle(existing);
+        metadataCache.invalidate(CACHE_PUBLISHED);
         log.info(
                 "kb article updated",
                 StructuredArguments.kv("event", "kb_article_updated"),
@@ -143,9 +151,16 @@ public class SupportKbService {
         if (query.isEmpty()) {
             return List.of();
         }
+        if (query.length() > MAX_QUERY_CHARS) {
+            // SUP-20: bound the query length before any scoring work.
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "搜索关键词不能超过 " + MAX_QUERY_CHARS + " 个字符");
+        }
         List<String> tokens = tokenize(query);
         List<KbHit> hits = new ArrayList<>();
-        for (KbArticleRow row : articleMapper.listPublished()) {
+        // SUP-20: the published catalogue is cached (invalidated on every article write).
+        List<KbArticleRow> published =
+                metadataCache.getOrLoad(CACHE_PUBLISHED, () -> List.copyOf(articleMapper.listPublished()));
+        for (KbArticleRow row : published) {
             String title = row.getTitle() == null ? "" : row.getTitle().toLowerCase(Locale.ROOT);
             String tags = row.getTags() == null ? "" : row.getTags().toLowerCase(Locale.ROOT);
             String body = row.getBodyMd() == null ? "" : row.getBodyMd().toLowerCase(Locale.ROOT);

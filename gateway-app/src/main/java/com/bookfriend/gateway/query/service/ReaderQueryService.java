@@ -45,7 +45,9 @@ public class ReaderQueryService {
     public WalletView wallet(long userId) {
         WalletRow wallet = walletMapper.selectByUserId(userId);
         if (wallet == null) {
-            throw new ApiException(ErrorCode.NOT_FOUND, "钱包不存在");
+            // SUP-31: a reader without a wallet (never bought / never granted) sees an all-zero
+            // wallet instead of a 404, so /api/wallet and /api/usage/summary agree on the state.
+            return new WalletView(userId, 0L, 0L, 0L, 0L, 0L, 0L, 0L, null);
         }
         long subBalance = wallet.getSubBalanceMicros().amount();
         long subHeld = wallet.getSubHeldMicros().amount();
@@ -251,9 +253,17 @@ public class ReaderQueryService {
                 row.getReadAt());
     }
 
+    /**
+     * SUP-29: spreadsheet formula injection guard. Cells starting with {@code = + - @ tab CR} are
+     * neutralised with a leading apostrophe before standard RFC 4180 quoting, so a reader-supplied
+     * refund reason like {@code =1+1} is exported as text and never evaluated by Excel/Sheets.
+     */
     private static String csvField(String value) {
         if (value == null) {
             return "";
+        }
+        if (!value.isEmpty() && "=+-@\t\r".indexOf(value.charAt(0)) >= 0) {
+            value = "'" + value;
         }
         if (value.indexOf(',') < 0 && value.indexOf('"') < 0 && value.indexOf('\n') < 0 && value.indexOf('\r') < 0) {
             return value;

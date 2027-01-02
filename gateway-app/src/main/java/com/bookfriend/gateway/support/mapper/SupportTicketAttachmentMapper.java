@@ -17,5 +17,10 @@ public interface SupportTicketAttachmentMapper {
 
     int countByTicket(@Param("ticketId") long ticketId);
 
+    /** SUP-18: rolling upload count / bytes per uploader (quota enforcement). */
+    int countByUploaderSince(@Param("uploaderId") long uploaderId, @Param("since") java.time.Instant since);
+
+    long sumBytesByUploaderSince(@Param("uploaderId") long uploaderId, @Param("since") java.time.Instant since);
+
     SupportTicketAttachmentRow selectMeta(@Param("ticketId") long ticketId, @Param("id") long id);
 }

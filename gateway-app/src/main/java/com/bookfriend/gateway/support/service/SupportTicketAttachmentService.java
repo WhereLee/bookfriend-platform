@@ -124,6 +124,19 @@ public class SupportTicketAttachmentService {
                     ErrorCode.CONFLICT, "每个工单最多 " + supportProperties.getMaxAttachmentsPerTicket() + " 个附件");
         }
         Instant now = clock.instant();
+        // SUP-18: per-user rolling 24h upload quota (count + bytes), independent of ticket count.
+        int dailyCountLimit = supportProperties.getAttachmentDailyCountLimit();
+        long dailyBytesLimit = supportProperties.getAttachmentDailyBytesLimit();
+        if (dailyCountLimit > 0 || dailyBytesLimit > 0) {
+            Instant since = now.minus(24, java.time.temporal.ChronoUnit.HOURS);
+            if (dailyCountLimit > 0 && attachmentMapper.countByUploaderSince(uploaderId, since) >= dailyCountLimit) {
+                throw new ApiException(ErrorCode.RATE_LIMITED, "24 小时内上传附件次数已达上限").withRetryAfter(3600);
+            }
+            if (dailyBytesLimit > 0
+                    && attachmentMapper.sumBytesByUploaderSince(uploaderId, since) + content.length > dailyBytesLimit) {
+                throw new ApiException(ErrorCode.RATE_LIMITED, "24 小时内上传附件总大小已达上限").withRetryAfter(3600);
+            }
+        }
         String sha256 = sha256Hex(content);
         boolean fileStorage = "file".equalsIgnoreCase(supportProperties.getAttachmentStorage());
         SupportTicketAttachmentRow row = new SupportTicketAttachmentRow();
@@ -228,19 +241,49 @@ public class SupportTicketAttachmentService {
             case "image/jpeg" -> startsWith(content, new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF});
             case "image/webp" ->
                 content.length >= 12 && startsWith(content, ascii("RIFF")) && matchesAt(content, 8, ascii("WEBP"));
-            case "application/pdf" -> startsWith(content, ascii("%PDF-"));
+            case "application/pdf" -> isSafePdf(content);
             case "text/plain" -> isPlainText(content);
             default -> false;
         };
     }
 
+    /**
+     * SUP-17: plain text must be valid UTF-8 (no NUL, no UTF-16/UTF-32 surrogate bytes), so a
+     * binary payload cannot be smuggled in under text/plain.
+     */
     private static boolean isPlainText(byte[] content) {
         for (byte b : content) {
             if (b == 0) {
                 return false;
             }
         }
-        return true;
+        try {
+            StandardCharsets.UTF_8
+                    .newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(content));
+            return true;
+        } catch (java.nio.charset.CharacterCodingException e) {
+            return false;
+        }
+    }
+
+    /**
+     * SUP-17: PDFs are opened inline by browsers, so require a well-formed header + trailer and
+     * reject embedded JavaScript actions that the browser PDF viewer could execute.
+     */
+    private static boolean isSafePdf(byte[] content) {
+        if (!startsWith(content, ascii("%PDF-"))) {
+            return false;
+        }
+        int tailStart = Math.max(0, content.length - 1024);
+        String tail = new String(content, tailStart, content.length - tailStart, StandardCharsets.ISO_8859_1);
+        if (!tail.contains("%%EOF")) {
+            return false;
+        }
+        String body = new String(content, StandardCharsets.ISO_8859_1);
+        return !body.contains("/JavaScript") && !body.contains("/JS");
     }
 
     private static byte[] ascii(String value) {

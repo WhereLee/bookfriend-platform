@@ -75,13 +75,14 @@ class SupportAssistantTemplateIntegrationTest {
                 .body());
         assertThat(status.get("provider").asText()).isEqualTo("template");
         assertThat(status.get("llmConfigured").asBoolean()).isFalse();
-        assertThat(status.get("degraded").asBoolean()).isTrue();
+        // SUP-15: template is the explicitly configured mode, not a degraded LLM fallback.
+        assertThat(status.get("degraded").asBoolean()).isFalse();
         assertThat(status.get("reason").asText()).contains("模板");
 
         // Summary comes from the deterministic template and names the ticket and pinned request.
         JsonNode summary = assistant(ops, ticketNo, "SUMMARY");
         assertThat(summary.get("provider").asText()).isEqualTo("TEMPLATE");
-        assertThat(summary.get("degraded").asBoolean()).isTrue();
+        assertThat(summary.get("degraded").asBoolean()).isFalse();
         assertThat(summary.get("status").asText()).isEqualTo("OK");
         assertThat(summary.get("text").asText())
                 .contains(ticketNo)
@@ -125,7 +126,7 @@ class SupportAssistantTemplateIntegrationTest {
         for (JsonNode run : runs) {
             assertThat(run.get("provider").asText()).isEqualTo("TEMPLATE");
             assertThat(run.get("status").asText()).isEqualTo("OK");
-            assertThat(run.get("degraded").asBoolean()).isTrue();
+            assertThat(run.get("degraded").asBoolean()).isFalse();
             assertThat(run.get("outputJson").asText()).isNotBlank();
         }
 
