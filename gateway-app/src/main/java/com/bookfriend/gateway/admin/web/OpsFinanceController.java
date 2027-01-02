@@ -114,17 +114,25 @@ public class OpsFinanceController {
     @PostMapping("/orders/{orderNo}/refunds")
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "运营发起退款（原因必填、幂等、审计）")
-    public RefundService.RefundView refund(
+    public OpsRefundView refund(
             @AuthenticationPrincipal AuthPrincipal principal,
             @PathVariable String orderNo,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody OpsRefundRequest request) {
-        return opsRefundService.applyRefund(
+        RefundService.RefundView view = opsRefundService.applyRefund(
                 principal.userId(),
                 orderNo,
                 request.amountFen(),
                 request.reason(),
                 idempotencyKey == null ? null : idempotencyKey.trim());
+        return new OpsRefundView(
+                view.refundNo(),
+                view.orderNo(),
+                view.amountFen(),
+                view.status(),
+                view.failReason(),
+                view.createdAt(),
+                view.finishedAt());
     }
 
     @GetMapping("/refunds")
@@ -140,4 +148,14 @@ public class OpsFinanceController {
     public record OpsRefundRequest(
             @NotBlank @Size(max = 255) String reason,
             @jakarta.validation.constraints.Min(1) Long amountFen) {}
+
+    /** OPS-NEW-3: admin-owned refund view so the web layer never returns a domain record. */
+    public record OpsRefundView(
+            String refundNo,
+            String orderNo,
+            long amountFen,
+            String status,
+            String failReason,
+            java.time.Instant createdAt,
+            java.time.Instant finishedAt) {}
 }

@@ -5,6 +5,7 @@ import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.security.SecurityRequirement;
 import io.swagger.v3.oas.models.security.SecurityScheme;
+import org.springdoc.core.customizers.OpenApiCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -14,6 +15,27 @@ public class OpenApiConfig {
 
     public static final String BEARER_JWT = "bearerAuth";
     public static final String SERVICE_TOKEN = "serviceToken";
+
+    /**
+     * OPS-19: {@code /v1/**} accepts either the OpenAI-style service token (sk-bf-*) or a reader
+     * Bearer JWT, so those operations declare both schemes instead of inheriting bearerAuth only.
+     */
+    @Bean
+    public OpenApiCustomizer serviceTokenSecurityCustomizer() {
+        return openApi -> {
+            if (openApi.getPaths() == null) {
+                return;
+            }
+            openApi.getPaths().forEach((path, item) -> {
+                if (path.startsWith("/v1/")) {
+                    item.readOperations()
+                            .forEach(operation -> operation.addSecurityItem(new SecurityRequirement()
+                                    .addList(SERVICE_TOKEN)
+                                    .addList(BEARER_JWT)));
+                }
+            });
+        };
+    }
 
     @Bean
     public OpenAPI bookfriendOpenApi(GatewayProperties properties) {

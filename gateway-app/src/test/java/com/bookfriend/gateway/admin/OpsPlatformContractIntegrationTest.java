@@ -229,6 +229,15 @@ class OpsPlatformContractIntegrationTest {
                 .contains("/attachments")
                 .contains("/api/kb/articles")
                 .contains("/satisfaction")
+                // OPS-31: CSV exports go through the authenticated download helper and checkout
+                // links are scheme-checked with rel=noreferrer.
+                .contains("BF.download('/api/usage/requests.csv'")
+                .contains("BF.download('/api/wallet/ledger.csv'")
+                .contains("function safePayUrl")
+                .contains("noopener noreferrer")
+                .doesNotContain("href: '/api/usage/requests.csv'")
+                .doesNotContain("href: '/api/wallet/ledger.csv'")
+                .doesNotContain("href: order.payUrl")
                 .contains("/timeline")
                 .contains("处理时间线")
                 .contains("我的工单");
@@ -318,6 +327,9 @@ class OpsPlatformContractIntegrationTest {
                 "/api/webhooks/payment/virtualpay")) {
             assertThat(paths.has(expected)).as("openapi path " + expected).isTrue();
         }
+        // OPS-19: /v1 operations declare both serviceToken and bearerAuth instead of bearer only.
+        JsonNode v1Security = paths.get("/v1/chat/completions").get("post").get("security");
+        assertThat(v1Security.toString()).contains("serviceToken").contains("bearerAuth");
         JsonNode schemes = doc.get("components").get("securitySchemes");
         assertThat(schemes.get("bearerAuth").get("scheme").asText()).isEqualTo("bearer");
         assertThat(schemes.get("bearerAuth").get("bearerFormat").asText()).isEqualTo("JWT");

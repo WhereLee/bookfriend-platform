@@ -317,6 +317,34 @@ class ArchitectureTest {
                 .check(productionClasses);
     }
 
+    /**
+     * OPS-NEW-3: admin web controllers return admin-owned DTOs only; they never depend on foreign
+     * domain persistence rows / models.
+     */
+    @Test
+    void adminWebControllersNeverDependOnForeignModelRows() {
+        noClasses()
+                .that()
+                .resideInAPackage("com.bookfriend.gateway.admin.web..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage(
+                        "com.bookfriend.gateway.aop.model..",
+                        "com.bookfriend.gateway.auth.model..",
+                        "com.bookfriend.gateway.billing.model..",
+                        "com.bookfriend.gateway.gateway.model..",
+                        "com.bookfriend.gateway.gateway.upstream.model..",
+                        "com.bookfriend.gateway.metering.model..",
+                        "com.bookfriend.gateway.notify.model..",
+                        "com.bookfriend.gateway.payment.model..",
+                        "com.bookfriend.gateway.reconciliation.model..",
+                        "com.bookfriend.gateway.support.model..",
+                        "com.bookfriend.gateway.wallet.model..")
+                .because("admin controllers must expose admin-owned views, not foreign domain rows")
+                .allowEmptyShould(true)
+                .check(productionClasses);
+    }
+
     @Test
     void opsControllersMustDeclarePreAuthorize() {
         com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes()

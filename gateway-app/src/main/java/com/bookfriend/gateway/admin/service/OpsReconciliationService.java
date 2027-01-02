@@ -9,7 +9,9 @@ import com.bookfriend.gateway.reconciliation.model.ReconciliationItemRow;
 import com.bookfriend.gateway.reconciliation.model.ReconciliationRunRow;
 import com.bookfriend.gateway.reconciliation.service.ReconciliationService;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 
@@ -67,12 +69,14 @@ public class OpsReconciliationService {
         throw new ApiException(ErrorCode.INVALID_REQUEST, "kind 仅支持 USAGE、LEDGER 或 PAYMENT");
     }
 
-    public ReconciliationService.Page<ReconciliationRunRow> listRuns(
-            String kind, LocalDate bizDate, Long beforeId, Integer limit) {
-        return reconciliationService.listRuns(kind, bizDate, beforeId, limit);
+    public Page<ReconRunView> listRuns(String kind, LocalDate bizDate, Long beforeId, Integer limit) {
+        ReconciliationService.Page<ReconciliationRunRow> page =
+                reconciliationService.listRuns(kind, bizDate, beforeId, limit);
+        return new Page<>(
+                page.items().stream().map(OpsReconciliationService::runView).toList(), page.nextBeforeId());
     }
 
-    public ReconciliationService.Page<ReconciliationItemRow> listItems(
+    public Page<ReconItemView> listItems(
             String kind,
             String status,
             String type,
@@ -81,12 +85,69 @@ public class OpsReconciliationService {
             Long runId,
             Long beforeId,
             Integer limit) {
-        return reconciliationService.listItems(kind, status, type, requestId, orderNo, runId, beforeId, limit);
+        ReconciliationService.Page<ReconciliationItemRow> page =
+                reconciliationService.listItems(kind, status, type, requestId, orderNo, runId, beforeId, limit);
+        return new Page<>(
+                page.items().stream().map(OpsReconciliationService::itemView).toList(), page.nextBeforeId());
     }
 
-    public ReconciliationItemRow getItem(long itemId) {
-        return reconciliationService.getItem(itemId);
+    public ReconItemView getItem(long itemId) {
+        return itemView(reconciliationService.getItem(itemId));
     }
+
+    /** OPS-NEW-3: diff resolution goes through the admin service (no web -> domain call). */
+    @AuditLog(action = "RECON_ITEM_RESOLVED_BY_ADMIN", targetType = "RECON_ITEM", targetId = "#p1")
+    public ReconItemView resolve(long operatorId, long itemId, String action, String note) {
+        return itemView(reconciliationService.resolveItem(operatorId, itemId, action, note));
+    }
+
+    private static ReconRunView runView(ReconciliationRunRow row) {
+        return new ReconRunView(
+                row.getId(), row.getKind(), row.getBizDate(), row.getStatus(), row.getStartedAt(), row.getFinishedAt());
+    }
+
+    private static ReconItemView itemView(ReconciliationItemRow row) {
+        return new ReconItemView(
+                row.getId(),
+                row.getRunId(),
+                row.getKind(),
+                row.getRequestId(),
+                row.getOrderNo(),
+                row.getChannelId(),
+                row.getLocalMicros(),
+                row.getExternalMicros(),
+                row.getDiffMicros(),
+                row.getType(),
+                row.getStatus(),
+                row.getResolvedBy(),
+                row.getNote(),
+                row.getCreatedAt(),
+                row.getResolvedAt());
+    }
+
+    public record Page<T>(List<T> items, Long nextBeforeId) {}
 
     public record RunResponse(String kind, LocalDate bizDate, Integer checked, int created) {}
+
+    /** OPS-NEW-3: admin-owned view of a reconciliation run. */
+    public record ReconRunView(
+            Long id, String kind, LocalDate bizDate, String status, Instant startedAt, Instant finishedAt) {}
+
+    /** OPS-NEW-3: admin-owned view of a reconciliation diff item. */
+    public record ReconItemView(
+            Long id,
+            Long runId,
+            String kind,
+            String requestId,
+            String orderNo,
+            Long channelId,
+            long localMicros,
+            long externalMicros,
+            long diffMicros,
+            String type,
+            String status,
+            Long resolvedBy,
+            String note,
+            Instant createdAt,
+            Instant resolvedAt) {}
 }

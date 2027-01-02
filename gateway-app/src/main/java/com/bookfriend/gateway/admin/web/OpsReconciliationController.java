@@ -2,9 +2,6 @@ package com.bookfriend.gateway.admin.web;
 
 import com.bookfriend.gateway.admin.service.OpsReconciliationService;
 import com.bookfriend.gateway.common.security.AuthPrincipal;
-import com.bookfriend.gateway.reconciliation.model.ReconciliationItemRow;
-import com.bookfriend.gateway.reconciliation.model.ReconciliationRunRow;
-import com.bookfriend.gateway.reconciliation.service.ReconciliationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -30,12 +27,9 @@ import org.springframework.web.bind.annotation.RestController;
 public class OpsReconciliationController {
 
     private final OpsReconciliationService opsReconciliationService;
-    private final ReconciliationService reconciliationService;
 
-    public OpsReconciliationController(
-            OpsReconciliationService opsReconciliationService, ReconciliationService reconciliationService) {
+    public OpsReconciliationController(OpsReconciliationService opsReconciliationService) {
         this.opsReconciliationService = opsReconciliationService;
-        this.reconciliationService = reconciliationService;
     }
 
     @PostMapping("/runs")
@@ -47,7 +41,7 @@ public class OpsReconciliationController {
 
     @GetMapping("/runs")
     @Operation(summary = "查询对账运行记录")
-    public com.bookfriend.gateway.reconciliation.service.ReconciliationService.Page<ReconciliationRunRow> runs(
+    public OpsReconciliationService.Page<OpsReconciliationService.ReconRunView> runs(
             @RequestParam(required = false) String kind,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate bizDate,
             @RequestParam(required = false) Long beforeId,
@@ -57,7 +51,7 @@ public class OpsReconciliationController {
 
     @GetMapping("/items")
     @Operation(summary = "查询对账差异明细（keyset 分页）")
-    public com.bookfriend.gateway.reconciliation.service.ReconciliationService.Page<ReconciliationItemRow> items(
+    public OpsReconciliationService.Page<OpsReconciliationService.ReconItemView> items(
             @RequestParam(required = false) String kind,
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String type,
@@ -71,17 +65,17 @@ public class OpsReconciliationController {
 
     @GetMapping("/items/{id}")
     @Operation(summary = "查看单条对账差异")
-    public ReconciliationItemRow item(@PathVariable long id) {
+    public OpsReconciliationService.ReconItemView item(@PathVariable long id) {
         return opsReconciliationService.getItem(id);
     }
 
     @PostMapping("/items/{id}/resolve")
     @Operation(summary = "处置差异（CONFIRM 确认 / IGNORE 忽略并说明；必填说明并写审计）")
-    public ReconciliationItemRow resolve(
+    public OpsReconciliationService.ReconItemView resolve(
             @AuthenticationPrincipal AuthPrincipal principal,
             @PathVariable long id,
             @Valid @RequestBody ResolveRequest request) {
-        return reconciliationService.resolveItem(principal.userId(), id, request.action(), request.note());
+        return opsReconciliationService.resolve(principal.userId(), id, request.action(), request.note());
     }
 
     public record RunRequest(@NotBlank String kind, LocalDate bizDate) {}
