@@ -1,7 +1,6 @@
 package com.bookfriend.gateway.payment.service;
 
 import com.bookfriend.gateway.aop.AuditLog;
-import com.bookfriend.gateway.aop.Idempotent;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.port.OpsScopeGuard;
@@ -25,11 +24,11 @@ public class OpsRefundService {
     }
 
     /**
-     * OPS-NEW-1: the caller's Idempotency-Key is recorded in {@code idempotency_keys} under the
-     * {@code ops_refund} scope, so replaying the same key returns the stored result without a
-     * second audit row, and reusing the key with a different order is rejected with 409.
+     * OPS-NEW-1: the Idempotency-Key is reserved in {@code idempotency_keys} under the
+     * {@code ops_refund} scope by {@code RefundService.applyByOps}; because that aspect marks
+     * the idempotency context as replayed, this outer audit row records REPLAYED (not a second
+     * SUCCESS) and a reused key with a different payload is rejected with 409.
      */
-    @Idempotent(scope = "ops_refund", key = "#idempotencyKey", userId = "#operatorId")
     @AuditLog(action = "REFUND_APPLY_OPS", targetType = "PAYMENT_ORDER", targetId = "#p1")
     public RefundService.RefundView applyRefund(
             long operatorId, String orderNo, Long amountFen, String reason, String idempotencyKey) {

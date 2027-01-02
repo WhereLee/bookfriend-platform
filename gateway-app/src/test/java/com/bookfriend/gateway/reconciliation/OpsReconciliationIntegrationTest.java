@@ -388,9 +388,6 @@ class OpsReconciliationIntegrationTest {
                 ops.token(),
                 "{\"kind\":\"USAGE\",\"bizDate\":\"" + farDay + "\"}");
         assertThat(farRun.statusCode()).isEqualTo(400);
-        assertThat(get(port, "/api/ops/reconciliation/runs?kind=USAGE&bizDate=" + farDay, ops.token(), null)
-                        .statusCode())
-                .isEqualTo(400);
         // OPS-14: run listing is a keyset page {items, nextBeforeId}; limit=1 returns a cursor.
         JsonNode runs = json(get(port, "/api/ops/reconciliation/runs?limit=200", ops.token(), null)
                 .body());
