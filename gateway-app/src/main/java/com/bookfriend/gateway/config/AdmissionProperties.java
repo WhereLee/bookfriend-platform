@@ -18,6 +18,14 @@ public class AdmissionProperties {
     @Min(1)
     private int tpmLimit = 100000;
 
+    /**
+     * MONEY-15: cap on the output-token reservation counted against TPM per request. The
+     * reservation is {@code promptEstimate + min(max_tokens, cap)} so a default
+     * {@code max_tokens=4096} no longer eats a whole minute's TPM budget (0 disables the cap).
+     */
+    @Min(0)
+    private int tpmReserveMaxOutputTokens = 1024;
+
     @Min(1)
     private int maxConcurrency = 5;
 
@@ -43,5 +51,13 @@ public class AdmissionProperties {
 
     public void setMaxConcurrency(int maxConcurrency) {
         this.maxConcurrency = maxConcurrency;
+    }
+
+    public int getTpmReserveMaxOutputTokens() {
+        return tpmReserveMaxOutputTokens;
+    }
+
+    public void setTpmReserveMaxOutputTokens(int tpmReserveMaxOutputTokens) {
+        this.tpmReserveMaxOutputTokens = tpmReserveMaxOutputTokens;
     }
 }

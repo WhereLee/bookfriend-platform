@@ -8,6 +8,7 @@ import com.bookfriend.gateway.common.metrics.GatewayMetrics;
 import com.bookfriend.gateway.common.money.Micros;
 import com.bookfriend.gateway.common.security.AuthPrincipal;
 import com.bookfriend.gateway.common.trace.TraceContext;
+import com.bookfriend.gateway.config.AdmissionProperties;
 import com.bookfriend.gateway.config.GatewayProperties;
 import com.bookfriend.gateway.gateway.admission.AdmissionGate;
 import com.bookfriend.gateway.gateway.admission.AdmissionLease;
@@ -87,6 +88,7 @@ public class ChatOrchestrator {
     private final ObjectMapper objectMapper;
     private final GatewayProperties gatewayProperties;
     private final UpstreamProperties upstreamProperties;
+    private final AdmissionProperties admissionProperties;
     private final Clock clock;
 
     public ChatOrchestrator(
@@ -105,6 +107,7 @@ public class ChatOrchestrator {
             ObjectMapper objectMapper,
             GatewayProperties gatewayProperties,
             UpstreamProperties upstreamProperties,
+            AdmissionProperties admissionProperties,
             Clock clock) {
         this.catalog = catalog;
         this.router = router;
@@ -121,6 +124,7 @@ public class ChatOrchestrator {
         this.objectMapper = objectMapper;
         this.gatewayProperties = gatewayProperties;
         this.upstreamProperties = upstreamProperties;
+        this.admissionProperties = admissionProperties;
         this.clock = clock;
     }
 
@@ -152,7 +156,11 @@ public class ChatOrchestrator {
         }
         String clientFeature = sanitizeClientFeature(rawClientFeature);
         String requestId = REQUEST_ID_PREFIX + Tokens.randomHex(13);
-        long reservedTokens = promptEstimate + maxOutputTokens;
+        // MONEY-15: reserve prompt + capped output tokens against TPM so a large max_tokens does
+        // not exhaust the whole per-minute token budget with a single request.
+        int reserveCap = admissionProperties.getTpmReserveMaxOutputTokens();
+        long reservedTokens =
+                promptEstimate + (reserveCap > 0 ? Math.min(maxOutputTokens, reserveCap) : maxOutputTokens);
         AdmissionLease lease = admissionGate.acquire(principal.userId(), reservedTokens, entitlement.limits());
         Integer actualTokens = null;
         try {

@@ -17,6 +17,9 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.List;
+import net.logstash.logback.argument.StructuredArguments;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
@@ -30,6 +33,7 @@ public class SupportTimelineService {
 
     private static final int AUDIT_PAGE_LIMIT = 2000;
     private static final int EXCERPT_CHARS = 80;
+    private static final Logger log = LoggerFactory.getLogger(SupportTimelineService.class);
     private static final int DEFAULT_PAGE_SIZE = 50;
     private static final int MAX_PAGE_SIZE = 200;
 
@@ -173,26 +177,49 @@ public class SupportTimelineService {
                 firstReaderMessageId = messageId.longValue();
             }
         }
+        // AUTH-12: the message table is the primary source for the conversation (both sides'
+        // replies with excerpts); audit rows only contribute non-message actions.
         for (SupportTicketMessageRow message : messages) {
-            if (!"READER".equals(message.getAuthorRole())) {
-                continue;
+            boolean reader = "READER".equals(message.getAuthorRole());
+            if (reader) {
+                Long messageId = message.getId();
+                if (messageId != null && messageId.longValue() == firstReaderMessageId) {
+                    continue; // the opening description is represented by TICKET_CREATED
+                }
+                entries.add(new Entry(
+                        seq++,
+                        message.getCreatedAt(),
+                        "READER_REPLIED",
+                        opsView ? "读者补充说明" : "补充说明",
+                        "READER",
+                        opsView ? "读者" : "你",
+                        excerpt(message.getBody())));
+            } else {
+                String actorName = opsView ? opsName(String.valueOf(message.getAuthorId())) : "工作人员";
+                entries.add(new Entry(
+                        seq++,
+                        message.getCreatedAt(),
+                        "TICKET_REPLIED",
+                        "工作人员回复",
+                        "OPS",
+                        actorName,
+                        excerpt(message.getBody())));
             }
-            Long messageId = message.getId();
-            if (messageId != null && messageId.longValue() == firstReaderMessageId) {
-                continue; // the opening description is represented by TICKET_CREATED
-            }
-            entries.add(new Entry(
-                    seq++,
-                    message.getCreatedAt(),
-                    "READER_REPLIED",
-                    opsView ? "读者补充说明" : "补充说明",
-                    "READER",
-                    opsView ? "读者" : "你",
-                    excerpt(message.getBody())));
         }
 
-        List<AuditTrailQuery.AuditEntry> auditRows =
-                auditTrailQuery.latestForTarget("TICKET", ticket.getTicketNo(), AUDIT_PAGE_LIMIT);
+        List<AuditTrailQuery.AuditEntry> auditRows;
+        try {
+            auditRows = auditTrailQuery.latestForTarget("TICKET", ticket.getTicketNo(), AUDIT_PAGE_LIMIT);
+        } catch (RuntimeException e) {
+            // AUTH-12: an audit read failure degrades the timeline to domain facts instead of 500.
+            log.warn(
+                    "ticket timeline audit trail unavailable; serving message-based timeline only",
+                    StructuredArguments.kv("event", "timeline_audit_degraded"),
+                    StructuredArguments.kv("outcome", "degraded"),
+                    StructuredArguments.kv("ticketNo", ticket.getTicketNo()),
+                    e);
+            auditRows = List.of();
+        }
         // selectPage is newest-first; reverse so tie-breaking stays chronological.
         for (int i = auditRows.size() - 1; i >= 0; i--) {
             AuditTrailQuery.AuditEntry row = auditRows.get(i);
@@ -200,14 +227,18 @@ public class SupportTimelineService {
                 continue; // failed attempts (e.g. claim conflicts) are not part of the story
             }
             String action = row.action();
+            if ("TICKET_REPLIED".equals(action)) {
+                continue; // already represented by the ops message row (message table is primary)
+            }
             String label = opsView ? opsLabel(action) : readerLabel(action);
             if (label == null) {
                 continue;
             }
-            String actorType = "OPS";
+            // AUTH-12: use the actor type recorded on the audit row instead of hardcoding OPS.
+            String actorType = row.actorType() == null || row.actorType().isBlank() ? "OPS" : row.actorType();
             String actorName;
             if (opsView) {
-                actorName = operatorName(row);
+                actorName = opsName(row.actorId());
             } else {
                 actorName = "工作人员";
             }
@@ -235,8 +266,7 @@ public class SupportTimelineService {
         return entries;
     }
 
-    private String operatorName(AuditTrailQuery.AuditEntry row) {
-        String raw = row.actorId();
+    private String opsName(String raw) {
         if (raw == null || raw.isBlank()) {
             return "系统";
         }

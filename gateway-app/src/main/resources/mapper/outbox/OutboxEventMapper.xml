@@ -52,4 +52,22 @@
     WHERE id = #{id} AND status = 'SENDING'
   </update>
 
+
+  <select id="listByStatus" resultType="com.bookfriend.gateway.outbox.model.OutboxEventRow">
+    SELECT id, event_type, aggregate_type, aggregate_id, CAST(payload_json AS CHAR) AS payload_json, status,
+           attempts, next_attempt_at, last_error, created_at, published_at
+    FROM outbox_events
+    <where>
+      <if test="status != null">AND status = #{status}</if>
+      <if test="beforeId != null">AND id &lt; #{beforeId}</if>
+    </where>
+    ORDER BY id DESC
+    LIMIT #{limit}
+  </select>
+
+  <update id="resetToPending">
+    UPDATE outbox_events
+    SET status = 'PENDING', attempts = 0, last_error = NULL, next_attempt_at = #{now}
+    WHERE id = #{id} AND status = 'FAILED'
+  </update>
 </mapper>

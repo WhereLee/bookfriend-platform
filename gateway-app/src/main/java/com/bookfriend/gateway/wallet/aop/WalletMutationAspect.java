@@ -64,7 +64,8 @@ public class WalletMutationAspect {
                 || subHeld > subBalance
                 || packHeld > packBalance) {
             log.error("wallet invariant violation after mutation: method={} userId={}", method, userId);
-            throw new IllegalStateException("wallet invariant violated after " + method + " for user " + userId);
+            throw new com.bookfriend.gateway.wallet.service.SettleInvariantViolationException(
+                    "wallet-mutation:" + method, userId, "wallet invariant violated after " + method);
         }
     }
 

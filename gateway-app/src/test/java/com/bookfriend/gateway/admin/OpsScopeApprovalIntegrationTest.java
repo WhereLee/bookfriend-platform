@@ -42,9 +42,13 @@ class OpsScopeApprovalIntegrationTest {
     JdbcTemplate jdbc;
 
     private final List<Long> userIds = new ArrayList<>();
+    private final List<String> outboxAggs = new ArrayList<>();
 
     @AfterEach
     void cleanUp() {
+        for (String agg : outboxAggs) {
+            jdbc.update("DELETE FROM outbox_events WHERE aggregate_type = 'TEST_AGG' AND aggregate_id = ?", agg);
+        }
         for (Long userId : userIds) {
             jdbc.update("DELETE FROM ops_approvals WHERE requester_id = ? OR approver_id = ?", userId, userId);
             jdbc.update("DELETE FROM audit_logs WHERE actor_id = ?", Long.toString(userId));
@@ -154,6 +158,41 @@ class OpsScopeApprovalIntegrationTest {
                         .statusCode())
                 .isEqualTo(403);
         assertThat(created.body()).contains("PENDING_APPROVAL");
+    }
+
+    @Test
+    void failedOutboxEventsCanBeListedAndReplayedByAdminOnly() throws Exception {
+        Session admin = registerOps("outbox-admin", "ADMIN");
+        Session auditor = registerOps("outbox-aud", "AUDITOR");
+        String agg = "outbox-" + unique();
+        outboxAggs.add(agg);
+        jdbc.update(
+                "INSERT INTO outbox_events (event_type, aggregate_type, aggregate_id, payload_json, status, attempts,"
+                        + " last_error, next_attempt_at, created_at) VALUES ('TEST_EVENT', 'TEST_AGG', ?,"
+                        + " JSON_OBJECT('k', 'v'), 'FAILED', 10, 'boom', NOW(3), NOW(3))",
+                agg);
+        Long id = jdbc.queryForObject(
+                "SELECT id FROM outbox_events WHERE aggregate_type = 'TEST_AGG' AND aggregate_id = ?", Long.class, agg);
+
+        HttpResponse<String> list = get(port, "/api/ops/outbox?status=FAILED&limit=200", auditor.token(), null);
+        assertThat(list.statusCode()).isEqualTo(200);
+        assertThat(list.body()).contains(agg);
+
+        // AUDITOR may read the dead-letter view but cannot replay
+        assertThat(postJson(port, "/api/ops/outbox/" + id + "/replay", auditor.token(), "{}")
+                        .statusCode())
+                .isEqualTo(403);
+
+        HttpResponse<String> replay = postJson(port, "/api/ops/outbox/" + id + "/replay", admin.token(), "{}");
+        assertThat(replay.statusCode()).isEqualTo(200);
+        assertThat(json(replay.body()).get("status").asText()).isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("SELECT attempts FROM outbox_events WHERE id = ?", Integer.class, id))
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT status FROM outbox_events WHERE id = ?", String.class, id))
+                .isEqualTo("PENDING");
+        assertThat(postJson(port, "/api/ops/outbox/" + id + "/replay", admin.token(), "{}")
+                        .statusCode())
+                .isEqualTo(409);
     }
 
     private long packBalance(long userId) {

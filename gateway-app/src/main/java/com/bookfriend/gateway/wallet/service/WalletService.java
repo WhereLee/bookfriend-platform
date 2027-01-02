@@ -226,6 +226,10 @@ public class WalletService {
         if (hold == null) {
             return false;
         }
+        // MONEY-11: never release another user's hold (checked before any state change).
+        if (hold.getUserId() != userId) {
+            throw new SettleInvariantViolationException(requestId, userId, "hold belongs to another user");
+        }
         int marked = holdMapper.markReleased(requestId, now);
         if (marked == 0) {
             return false;
@@ -558,7 +562,11 @@ public class WalletService {
         List<LedgerEntryRow> entries = List.of(
                 entry(group, userAccountId, amount.amount(), entryType, null, note, now),
                 entry(group, sysAccountId, -amount.amount(), entryType, null, note, now));
-        ledgerMapper.batchInsert(entries);
+        // MONEY-10: like every other ledger write, a short batch insert is an invariant violation.
+        if (ledgerMapper.batchInsert(entries) != entries.size()) {
+            throw new SettleInvariantViolationException(
+                    "grant:" + group, userId, "ledger batch insert row count mismatch");
+        }
         log.info(
                 "credits granted",
                 StructuredArguments.kv("event", "credit_granted"),

@@ -422,6 +422,20 @@ class WalletServiceIntegrationTest {
     }
 
     @Test
+    void releasingAnotherUsersHoldIsRejectedWithoutStateChange() {
+        long owner = newUser();
+        long other = newUser();
+        walletService.applyGrant(owner, Bucket.SUBSCRIPTION, Micros.of(1_000), "TEST_GRANT", "seed");
+        String requestId = newRequestId();
+        walletService.hold(owner, requestId, Micros.of(200), Instant.now().plusSeconds(600));
+        assertThatThrownBy(() -> walletService.release(other, requestId))
+                .isInstanceOf(SettleInvariantViolationException.class);
+        assertThat(holdMapper.selectByRequestId(requestId).getStatus()).isEqualTo("HELD");
+        assertThat(walletMapper.selectByUserId(owner).getSubHeldMicros().amount())
+                .isEqualTo(200L);
+    }
+
+    @Test
     void renewingHoldExtendsExpirySoSweeperLeavesItHeld() {
         long userId = newUser();
         walletService.applyGrant(userId, Bucket.SUBSCRIPTION, Micros.of(1_000), "TEST_GRANT", "seed");

@@ -6,6 +6,7 @@ import com.bookfriend.gateway.outbox.OutboxAppender;
 import com.bookfriend.gateway.port.BillingAlertNotifier;
 import com.bookfriend.gateway.port.UsageDiffRecorder;
 import com.bookfriend.gateway.wallet.model.SettlementResult;
+import com.bookfriend.gateway.wallet.service.SettleInvariantViolationException;
 import com.bookfriend.gateway.wallet.service.WalletGate;
 import com.bookfriend.gateway.wallet.service.WalletService;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -108,7 +109,14 @@ public class ChatBillingService {
                 userId,
                 () -> transactionTemplate.executeWithoutResult(statusCode -> {
                     walletService.release(userId, requestId);
-                    recorder.markReleased(requestId, status, errorCode, ttftMs, totalMs, upstreamStatus);
+                    int released = recorder.markReleased(requestId, status, errorCode, ttftMs, totalMs, upstreamStatus);
+                    if (released != 1) {
+                        // MONEY-13: the request row must still be HELD when releasing; a miss is an
+                        // invariant violation that rolls the transaction back instead of silently
+                        // leaving a released hold with a HELD request row.
+                        throw new SettleInvariantViolationException(
+                                requestId, userId, "release state update affected " + released);
+                    }
                 }));
     }
 
@@ -168,7 +176,7 @@ public class ChatBillingService {
             Micros cost) {
         SettlementResult result = walletService.settle(userId, requestId, cost);
         if (result.settled()) {
-            recorder.markSettled(
+            int settledRows = recorder.markSettled(
                     requestId,
                     status,
                     errorCode,
@@ -180,6 +188,10 @@ public class ChatBillingService {
                     ttftMs,
                     totalMs,
                     upstreamStatus == null ? 200 : upstreamStatus);
+            if (settledRows != 1) {
+                throw new SettleInvariantViolationException(
+                        requestId, userId, "settle state update affected " + settledRows);
+            }
             log.info(
                     "chat request settled",
                     StructuredArguments.kv("event", "chat_request_settled"),
@@ -214,7 +226,7 @@ public class ChatBillingService {
                     StructuredArguments.kv("costMicros", cost.amount()),
                     StructuredArguments.kv("holdStatus", result.holdStatus()));
         }
-        recorder.markClosedWithUsage(
+        int closedRows = recorder.markClosedWithUsage(
                 requestId,
                 status,
                 errorCode,
@@ -225,6 +237,10 @@ public class ChatBillingService {
                 ttftMs,
                 totalMs,
                 upstreamStatus == null ? 200 : upstreamStatus);
+        if (closedRows != 1) {
+            throw new SettleInvariantViolationException(
+                    requestId, userId, "closed-with-usage state update affected " + closedRows);
+        }
         return new SettlementOutcome(false, late, result.holdStatus());
     }
 

@@ -11,6 +11,7 @@ import java.io.InputStream;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import net.logstash.logback.argument.StructuredArguments;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -25,6 +26,8 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "Payment Webhooks", description = "支付渠道回调（RSA2 验签）")
 @SecurityRequirements
 public class PaymentWebhookController {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(PaymentWebhookController.class);
 
     private static final long MAX_BODY_BYTES = 64 * 1024;
 
@@ -63,6 +66,15 @@ public class PaymentWebhookController {
         } catch (ApiException e) {
             return ResponseEntity.status(e.errorCode().httpStatus().value())
                     .body(Map.of("code", e.errorCode().code(), "message", e.getMessage()));
+        } catch (RuntimeException e) {
+            // PAY-19: an unexpected failure must keep the channel's {"code": ...} contract so the
+            // channel retries on 5xx instead of receiving a differently shaped error envelope.
+            log.error(
+                    "payment webhook failed unexpectedly",
+                    StructuredArguments.kv("event", "payment_webhook_failed"),
+                    StructuredArguments.kv("outcome", "failed"),
+                    e);
+            return ResponseEntity.status(500).body(Map.of("code", "INTERNAL_ERROR", "message", "internal error"));
         }
     }
 }

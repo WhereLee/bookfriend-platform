@@ -52,7 +52,17 @@ public class GlobalExceptionHandler {
         List<ErrorAction> actions = actionsFor(code);
         Integer retryAfterSeconds =
                 ex.retryAfterSeconds() != null ? ex.retryAfterSeconds() : (code == ErrorCode.RATE_LIMITED ? 1 : null);
-        return response(request, code, ex.getMessage(), retryAfterSeconds, actions);
+        ResponseEntity<Object> response = response(request, code, ex.getMessage(), retryAfterSeconds, actions);
+        if (ex.rateLimitScope() == null || ex.rateLimitScope().isBlank()) {
+            return response;
+        }
+        // MONEY-15: machine-readable 429 scope alongside Retry-After (rpm / concurrency / tpm).
+        return ResponseEntity.status(response.getStatusCode())
+                .headers(headers -> {
+                    headers.putAll(response.getHeaders());
+                    headers.set("X-RateLimit-Scope", ex.rateLimitScope());
+                })
+                .body(response.getBody());
     }
 
     private List<ErrorAction> actionsFor(ErrorCode code) {

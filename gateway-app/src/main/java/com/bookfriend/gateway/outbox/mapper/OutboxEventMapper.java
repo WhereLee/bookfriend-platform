@@ -36,4 +36,11 @@ public interface OutboxEventMapper {
             @Param("lastError") String lastError);
 
     int markFailed(@Param("id") long id, @Param("attempts") int attempts, @Param("lastError") String lastError);
+
+    /** PAY-NEW-3: ops listing of outbox events (newest first, keyset by id). */
+    List<OutboxEventRow> listByStatus(
+            @Param("status") String status, @Param("beforeId") Long beforeId, @Param("limit") int limit);
+
+    /** PAY-NEW-3: resets one FAILED event to PENDING so the relay retries it from scratch. */
+    int resetToPending(@Param("id") long id, @Param("now") Instant now);
 }

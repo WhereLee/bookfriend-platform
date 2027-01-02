@@ -55,7 +55,7 @@ public class ChatRequestRecorder {
         mapper.markStreaming(requestId, channelId, upstreamStatus);
     }
 
-    public void markSettled(
+    public int markSettled(
             String requestId,
             String status,
             String errorCode,
@@ -67,7 +67,7 @@ public class ChatRequestRecorder {
             Integer ttftMs,
             int totalMs,
             int upstreamStatus) {
-        mapper.markSettled(
+        return mapper.markSettled(
                 requestId,
                 status,
                 errorCode,
@@ -82,12 +82,12 @@ public class ChatRequestRecorder {
                 clock.instant());
     }
 
-    public void markReleased(
+    public int markReleased(
             String requestId, String status, String errorCode, Integer ttftMs, int totalMs, Integer upstreamStatus) {
-        mapper.markReleased(requestId, status, errorCode, ttftMs, totalMs, upstreamStatus, clock.instant());
+        return mapper.markReleased(requestId, status, errorCode, ttftMs, totalMs, upstreamStatus, clock.instant());
     }
 
-    public void markClosedWithUsage(
+    public int markClosedWithUsage(
             String requestId,
             String status,
             String errorCode,
@@ -98,7 +98,7 @@ public class ChatRequestRecorder {
             Integer ttftMs,
             int totalMs,
             Integer upstreamStatus) {
-        mapper.markClosedWithUsage(
+        return mapper.markClosedWithUsage(
                 requestId,
                 status,
                 errorCode,
@@ -112,8 +112,8 @@ public class ChatRequestRecorder {
                 clock.instant());
     }
 
-    public void markSettleFailed(String requestId, String errorCode) {
-        mapper.markSettleFailed(requestId, errorCode);
+    public int markSettleFailed(String requestId, String errorCode) {
+        return mapper.markSettleFailed(requestId, errorCode);
     }
 
     public Instant now() {

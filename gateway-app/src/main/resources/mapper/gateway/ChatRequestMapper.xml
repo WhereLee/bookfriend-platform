@@ -39,17 +39,18 @@
 
   <update id="markClosedWithUsage">
     UPDATE chat_requests
-    SET status = #{status}, error_code = #{errorCode}, usage_source = #{usageSource},
-        prompt_tokens = #{promptTokens}, completion_tokens = #{completionTokens},
-        cost_micros = 0, estimator_version = #{estimatorVersion}, ttft_ms = #{ttftMs},
-        total_ms = #{totalMs}, upstream_http_status = #{upstreamHttpStatus}, finished_at = #{finishedAt}
-    WHERE request_id = #{requestId}
+    SET status = #{status}, settle_status = 'CLOSED_UNSETTLED', error_code = #{errorCode},
+        usage_source = #{usageSource}, prompt_tokens = #{promptTokens},
+        completion_tokens = #{completionTokens}, cost_micros = 0, estimator_version = #{estimatorVersion},
+        ttft_ms = #{ttftMs}, total_ms = #{totalMs}, upstream_http_status = #{upstreamHttpStatus},
+        finished_at = #{finishedAt}
+    WHERE request_id = #{requestId} AND settle_status IN ('HELD', 'RELEASED')
   </update>
 
   <update id="markSettleFailed">
     UPDATE chat_requests
-    SET error_code = #{errorCode}
-    WHERE request_id = #{requestId}
+    SET error_code = #{errorCode}, settle_status = 'SETTLE_FAILED'
+    WHERE request_id = #{requestId} AND settle_status = 'HELD'
   </update>
 
   <update id="markHoldExpired">

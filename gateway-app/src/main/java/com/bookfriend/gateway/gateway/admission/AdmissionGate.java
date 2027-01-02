@@ -111,7 +111,9 @@ public class AdmissionGate {
                 StructuredArguments.kv("userId", userId),
                 StructuredArguments.kv("scope", scope),
                 StructuredArguments.kv("retryAfterSec", retry));
-        throw new ApiException(ErrorCode.RATE_LIMITED, message).withRetryAfter(retry);
+        throw new ApiException(ErrorCode.RATE_LIMITED, message)
+                .withRetryAfter(retry)
+                .withRateLimitScope(scope);
     }
 
     /**
