@@ -31,6 +31,7 @@ public class RefundProcessor {
     private final NotifyService notifyService;
     private final VirtualPayProperties properties;
     private final VpMetrics metrics;
+    private final FailureInjection failureInjection;
     private final Clock clock;
 
     public RefundProcessor(
@@ -39,12 +40,14 @@ public class RefundProcessor {
             NotifyService notifyService,
             VirtualPayProperties properties,
             VpMetrics metrics,
+            FailureInjection failureInjection,
             Clock clock) {
         this.refundRepository = refundRepository;
         this.tradeRepository = tradeRepository;
         this.notifyService = notifyService;
         this.properties = properties;
         this.metrics = metrics;
+        this.failureInjection = failureInjection;
         this.clock = clock;
     }
 
@@ -80,12 +83,26 @@ public class RefundProcessor {
     @Transactional(rollbackFor = Exception.class)
     public boolean processOne(VpRefund refund) {
         Instant now = clock.instant();
-        if (refundRepository.markSuccess(refund.refundNo(), now) != 1) {
-            return false;
-        }
         VpTrade trade = tradeRepository
                 .findByTradeNo(refund.tradeNo())
                 .orElseThrow(() -> new IllegalStateException("trade missing for refund " + refund.refundNo()));
+        if (failureInjection.refundFail()) {
+            // PAY-13: injected channel-side refund failure -> FAILED + REFUND_FAILED callback.
+            if (refundRepository.markFailed(refund.refundNo(), now) != 1) {
+                return false;
+            }
+            notifyService.enqueueRefundFailed(refund, trade, now);
+            log.warn(
+                    "virtualpay refund failed by injection",
+                    StructuredArguments.kv("event", "vp_refund_failed"),
+                    StructuredArguments.kv("outcome", "failed"),
+                    StructuredArguments.kv("refundNo", refund.refundNo()),
+                    StructuredArguments.kv("outRefundNo", refund.outRefundNo()));
+            return true;
+        }
+        if (refundRepository.markSuccess(refund.refundNo(), now) != 1) {
+            return false;
+        }
         notifyService.enqueueRefundSuccess(refund, trade, now);
         metrics.refundSuccess();
         log.info(

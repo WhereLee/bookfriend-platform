@@ -20,6 +20,7 @@ public class NotifyService {
     public static final String EVENT_TRADE_PAID = "TRADE_PAID";
     public static final String EVENT_TRADE_CLOSED = "TRADE_CLOSED";
     public static final String EVENT_REFUND_SUCCESS = "REFUND_SUCCESS";
+    public static final String EVENT_REFUND_FAILED = "REFUND_FAILED";
 
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final HexFormat HEX = HexFormat.of();
@@ -59,6 +60,17 @@ public class NotifyService {
         payload.put("refundAmountFen", refund.amountFen());
         payload.put("amountFen", trade.amountFen());
         payload.put("status", VpRefund.SUCCESS);
+        return enqueue(payload, trade.tradeNo(), refund.refundNo(), now);
+    }
+
+    /** PAY-13: failure callback for injected / failed channel refunds. */
+    public String enqueueRefundFailed(VpRefund refund, VpTrade trade, Instant now) {
+        Map<String, Object> payload = basePayload(EVENT_REFUND_FAILED, trade, now);
+        payload.put("refundNo", refund.refundNo());
+        payload.put("outRefundNo", refund.outRefundNo());
+        payload.put("refundAmountFen", refund.amountFen());
+        payload.put("amountFen", trade.amountFen());
+        payload.put("status", "FAILED");
         return enqueue(payload, trade.tradeNo(), refund.refundNo(), now);
     }
 

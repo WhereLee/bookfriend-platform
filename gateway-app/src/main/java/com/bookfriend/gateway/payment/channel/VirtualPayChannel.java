@@ -222,6 +222,11 @@ public class VirtualPayChannel implements PaymentChannel {
         HttpResponse<String> response = send(request);
         JsonNode data = parseEnvelope(response);
         JsonNode content = data.path("content");
+        String checksum = data.path("checksum").asText();
+        // PAY-13 / D4: fail closed when the channel bill checksum is missing or does not match.
+        if (!ChannelBillChecksum.verify(billDate, content, checksum, objectMapper)) {
+            throw PaymentChannelException.unavailable("BILL_CHECKSUM_INVALID", "渠道账单校验和校验失败");
+        }
         List<BillTrade> trades = new ArrayList<>();
         for (JsonNode node : content.path("trades")) {
             trades.add(new BillTrade(
@@ -241,7 +246,7 @@ public class VirtualPayChannel implements PaymentChannel {
                     node.path("amountFen").asLong(),
                     node.path("status").asText()));
         }
-        return new ChannelBill(billDate, data.path("checksum").asText(), trades, refunds);
+        return new ChannelBill(billDate, checksum, trades, refunds);
     }
 
     private JsonNode postSigned(String path, Map<String, Object> business, Map<String, String> extraHeaders) {

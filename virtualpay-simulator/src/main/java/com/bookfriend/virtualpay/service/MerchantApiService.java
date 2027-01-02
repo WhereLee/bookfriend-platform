@@ -43,6 +43,7 @@ public class MerchantApiService {
     private final AgreementRepository agreementRepository;
     private final VirtualPayProperties properties;
     private final VpMetrics metrics;
+    private final FailureInjection failureInjection;
     private final Clock clock;
 
     public MerchantApiService(
@@ -55,6 +56,7 @@ public class MerchantApiService {
             AgreementRepository agreementRepository,
             VirtualPayProperties properties,
             VpMetrics metrics,
+            FailureInjection failureInjection,
             Clock clock) {
         this.tradeRepository = tradeRepository;
         this.refundRepository = refundRepository;
@@ -65,6 +67,7 @@ public class MerchantApiService {
         this.agreementRepository = agreementRepository;
         this.properties = properties;
         this.metrics = metrics;
+        this.failureInjection = failureInjection;
         this.clock = clock;
     }
 
@@ -243,6 +246,10 @@ public class MerchantApiService {
                 throw new VpApiException("TRADE_EXISTS_AMOUNT_MISMATCH", HttpStatus.CONFLICT, "同一商户订单号金额不一致");
             }
             return tradeView(existing);
+        }
+        if (failureInjection.debitFail()) {
+            // PAY-13: injected debit failure (retryable for the merchant; no trade is created).
+            throw new VpApiException("DEBIT_FAILED", HttpStatus.CONFLICT, "模拟代扣失败");
         }
         Instant now = clock.instant();
         VpTrade paid = new VpTrade(
