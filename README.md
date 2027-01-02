@@ -265,3 +265,5 @@ CORS：`bf.gateway.cors.allowed-origins`（`GATEWAY_CORS_ALLOWED_ORIGINS`，逗�
 > 第三十一轮（H2a `6d30d94`，工单域低危）：`V31` 通知 kind 加 `TICKET_REOPENED`、`assistant_runs` 加 `adopted_at/adopted_by`；retriage 写 `OPS_OVERRIDE` 与重开通知；`FOR UPDATE OF t` 只锁工单行；按优先级 SLA 配置；重复候选 24h/200 专查；草稿采纳归属与一次性占坑；assistant provider 启动校验与 degraded 语义；附件 UTF-8/PDF 校验与用户 24h 上传配额；KB q≤64 与已发布目录缓存；唯一键冲突 409；CSV 公式注入中和；区间上限修正；无钱包全 0 视图。验证 CI gateway **203** + virtualpay **20** = **223 例 0 失败**。
 
 > 第三十二轮（H2b `06ee4c7`/`c21a02b`，工单域低危）：助手操作员限流 + LLM 熔断 + 短 TTL 缓存（`SupportAssistantGuard`）；附件临时文件 + 提交后原子改名 + 孤儿清理任务；KB 指标统一明细口径与 30 天时间窗；审计轨迹按 id 游标分页与 `auditTruncated`。验证 CI gateway **206** + virtualpay **20** = **226 例 0 失败**。
+
+> 第三十三轮（H2c `11c48ec`/`c7835a1`，工单域清零）：SLA 逐条 `REQUIRES_NEW` 事务 + 告警路由（`SUP-26`）；读者专属视图 `ReaderTicketView/ReaderSummaryView`（`SUP-3`）；`V32` KB 文章乐观锁 + `ARCHIVED`（`SUP-21`）；KB 搜索 60/min 限流 + `kb_interactions` 保留清理（`SUP-20`）；读者查询/CSV/通知 300/min 限流（`SUP-31`）。验证 CI gateway **206** + virtualpay **20** = **226 例 0 失败**。
