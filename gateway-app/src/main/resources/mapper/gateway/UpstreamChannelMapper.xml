@@ -22,10 +22,11 @@
     max_concurrency, status, created_at, version
   </sql>
 
-  <!-- OPS-21: runtime catalog only needs routing columns; ciphertext/kid/last4 stay out of the
-       hot per-request query. -->
+  <!-- OPS-21: runtime catalog drops the display-only last4 hint. ciphertext+kid stay because the
+       upstream call decrypts the channel key per request (no plaintext key is cached in memory). -->
   <sql id="channelRuntimeColumns">
-    id, provider, base_url, api_key_kid, models_json, weight, max_concurrency, status, created_at, version
+    id, provider, base_url, api_key_ciphertext, api_key_kid, models_json, weight, max_concurrency,
+    status, created_at, version
   </sql>
 
   <select id="selectActive" resultMap="UpstreamChannelRowMap">
