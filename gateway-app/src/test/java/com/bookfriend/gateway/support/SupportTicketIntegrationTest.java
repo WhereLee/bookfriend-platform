@@ -82,7 +82,11 @@ class SupportTicketIntegrationTest {
         assertThat(ticketNo).startsWith("btk_");
         assertThat(ticket.get("status").asText()).isEqualTo("OPEN");
         assertThat(ticket.get("requestId").asText()).isEqualTo(requestId);
-        assertThat(ticket.get("userId").isNull()).isTrue();
+        // SUP-3: the reader view omits internal identity/triage fields entirely.
+        assertThat(ticket.has("userId")).isFalse();
+        assertThat(ticket.has("userEmail")).isFalse();
+        assertThat(ticket.has("triageRule")).isFalse();
+        assertThat(ticket.has("assignedOpsId")).isFalse();
         assertThat(ticket.get("messages")).hasSize(1);
         assertThat(ticket.get("messages").get(0).get("authorRole").asText()).isEqualTo("READER");
         assertThat(ticket.get("messages").get(0).get("body").asText()).contains("扣了两次");
