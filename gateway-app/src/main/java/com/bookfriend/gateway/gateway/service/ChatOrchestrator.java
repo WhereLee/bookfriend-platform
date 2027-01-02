@@ -27,24 +27,17 @@ import com.bookfriend.gateway.metering.service.TokenEstimator;
 import com.bookfriend.gateway.port.EntitlementQuery;
 import com.bookfriend.gateway.port.UsageDiffRecorder;
 import com.bookfriend.gateway.wallet.service.SettleInvariantViolationException;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.resilience4j.bulkhead.Bulkhead;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.locks.ReentrantLock;
 import net.logstash.logback.argument.StructuredArguments;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -59,19 +52,8 @@ public class ChatOrchestrator {
 
     private static final Logger log = LoggerFactory.getLogger(ChatOrchestrator.class);
     private static final String REQUEST_ID_PREFIX = "bfreq_";
-    private static final int MAX_MODEL_LENGTH = 64;
     private static final int MAX_NONSTREAM_RESPONSE_BYTES = 4 * 1024 * 1024;
     private static final int MAX_UPSTREAM_ERROR_BYTES = 64 * 1024;
-    private static final int MAX_ERROR_MESSAGE_LENGTH = 300;
-    private static final byte[] HEARTBEAT_EVENT = ": keep-alive\n\n".getBytes(StandardCharsets.US_ASCII);
-    private static final byte[] CONTENT_MARKER = "\"content\"".getBytes(StandardCharsets.US_ASCII);
-    private static final byte[] ARGUMENTS_MARKER = "\"arguments\"".getBytes(StandardCharsets.US_ASCII);
-    private static final ScheduledExecutorService WATCHDOG_SCHEDULER =
-            Executors.newSingleThreadScheduledExecutor(runnable -> {
-                Thread thread = new Thread(runnable, "bf-stream-watchdog");
-                thread.setDaemon(true);
-                return thread;
-            });
 
     private final ChannelCatalog catalog;
     private final ChannelRouter router;
@@ -131,7 +113,7 @@ public class ChatOrchestrator {
     public void handle(byte[] rawBody, AuthPrincipal principal, String rawClientFeature, HttpServletResponse response)
             throws IOException {
         long startedNanos = System.nanoTime();
-        ParsedRequest request = parse(rawBody);
+        ChatRequestParser.ParsedRequest request = ChatRequestParser.parse(objectMapper, rawBody);
         List<ChannelBinding> candidates = catalog.channelsForModel(request.model());
         if (candidates.isEmpty()) {
             throw new ApiException(ErrorCode.MODEL_NOT_FOUND, "模型不存在");
@@ -209,7 +191,7 @@ public class ChatOrchestrator {
     private Integer runUpstream(
             String requestId,
             AuthPrincipal principal,
-            ParsedRequest request,
+            ChatRequestParser.ParsedRequest request,
             ModelSpec spec,
             PriceSnapshot price,
             long promptEstimate,
@@ -228,7 +210,7 @@ public class ChatOrchestrator {
                     ErrorCode.UPSTREAM_ERROR.code(),
                     503,
                     null,
-                    elapsedMs(startedNanos));
+                    ChatSseSupport.elapsedMs(startedNanos));
             throw new ApiException(ErrorCode.UPSTREAM_ERROR, "上游通道暂不可用");
         }
         int maxAttempts = 1 + upstreamProperties.getRetryMaxAttempts();
@@ -299,12 +281,12 @@ public class ChatOrchestrator {
                 if (upstream != null) {
                     int status = upstream.status();
                     lastUpstreamStatus = status;
-                    if (isRetryableStatus(status)) {
+                    if (ChatSseSupport.isRetryableStatus(status)) {
                         ChannelGuard.recordFailure(
                                 breaker, attemptStart, new IllegalStateException("upstream status " + status));
                         breakerSettled = true;
                         metrics.upstreamDuration(channel.getId(), "failed", System.nanoTime() - attemptStart);
-                        int retryAfter = parseRetryAfter(upstream.header("Retry-After"));
+                        int retryAfter = ChatSseSupport.parseRetryAfter(upstream.header("Retry-After"));
                         upstream.closeQuietly();
                         lastError = status == 429
                                 ? new ApiException(ErrorCode.RATE_LIMITED, "上游模型服务限流，请稍后重试").withRetryAfter(retryAfter)
@@ -364,7 +346,7 @@ public class ChatOrchestrator {
         }
         ApiException error =
                 lastError != null ? lastError : new ApiException(ErrorCode.UPSTREAM_ERROR, "上游通道暂不可用，请稍后重试");
-        int totalMs = elapsedMs(startedNanos);
+        int totalMs = ChatSseSupport.elapsedMs(startedNanos);
         releaseFunds(
                 requestId,
                 principal.userId(),
@@ -391,7 +373,7 @@ public class ChatOrchestrator {
     private Integer relayJson(
             String requestId,
             AuthPrincipal principal,
-            ParsedRequest request,
+            ChatRequestParser.ParsedRequest request,
             PriceSnapshot price,
             long promptEstimate,
             UpstreamResponse upstream,
@@ -404,7 +386,7 @@ public class ChatOrchestrator {
                     (long) upstreamProperties.getFirstByteTimeoutMs() + upstreamProperties.getReadIdleTimeoutMs();
             body = upstream.readAllBounded(MAX_NONSTREAM_RESPONSE_BYTES, bodyTimeoutMs);
         } catch (IOException e) {
-            int totalMs = elapsedMs(startedNanos);
+            int totalMs = ChatSseSupport.elapsedMs(startedNanos);
             releaseFunds(
                     requestId,
                     principal.userId(),
@@ -422,10 +404,11 @@ public class ChatOrchestrator {
                     StructuredArguments.kv("errorCode", "UPSTREAM_ERROR"));
             throw new ApiException(ErrorCode.UPSTREAM_ERROR, "上游模型服务暂时不可用");
         }
-        ResolvedUsage usage = resolveNonStreamUsage(body, promptEstimate);
+        ChatUsageResolver.ResolvedUsage usage =
+                ChatUsageResolver.resolveNonStreamUsage(objectMapper, body, promptEstimate);
         Micros cost = CostCalculator.cost(
                 usage.promptTokens(), usage.completionTokens(), price.inputUnitPrice(), price.outputUnitPrice());
-        int totalMs = elapsedMs(startedNanos);
+        int totalMs = ChatSseSupport.elapsedMs(startedNanos);
         Integer tokensUsed = tokenTotal(usage.promptTokens(), usage.completionTokens());
         SettleOutcome settle = settleWithGuard(
                 requestId,
@@ -460,7 +443,7 @@ public class ChatOrchestrator {
     private Integer relayStream(
             String requestId,
             AuthPrincipal principal,
-            ParsedRequest request,
+            ChatRequestParser.ParsedRequest request,
             PriceSnapshot price,
             long promptEstimate,
             UpstreamChannelRow channel,
@@ -524,7 +507,7 @@ public class ChatOrchestrator {
                         }
                     }
                     monitor.write(event);
-                    if (containsDataLine(event)) {
+                    if (ChatSseSupport.containsDataLine(event)) {
                         forwardedData = true;
                         if (ttftNanos == null) {
                             ttftNanos = System.nanoTime() - startedNanos;
@@ -538,7 +521,7 @@ public class ChatOrchestrator {
                                     StructuredArguments.kv("ttftMs", (int) (ttftNanos / 1_000_000)));
                         }
                         if (usage == null) {
-                            accumulateCompletion(event, completionEstimator);
+                            ChatSseSupport.accumulateCompletion(objectMapper, event, completionEstimator);
                         }
                     }
                 }
@@ -561,7 +544,7 @@ public class ChatOrchestrator {
                 terminalStatus = ChatRequestRecorder.STATUS_UPSTREAM_FAILED;
                 failureCode = ErrorCode.UPSTREAM_ERROR.code();
             }
-            int totalMs = elapsedMs(startedNanos);
+            int totalMs = ChatSseSupport.elapsedMs(startedNanos);
             Integer ttftMs = ttftNanos == null ? null : (int) (ttftNanos / 1_000_000);
             boolean hasOutput = forwardedData || upstreamUsageSeen || completionEstimator.tokens() > 0;
             boolean shouldCharge = ChatRequestRecorder.STATUS_COMPLETED.equals(terminalStatus)
@@ -569,7 +552,7 @@ public class ChatOrchestrator {
                     || hasOutput;
             Integer actualTokens = null;
             if (shouldCharge) {
-                ResolvedUsage usage = resolveStreamUsage(
+                ChatUsageResolver.ResolvedUsage usage = ChatUsageResolver.resolveStreamUsage(
                         upstreamUsageSeen,
                         upstreamPrompt,
                         upstreamCompletion,
@@ -674,7 +657,7 @@ public class ChatOrchestrator {
     private SettleOutcome settleWithGuard(
             String requestId,
             long userId,
-            ResolvedUsage usage,
+            ChatUsageResolver.ResolvedUsage usage,
             Micros cost,
             String status,
             String errorCode,
@@ -727,7 +710,7 @@ public class ChatOrchestrator {
     private void handleSettlementPersistenceFailure(
             String requestId,
             long userId,
-            ResolvedUsage usage,
+            ChatUsageResolver.ResolvedUsage usage,
             Micros cost,
             String status,
             String errorCode,
@@ -825,131 +808,6 @@ public class ChatOrchestrator {
         }
     }
 
-    private void accumulateCompletion(byte[] event, CompletionEstimator estimator) {
-        if (!containsBytes(event, CONTENT_MARKER) && !containsBytes(event, ARGUMENTS_MARKER)) {
-            return;
-        }
-        String payload = dataPayload(event);
-        if (payload.isEmpty() || "[DONE]".equals(payload)) {
-            return;
-        }
-        try {
-            JsonNode root = objectMapper.readTree(payload);
-            if (root == null) {
-                return;
-            }
-            JsonNode choices = root.get("choices");
-            if (choices == null || !choices.isArray()) {
-                return;
-            }
-            for (JsonNode choice : choices) {
-                JsonNode delta = choice.get("delta");
-                if (delta == null || !delta.isObject()) {
-                    continue;
-                }
-                JsonNode content = delta.get("content");
-                if (content != null && content.isTextual()) {
-                    estimator.add(content.asText());
-                }
-                JsonNode toolCalls = delta.get("tool_calls");
-                if (toolCalls != null && toolCalls.isArray()) {
-                    for (JsonNode call : toolCalls) {
-                        JsonNode function = call.get("function");
-                        if (function != null) {
-                            JsonNode arguments = function.get("arguments");
-                            if (arguments != null && arguments.isTextual()) {
-                                estimator.add(arguments.asText());
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (IOException e) {
-            // malformed upstream event: bytes were already forwarded verbatim; estimation skips it
-        }
-    }
-
-    /** Joins the {@code data:} payload lines of one raw SSE event (comment lines are ignored). */
-    private static String dataPayload(byte[] event) {
-        String text = new String(event, StandardCharsets.UTF_8);
-        StringBuilder payload = new StringBuilder();
-        for (String line : text.split("\r\n|\r|\n")) {
-            if (!line.startsWith("data:")) {
-                continue;
-            }
-            if (payload.length() > 0) {
-                payload.append('\n');
-            }
-            payload.append(line.substring("data:".length()).trim());
-        }
-        return payload.toString();
-    }
-
-    private ResolvedUsage resolveNonStreamUsage(byte[] body, long promptEstimate) {
-        Integer upstreamPrompt = null;
-        Integer upstreamCompletion = null;
-        CompletionEstimator estimator = new CompletionEstimator();
-        try {
-            JsonNode root = objectMapper.readTree(body);
-            if (root != null) {
-                JsonNode usage = root.get("usage");
-                if (usage != null && usage.isObject()) {
-                    JsonNode prompt =
-                            usage.has("prompt_tokens") ? usage.get("prompt_tokens") : usage.get("input_tokens");
-                    JsonNode completion = usage.has("completion_tokens")
-                            ? usage.get("completion_tokens")
-                            : usage.get("output_tokens");
-                    upstreamPrompt = SseEventInspector.parseTokenCount(prompt);
-                    upstreamCompletion = SseEventInspector.parseTokenCount(completion);
-                }
-                JsonNode choices = root.get("choices");
-                if (choices != null && choices.isArray() && !choices.isEmpty()) {
-                    JsonNode message = choices.get(0).get("message");
-                    if (message != null && message.isObject()) {
-                        JsonNode content = message.get("content");
-                        if (content != null && content.isTextual()) {
-                            estimator.add(content.asText());
-                        }
-                        JsonNode toolCalls = message.get("tool_calls");
-                        if (toolCalls != null && toolCalls.isArray()) {
-                            for (JsonNode call : toolCalls) {
-                                JsonNode arguments = call.path("function").get("arguments");
-                                if (arguments != null && arguments.isTextual()) {
-                                    estimator.add(arguments.asText());
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (IOException e) {
-            // non-JSON upstream body: fall through to estimation with zero completion tokens
-        }
-        return combineUsage(upstreamPrompt, upstreamCompletion, promptEstimate, estimator.tokens());
-    }
-
-    private ResolvedUsage resolveStreamUsage(
-            boolean upstreamUsageSeen,
-            Integer upstreamPrompt,
-            Integer upstreamCompletion,
-            long promptEstimate,
-            long completionEstimate) {
-        if (!upstreamUsageSeen) {
-            return new ResolvedUsage(promptEstimate, completionEstimate, ChatRequestRecorder.USAGE_SOURCE_ESTIMATED);
-        }
-        return combineUsage(upstreamPrompt, upstreamCompletion, promptEstimate, completionEstimate);
-    }
-
-    private ResolvedUsage combineUsage(
-            Integer upstreamPrompt, Integer upstreamCompletion, long promptEstimate, long completionEstimate) {
-        if (upstreamPrompt != null && upstreamCompletion != null) {
-            return new ResolvedUsage(upstreamPrompt, upstreamCompletion, ChatRequestRecorder.USAGE_SOURCE_UPSTREAM);
-        }
-        long prompt = upstreamPrompt != null ? upstreamPrompt : promptEstimate;
-        long completion = upstreamCompletion != null ? upstreamCompletion : completionEstimate;
-        return new ResolvedUsage(prompt, completion, ChatRequestRecorder.USAGE_SOURCE_ESTIMATED);
-    }
-
     private void writeSseError(StreamMonitor monitor, ErrorCode errorCode) {
         try {
             byte[] payload = objectMapper.writeValueAsBytes(OpenAiErrorResponse.of(errorCode, null));
@@ -971,7 +829,7 @@ public class ChatOrchestrator {
             body = new byte[0];
         }
         String text = new String(body, StandardCharsets.UTF_8);
-        String message = extractErrorMessage(text);
+        String message = ChatUsageResolver.extractErrorMessage(objectMapper, text);
         String lower = text.toLowerCase(Locale.ROOT);
         if (status == 400) {
             if (lower.contains("context_length_exceeded")
@@ -983,10 +841,11 @@ public class ChatOrchestrator {
             }
             return new ApiException(
                     ErrorCode.INVALID_REQUEST,
-                    message == null ? ErrorCode.INVALID_REQUEST.defaultMessage() : truncate(message));
+                    message == null ? ErrorCode.INVALID_REQUEST.defaultMessage() : ChatSseSupport.truncate(message));
         }
         if (status == 404) {
-            return new ApiException(ErrorCode.MODEL_NOT_FOUND, message == null ? "模型不存在" : truncate(message));
+            return new ApiException(
+                    ErrorCode.MODEL_NOT_FOUND, message == null ? "模型不存在" : ChatSseSupport.truncate(message));
         }
         if (status == 413) {
             return new ApiException(ErrorCode.PAYLOAD_TOO_LARGE);
@@ -1019,297 +878,5 @@ public class ChatOrchestrator {
             }
         }
         throw new ApiException(ErrorCode.MODEL_NOT_FOUND, "模型不存在");
-    }
-
-    private ParsedRequest parse(byte[] rawBody) {
-        if (rawBody == null || rawBody.length == 0) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST, "请求体不能为空");
-        }
-        ObjectNode root;
-        try {
-            JsonNode node = objectMapper.readTree(rawBody);
-            if (!(node instanceof ObjectNode objectNode)) {
-                throw new ApiException(ErrorCode.INVALID_REQUEST, "请求体必须为 JSON 对象");
-            }
-            root = objectNode;
-        } catch (IOException e) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST, "请求体不是合法 JSON");
-        }
-        JsonNode modelNode = root.get("model");
-        if (modelNode == null || !modelNode.isTextual() || modelNode.asText().isBlank()) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST, "model 不能为空");
-        }
-        String model = modelNode.asText().trim();
-        if (model.length() > MAX_MODEL_LENGTH) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST, "model 过长");
-        }
-        JsonNode messagesNode = root.get("messages");
-        if (messagesNode == null || !messagesNode.isArray() || messagesNode.isEmpty()) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST, "messages 必须是非空数组");
-        }
-        JsonNode streamNode = root.get("stream");
-        if (streamNode != null && !streamNode.isBoolean() && !streamNode.isNull()) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST, "stream 必须为布尔值");
-        }
-        boolean stream = streamNode != null && streamNode.asBoolean(false);
-        Integer maxTokens = parseMaxTokens(root);
-        boolean clientWantsUsage =
-                stream && root.path("stream_options").path("include_usage").asBoolean(false);
-        byte[] upstreamBody = rawBody;
-        if (stream && !clientWantsUsage) {
-            ObjectNode copy = root.deepCopy();
-            JsonNode options = copy.get("stream_options");
-            ObjectNode optionsObject =
-                    options instanceof ObjectNode existing ? existing : copy.putObject("stream_options");
-            optionsObject.put("include_usage", true);
-            try {
-                upstreamBody = objectMapper.writeValueAsBytes(copy);
-            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-                throw new ApiException(ErrorCode.INVALID_REQUEST, "请求体无法序列化");
-            }
-        }
-        return new ParsedRequest(model, stream, clientWantsUsage, upstreamBody, root, maxTokens);
-    }
-
-    private static Integer parseMaxTokens(ObjectNode root) {
-        for (String field : new String[] {"max_completion_tokens", "max_tokens"}) {
-            JsonNode node = root.get(field);
-            if (node == null || node.isNull()) {
-                continue;
-            }
-            if (!node.isIntegralNumber() || !node.canConvertToLong()) {
-                throw new ApiException(ErrorCode.INVALID_REQUEST, field + " 必须为正整数");
-            }
-            long value = node.asLong();
-            if (value <= 0 || value > 100_000_000L) {
-                throw new ApiException(ErrorCode.INVALID_REQUEST, field + " 超出允许范围");
-            }
-            return (int) value;
-        }
-        return null;
-    }
-
-    private String extractErrorMessage(String body) {
-        if (body == null || body.isBlank()) {
-            return null;
-        }
-        try {
-            JsonNode node = objectMapper.readTree(body);
-            JsonNode error = node == null ? null : node.get("error");
-            String message = error != null && error.hasNonNull("message")
-                    ? error.get("message").asText()
-                    : node != null && node.hasNonNull("message")
-                            ? node.get("message").asText()
-                            : null;
-            if (message == null || message.isBlank()) {
-                return null;
-            }
-            return truncate(message);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-            return null;
-        }
-    }
-
-    private static String truncate(String value) {
-        return value.length() <= MAX_ERROR_MESSAGE_LENGTH ? value : value.substring(0, MAX_ERROR_MESSAGE_LENGTH);
-    }
-
-    private static boolean isRetryableStatus(int status) {
-        return status == 429 || status >= 500;
-    }
-
-    private static int parseRetryAfter(String header) {
-        if (header == null || header.isBlank()) {
-            return 1;
-        }
-        try {
-            long seconds = Long.parseLong(header.trim());
-            return (int) Math.max(1, Math.min(60, seconds));
-        } catch (NumberFormatException e) {
-            return 1;
-        }
-    }
-
-    private static int elapsedMs(long startedNanos) {
-        return (int) ((System.nanoTime() - startedNanos) / 1_000_000L);
-    }
-
-    /** True when the raw SSE event contains a non-comment {@code data:} line. */
-    private static boolean containsDataLine(byte[] raw) {
-        int index = 0;
-        while (index < raw.length) {
-            while (index < raw.length && (raw[index] == '\r' || raw[index] == '\n')) {
-                index++;
-            }
-            int lineStart = index;
-            while (index < raw.length && raw[index] != '\n' && raw[index] != '\r') {
-                index++;
-            }
-            int length = index - lineStart;
-            if (length == 0) {
-                continue;
-            }
-            if (raw[lineStart] == ':') {
-                continue;
-            }
-            return length >= 5
-                    && raw[lineStart] == 'd'
-                    && raw[lineStart + 1] == 'a'
-                    && raw[lineStart + 2] == 't'
-                    && raw[lineStart + 3] == 'a'
-                    && raw[lineStart + 4] == ':';
-        }
-        return false;
-    }
-
-    private static boolean containsBytes(byte[] haystack, byte[] needle) {
-        outer:
-        for (int i = 0; i <= haystack.length - needle.length; i++) {
-            for (int j = 0; j < needle.length; j++) {
-                if (haystack[i + j] != needle[j]) {
-                    continue outer;
-                }
-            }
-            return true;
-        }
-        return false;
-    }
-
-    private record ParsedRequest(
-            String model,
-            boolean stream,
-            boolean clientWantsUsage,
-            byte[] upstreamBody,
-            ObjectNode root,
-            Integer maxTokens) {}
-
-    private record ResolvedUsage(long promptTokens, long completionTokens, String usageSource) {}
-
-    /**
-     * Watches one SSE response: forwards raw bytes under a {@link ReentrantLock} (no carrier pinning
-     * on virtual threads), emits keep-alive comments on idle write periods, and closes the upstream
-     * stream on read-idle or max-duration breaches.
-     */
-    private static final class StreamMonitor implements AutoCloseable {
-
-        private final ServletOutputStream out;
-        private final InputStream upstreamBody;
-        private final long startedNanos;
-        private final long heartbeatNanos;
-        private final long readIdleNanos;
-        private final long maxDurationNanos;
-        private final ReentrantLock writeLock = new ReentrantLock();
-        private volatile long lastWriteNanos;
-        private volatile long lastReadNanos;
-        private volatile boolean finished;
-        private volatile boolean idleTimedOut;
-        private volatile boolean maxDurationExceeded;
-        private volatile boolean clientWriteFailed;
-        private ScheduledFuture<?> task;
-
-        StreamMonitor(
-                ServletOutputStream out,
-                InputStream upstreamBody,
-                long startedNanos,
-                GatewayProperties props,
-                UpstreamProperties upstreamProps) {
-            this.out = out;
-            this.upstreamBody = upstreamBody;
-            this.startedNanos = startedNanos;
-            this.heartbeatNanos = TimeUnit.SECONDS.toNanos(props.getStream().getHeartbeatIntervalSeconds());
-            this.readIdleNanos = TimeUnit.MILLISECONDS.toNanos(upstreamProps.getReadIdleTimeoutMs());
-            this.maxDurationNanos = TimeUnit.SECONDS.toNanos(props.getStream().getMaxDurationSeconds());
-            long now = System.nanoTime();
-            this.lastWriteNanos = now;
-            this.lastReadNanos = now;
-        }
-
-        void start() {
-            task = WATCHDOG_SCHEDULER.scheduleAtFixedRate(this::tick, 200, 200, TimeUnit.MILLISECONDS);
-        }
-
-        void touchRead() {
-            lastReadNanos = System.nanoTime();
-        }
-
-        void write(byte[] event) throws IOException {
-            writeLock.lock();
-            try {
-                out.write(event);
-                out.flush();
-                lastWriteNanos = System.nanoTime();
-            } catch (IOException e) {
-                // MONEY-5: any write failure means the client is gone; flag it before rethrowing so
-                // the terminal status is CLIENT_CANCELLED rather than UPSTREAM_FAILED.
-                clientWriteFailed = true;
-                throw e;
-            } finally {
-                writeLock.unlock();
-            }
-        }
-
-        boolean idleTimedOut() {
-            return idleTimedOut;
-        }
-
-        boolean maxDurationExceeded() {
-            return maxDurationExceeded;
-        }
-
-        boolean clientWriteFailed() {
-            return clientWriteFailed;
-        }
-
-        private void tick() {
-            if (finished) {
-                return;
-            }
-            long now = System.nanoTime();
-            if (now - startedNanos > maxDurationNanos) {
-                maxDurationExceeded = true;
-                closeUpstream();
-                return;
-            }
-            if (now - lastReadNanos > readIdleNanos) {
-                idleTimedOut = true;
-                closeUpstream();
-                return;
-            }
-            if (now - lastWriteNanos >= heartbeatNanos) {
-                if (!writeLock.tryLock()) {
-                    return;
-                }
-                try {
-                    if (finished || System.nanoTime() - lastWriteNanos < heartbeatNanos) {
-                        return;
-                    }
-                    out.write(HEARTBEAT_EVENT);
-                    out.flush();
-                    lastWriteNanos = System.nanoTime();
-                } catch (IOException e) {
-                    clientWriteFailed = true;
-                    closeUpstream();
-                } finally {
-                    writeLock.unlock();
-                }
-            }
-        }
-
-        private void closeUpstream() {
-            try {
-                upstreamBody.close();
-            } catch (IOException ignored) {
-                // already closed
-            }
-        }
-
-        @Override
-        public void close() {
-            finished = true;
-            if (task != null) {
-                task.cancel(false);
-            }
-            closeUpstream();
-        }
     }
 }

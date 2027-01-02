@@ -147,6 +147,7 @@ class OpsPlatformContractIntegrationTest {
             assertThat(page.headers().firstValue("Content-Type").orElse("")).contains("text/html");
             assertThat(page.body())
                     .contains("BookFriend 读者页")
+                    .contains("/app/reader-core.js")
                     .contains("/app/reader.js")
                     .contains("/app/app.css");
             assertNoInlineScript(page.body());
@@ -220,9 +221,18 @@ class OpsPlatformContractIntegrationTest {
                 .contains("/api/ops/approvals")
                 .contains("/reset-password")
                 .contains("/api/ops/requests");
-        HttpResponse<String> readerJs = get(port, "/app/reader.js", null, null);
-        assertThat(readerJs.statusCode()).isEqualTo(200);
-        assertThat(readerJs.body())
+        StringBuilder readerJs = new StringBuilder();
+        for (String script : List.of(
+                "/app/reader-core.js",
+                "/app/reader-wallet.js",
+                "/app/reader-usage.js",
+                "/app/reader-support.js",
+                "/app/reader.js")) {
+            HttpResponse<String> response = get(port, script, null, null);
+            assertThat(response.statusCode()).isEqualTo(200);
+            readerJs.append(response.body()).append('\n');
+        }
+        assertThat(readerJs.toString())
                 .doesNotContain("innerHTML")
                 .doesNotContain("eval(")
                 .contains("/api/me/tickets")

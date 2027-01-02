@@ -11,11 +11,9 @@ import com.bookfriend.gateway.payment.service.RefundService;
 import com.bookfriend.gateway.port.OrderEvidenceQuery;
 import com.bookfriend.gateway.port.RequestEvidenceQuery;
 import com.bookfriend.gateway.support.mapper.AssistantRunMapper;
-import com.bookfriend.gateway.support.mapper.SupportTicketAttachmentMapper;
 import com.bookfriend.gateway.support.mapper.SupportTicketMapper;
 import com.bookfriend.gateway.support.model.AssistantRunRow;
 import com.bookfriend.gateway.support.model.SupportStaffRow;
-import com.bookfriend.gateway.support.model.SupportTicketAttachmentRow;
 import com.bookfriend.gateway.support.model.SupportTicketMessageRow;
 import com.bookfriend.gateway.support.model.SupportTicketRow;
 import java.time.Clock;
@@ -64,7 +62,7 @@ public class SupportTicketService {
     private final RequestEvidenceQuery requestEvidenceQuery;
     private final OrderEvidenceQuery orderEvidenceQuery;
     private final NotificationService notificationService;
-    private final SupportTicketAttachmentMapper attachmentMapper;
+    private final SupportTicketViewAssembler viewAssembler;
     private final OpsRefundService opsRefundService;
     private final SupportProperties supportProperties;
     private final SupportTriageService triageService;
@@ -77,7 +75,7 @@ public class SupportTicketService {
             RequestEvidenceQuery requestEvidenceQuery,
             OrderEvidenceQuery orderEvidenceQuery,
             NotificationService notificationService,
-            SupportTicketAttachmentMapper attachmentMapper,
+            SupportTicketViewAssembler viewAssembler,
             OpsRefundService opsRefundService,
             SupportProperties supportProperties,
             SupportTriageService triageService,
@@ -88,7 +86,7 @@ public class SupportTicketService {
         this.requestEvidenceQuery = requestEvidenceQuery;
         this.orderEvidenceQuery = orderEvidenceQuery;
         this.notificationService = notificationService;
-        this.attachmentMapper = attachmentMapper;
+        this.viewAssembler = viewAssembler;
         this.opsRefundService = opsRefundService;
         this.supportProperties = supportProperties;
         this.triageService = triageService;
@@ -187,7 +185,7 @@ public class SupportTicketService {
                 StructuredArguments.kv("duplicate", triage.possibleDuplicateOf() != null),
                 StructuredArguments.kv("hasRequestId", requestId != null),
                 StructuredArguments.kv("hasOrderNo", orderNo != null));
-        return toReaderView(ticketMapper.selectByTicketNo(ticket.getTicketNo()));
+        return viewAssembler.toReaderView(ticketMapper.selectByTicketNo(ticket.getTicketNo()));
     }
 
     public ReaderTicketPage listForReader(long userId, Long beforeId, Integer limit) {
@@ -196,7 +194,7 @@ public class SupportTicketService {
         boolean hasMore = rows.size() > size;
         List<SupportTicketRow> page = hasMore ? rows.subList(0, size) : rows;
         List<ReaderSummaryView> items =
-                page.stream().map(SupportTicketService::toReaderSummary).toList();
+                page.stream().map(viewAssembler::toReaderSummary).toList();
         Long next = hasMore ? page.get(page.size() - 1).getId() : null;
         return new ReaderTicketPage(items, next);
     }
@@ -206,7 +204,7 @@ public class SupportTicketService {
         if (ticket == null || ticket.getUserId() != userId) {
             throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
         }
-        return toReaderView(ticket);
+        return viewAssembler.toReaderView(ticket);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -250,7 +248,7 @@ public class SupportTicketService {
         } else {
             ticketMapper.touch(ticket.getId(), now);
         }
-        return toReaderView(ticketMapper.selectByTicketNo(ticketNo));
+        return viewAssembler.toReaderView(ticketMapper.selectByTicketNo(ticketNo));
     }
 
     // ---------- ops side ----------
@@ -268,7 +266,7 @@ public class SupportTicketService {
         boolean hasMore = rows.size() > size;
         List<SupportTicketRow> page = hasMore ? rows.subList(0, size) : rows;
         List<TicketSummaryView> items =
-                page.stream().map(row -> toSummary(row, true)).toList();
+                page.stream().map(row -> viewAssembler.toSummary(row, true)).toList();
         Long next = hasMore ? page.get(page.size() - 1).getId() : null;
         return new TicketPage(items, next);
     }
@@ -278,7 +276,7 @@ public class SupportTicketService {
         if (ticket == null) {
             throw new ApiException(ErrorCode.NOT_FOUND, "工单不存在");
         }
-        return toView(ticket, true);
+        return viewAssembler.toView(ticket, true);
     }
 
     @AuditLog(action = "TICKET_CLAIMED", targetType = "TICKET", targetId = "#p1")
@@ -297,7 +295,7 @@ public class SupportTicketService {
         }
         if (ticket.getAssignedOpsId() != null) {
             if (ticket.getAssignedOpsId() == operatorId) {
-                return toView(ticket, true);
+                return viewAssembler.toView(ticket, true);
             }
             throw new ApiException(ErrorCode.CONFLICT, "工单已由其他运营认领");
         }
@@ -326,7 +324,7 @@ public class SupportTicketService {
                 StructuredArguments.kv("outcome", "ok"),
                 StructuredArguments.kv("operatorId", operatorId),
                 StructuredArguments.kv("ticketNo", ticketNo));
-        return toView(ticketMapper.selectByTicketNo(ticketNo), true);
+        return viewAssembler.toView(ticketMapper.selectByTicketNo(ticketNo), true);
     }
 
     @AuditLog(action = "TICKET_REPLIED", targetType = "TICKET", targetId = "#p1")
@@ -381,7 +379,7 @@ public class SupportTicketService {
                 StructuredArguments.kv("operatorId", operatorId),
                 StructuredArguments.kv("ticketNo", ticketNo),
                 StructuredArguments.kv("messageId", message.getId()));
-        return toView(ticketMapper.selectByTicketNo(ticketNo), true);
+        return viewAssembler.toView(ticketMapper.selectByTicketNo(ticketNo), true);
     }
 
     @AuditLog(action = "TICKET_RESOLVED", targetType = "TICKET", targetId = "#p1")
@@ -429,7 +427,7 @@ public class SupportTicketService {
                 StructuredArguments.kv("operatorId", operatorId),
                 StructuredArguments.kv("ticketNo", ticketNo),
                 StructuredArguments.kv("resolution", resolution));
-        return toView(ticketMapper.selectByTicketNo(ticketNo), true);
+        return viewAssembler.toView(ticketMapper.selectByTicketNo(ticketNo), true);
     }
 
     @AuditLog(action = "TICKET_CLOSED", targetType = "TICKET", targetId = "#p1")
@@ -456,7 +454,7 @@ public class SupportTicketService {
                 StructuredArguments.kv("outcome", "ok"),
                 StructuredArguments.kv("operatorId", operatorId),
                 StructuredArguments.kv("ticketNo", ticketNo));
-        return toView(ticketMapper.selectByTicketNo(ticketNo), true);
+        return viewAssembler.toView(ticketMapper.selectByTicketNo(ticketNo), true);
     }
 
     @AuditLog(action = "TICKET_REFUND", targetType = "TICKET", targetId = "#p1")
@@ -481,7 +479,7 @@ public class SupportTicketService {
             OrderEvidenceQuery.RefundSnapshot existing = orderEvidenceQuery.findRefund(ticket.getRefundNo());
             if (existing != null && ("SUCCESS".equals(existing.status()) || "APPLYING".equals(existing.status()))) {
                 // Refund already succeeded or is still in flight: replay returns the current view.
-                return toView(ticket, true);
+                return viewAssembler.toView(ticket, true);
             }
             // A FAILED (or vanished) refund must not lock the ticket: retry with a distinct
             // idempotency key so the previous COMPLETED record cannot replay the failure forever.
@@ -506,7 +504,7 @@ public class SupportTicketService {
                 StructuredArguments.kv("ticketNo", ticketNo),
                 StructuredArguments.kv("refundNo", refund.refundNo()),
                 StructuredArguments.kv("status", refund.status()));
-        return toView(ticketMapper.selectByTicketNo(ticketNo), true);
+        return viewAssembler.toView(ticketMapper.selectByTicketNo(ticketNo), true);
     }
 
     // ---------- dispatch (工作人员 / 派发与认领) ----------
@@ -558,7 +556,7 @@ public class SupportTicketService {
                 StructuredArguments.kv("ticketNo", ticketNo),
                 StructuredArguments.kv("staffUserId", staff.getUserId()),
                 StructuredArguments.kv("mode", "manual"));
-        return toView(ticketMapper.selectByTicketNo(ticketNo), true);
+        return viewAssembler.toView(ticketMapper.selectByTicketNo(ticketNo), true);
     }
 
     @AuditLog(action = "TICKET_RELEASED", targetType = "TICKET", targetId = "#p1")
@@ -582,7 +580,7 @@ public class SupportTicketService {
                 StructuredArguments.kv("outcome", "ok"),
                 StructuredArguments.kv("operatorId", operatorId),
                 StructuredArguments.kv("ticketNo", ticketNo));
-        return toView(ticketMapper.selectByTicketNo(ticketNo), true);
+        return viewAssembler.toView(ticketMapper.selectByTicketNo(ticketNo), true);
     }
 
     @AuditLog(action = "TICKET_ASSIGNED", targetType = "TICKET", targetId = "#p1")
@@ -623,7 +621,7 @@ public class SupportTicketService {
                 StructuredArguments.kv("staffUserId", picked.userId()),
                 StructuredArguments.kv("openCount", picked.openCount()),
                 StructuredArguments.kv("mode", "auto"));
-        return toView(ticketMapper.selectByTicketNo(ticketNo), true);
+        return viewAssembler.toView(ticketMapper.selectByTicketNo(ticketNo), true);
     }
 
     @AuditLog(action = "TICKET_RETRIAGED", targetType = "TICKET", targetId = "#p1")
@@ -684,7 +682,7 @@ public class SupportTicketService {
                 StructuredArguments.kv("operatorId", operatorId),
                 StructuredArguments.kv("ticketNo", ticketNo),
                 StructuredArguments.kv("priority", priority));
-        return toView(ticketMapper.selectByTicketNo(ticketNo), true);
+        return viewAssembler.toView(ticketMapper.selectByTicketNo(ticketNo), true);
     }
 
     /** Reader rates how the handling went; only after RESOLVED/CLOSED and only once. */
@@ -715,7 +713,7 @@ public class SupportTicketService {
                 StructuredArguments.kv("outcome", "ok"),
                 StructuredArguments.kv("ticketNo", ticketNo),
                 StructuredArguments.kv("satisfied", satisfied));
-        return toReaderView(ticketMapper.selectByTicketNo(ticketNo));
+        return viewAssembler.toReaderView(ticketMapper.selectByTicketNo(ticketNo));
     }
 
     /** SUP-1: once a ticket is assigned/claimed, only that operator may act on it. */
@@ -768,172 +766,6 @@ public class SupportTicketService {
         message.setCreatedAt(now);
         ticketMapper.insertMessage(message);
         return message;
-    }
-
-    private TicketView toView(SupportTicketRow row, boolean opsView) {
-        List<TicketMessageView> messages = ticketMapper.listMessages(row.getId()).stream()
-                .map(message -> new TicketMessageView(
-                        message.getId(),
-                        message.getAuthorRole(),
-                        message.getBody(),
-                        message.getCreatedAt(),
-                        message.getAssistantRunId()))
-                .toList();
-        List<AttachmentMeta> attachments = attachmentMapper.listByTicket(row.getId()).stream()
-                .map(SupportTicketService::toAttachmentMeta)
-                .toList();
-        Long assignedOpsId = row.getAssignedOpsId();
-        String staffName = null;
-        if (assignedOpsId != null) {
-            staffName = row.getStaffName() == null ? "工作人员" : row.getStaffName();
-            if (!opsView) {
-                assignedOpsId = null;
-            }
-        }
-        return new TicketView(
-                row.getTicketNo(),
-                row.getCategory(),
-                row.getSubject(),
-                row.getStatus(),
-                row.getRequestId(),
-                row.getOrderNo(),
-                row.getResolution(),
-                row.getResolutionNote(),
-                assignedOpsId,
-                staffName,
-                opsView ? row.getUserId() : null,
-                opsView ? row.getUserEmail() : null,
-                row.getPriority(),
-                row.getPrioritySource(),
-                SupportStaffService.splitCsv(row.getTags()),
-                row.getTriageRule(),
-                row.getPossibleDuplicateOf(),
-                row.getCreatedAt(),
-                row.getUpdatedAt(),
-                row.getResolvedAt(),
-                row.getClosedAt(),
-                row.getFirstResponseDueAt(),
-                row.getResolveDueAt(),
-                row.getFirstRespondedAt(),
-                row.getFirstResponseBreachedAt(),
-                row.getResolveBreachedAt(),
-                row.getRefundNo(),
-                row.getEscalatedAt(),
-                row.getAssignedAt(),
-                row.getReopenCount(),
-                row.getSatisfaction(),
-                row.getSatisfactionNote(),
-                row.getRatedAt(),
-                messages,
-                attachments);
-    }
-
-    /**
-     * SUP-3: reader-facing ticket view. Only reader-visible fields are mapped; internal triage and
-     * dispatch data (priority/prioritySource/tags/triageRule/possibleDuplicateOf/escalatedAt/
-     * reopenCount/refundNo/userId/userEmail/assignedOpsId) never leave the server for a reader.
-     */
-    private ReaderTicketView toReaderView(SupportTicketRow row) {
-        List<TicketMessageView> messages = ticketMapper.listMessages(row.getId()).stream()
-                .map(message -> new TicketMessageView(
-                        message.getId(),
-                        message.getAuthorRole(),
-                        message.getBody(),
-                        message.getCreatedAt(),
-                        message.getAssistantRunId()))
-                .toList();
-        List<AttachmentMeta> attachments = attachmentMapper.listByTicket(row.getId()).stream()
-                .map(SupportTicketService::toAttachmentMeta)
-                .toList();
-        String staffName =
-                row.getAssignedOpsId() == null ? null : (row.getStaffName() == null ? "工作人员" : row.getStaffName());
-        return new ReaderTicketView(
-                row.getTicketNo(),
-                row.getCategory(),
-                row.getSubject(),
-                row.getStatus(),
-                row.getRequestId(),
-                row.getOrderNo(),
-                row.getResolution(),
-                row.getResolutionNote(),
-                staffName,
-                row.getCreatedAt(),
-                row.getUpdatedAt(),
-                row.getResolvedAt(),
-                row.getClosedAt(),
-                row.getFirstResponseDueAt(),
-                row.getResolveDueAt(),
-                row.getFirstRespondedAt(),
-                row.getFirstResponseBreachedAt(),
-                row.getResolveBreachedAt(),
-                row.getAssignedAt(),
-                row.getSatisfaction(),
-                row.getSatisfactionNote(),
-                row.getRatedAt(),
-                messages,
-                attachments);
-    }
-
-    private static ReaderSummaryView toReaderSummary(SupportTicketRow row) {
-        String staffName =
-                row.getAssignedOpsId() == null ? null : (row.getStaffName() == null ? "工作人员" : row.getStaffName());
-        return new ReaderSummaryView(
-                row.getTicketNo(),
-                row.getCategory(),
-                row.getSubject(),
-                row.getStatus(),
-                row.getRequestId(),
-                row.getOrderNo(),
-                staffName,
-                row.getCreatedAt(),
-                row.getUpdatedAt(),
-                row.getResolvedAt(),
-                row.getClosedAt());
-    }
-
-    private static AttachmentMeta toAttachmentMeta(SupportTicketAttachmentRow row) {
-        return new AttachmentMeta(
-                row.getId(),
-                row.getFileName(),
-                row.getContentType(),
-                row.getSizeBytes(),
-                row.getUploaderRole(),
-                row.getCreatedAt());
-    }
-
-    private static TicketSummaryView toSummary(SupportTicketRow row, boolean opsView) {
-        Long assignedOpsId = row.getAssignedOpsId();
-        String staffName = null;
-        if (assignedOpsId != null) {
-            staffName = row.getStaffName() == null ? "工作人员" : row.getStaffName();
-            if (!opsView) {
-                assignedOpsId = null;
-            }
-        }
-        return new TicketSummaryView(
-                row.getTicketNo(),
-                row.getCategory(),
-                row.getSubject(),
-                row.getStatus(),
-                row.getRequestId(),
-                row.getOrderNo(),
-                assignedOpsId,
-                staffName,
-                opsView ? row.getUserId() : null,
-                opsView ? row.getUserEmail() : null,
-                row.getPriority(),
-                SupportStaffService.splitCsv(row.getTags()),
-                row.getCreatedAt(),
-                row.getUpdatedAt(),
-                row.getResolvedAt(),
-                row.getFirstResponseDueAt(),
-                row.getResolveDueAt(),
-                row.getFirstResponseBreachedAt(),
-                row.getResolveBreachedAt(),
-                row.getRefundNo(),
-                row.getEscalatedAt(),
-                row.getAssignedAt(),
-                row.getReopenCount());
     }
 
     private static int normalizeLimit(Integer limit) {
