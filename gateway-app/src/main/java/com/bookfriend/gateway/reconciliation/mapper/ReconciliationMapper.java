@@ -27,7 +27,11 @@ public interface ReconciliationMapper {
     int updateRunStatus(
             @Param("runId") long runId, @Param("status") String status, @Param("finishedAt") Instant finishedAt);
 
-    List<ReconciliationRunRow> selectRuns(@Param("kind") String kind, @Param("bizDate") LocalDate bizDate);
+    List<ReconciliationRunRow> selectRuns(
+            @Param("kind") String kind,
+            @Param("bizDate") LocalDate bizDate,
+            @Param("beforeId") Long beforeId,
+            @Param("limit") int limit);
 
     int insertItem(
             @Param("runId") long runId,

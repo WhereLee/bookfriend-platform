@@ -12,6 +12,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
  * once, never logged) and revokes every refresh token so all devices must log in again.
  */
 @Service
+@PreAuthorize("hasRole('OPS')")
 public class OpsAccountService {
 
     /** AUTH-NEW-3 / D5: OPS-issued temporary passwords expire 24h after issue. */

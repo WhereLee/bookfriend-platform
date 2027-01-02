@@ -8,6 +8,8 @@ import com.bookfriend.gateway.payment.model.PaymentOrderRow;
 import com.bookfriend.gateway.payment.model.RefundOrderRow;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 
 /** Read-only ops queries owned by the payment domain: orders and refunds (keyset paginated). */
@@ -16,6 +18,11 @@ public class PaymentOpsQueryService {
 
     private static final int DEFAULT_LIMIT = 50;
     private static final int MAX_LIMIT = 200;
+    /** OPS-16: enum whitelists so free-form filters never reach SQL. */
+    static final Set<String> ORDER_STATUSES =
+            Set.of("CREATED", "PAYING", "PAID", "CLOSED", "PARTIAL_REFUNDED", "REFUNDED");
+
+    static final Set<String> REFUND_STATUSES = Set.of("APPLYING", "SUCCESS", "FAILED", "REJECTED");
 
     private final PaymentOrderMapper paymentOrderMapper;
     private final RefundOrderMapper refundOrderMapper;
@@ -27,7 +34,8 @@ public class PaymentOpsQueryService {
 
     public Page<OrderAdminView> orders(String status, Long userId, Long beforeId, Integer limit) {
         int size = normalizeLimit(limit);
-        List<PaymentOrderRow> rows = paymentOrderMapper.selectForOps(blankToNull(status), userId, beforeId, size + 1);
+        String cleanStatus = requireEnum(status, ORDER_STATUSES, "status");
+        List<PaymentOrderRow> rows = paymentOrderMapper.selectForOps(cleanStatus, userId, beforeId, size + 1);
         boolean hasMore = rows.size() > size;
         List<PaymentOrderRow> page = hasMore ? rows.subList(0, size) : rows;
         List<OrderAdminView> items =
@@ -38,8 +46,9 @@ public class PaymentOpsQueryService {
 
     public Page<RefundAdminView> refunds(String orderNo, String status, Long beforeId, Integer limit) {
         int size = normalizeLimit(limit);
+        String cleanStatus = requireEnum(status, REFUND_STATUSES, "status");
         List<RefundOrderRow> rows =
-                refundOrderMapper.selectForOps(blankToNull(orderNo), blankToNull(status), beforeId, size + 1);
+                refundOrderMapper.selectForOps(blankToNull(orderNo), cleanStatus, beforeId, size + 1);
         boolean hasMore = rows.size() > size;
         List<RefundOrderRow> page = hasMore ? rows.subList(0, size) : rows;
         List<RefundAdminView> items =
@@ -83,6 +92,18 @@ public class PaymentOpsQueryService {
 
     private static String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    static String requireEnum(String raw, Set<String> allowed, String field) {
+        String value = blankToNull(raw);
+        if (value == null) {
+            return null;
+        }
+        String normalized = value.toUpperCase(Locale.ROOT);
+        if (!allowed.contains(normalized)) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, field + " 取值不正确");
+        }
+        return normalized;
     }
 
     private static int normalizeLimit(Integer limit) {

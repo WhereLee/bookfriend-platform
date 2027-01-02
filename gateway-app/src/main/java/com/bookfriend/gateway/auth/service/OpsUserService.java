@@ -14,6 +14,7 @@ import java.time.Instant;
 import net.logstash.logback.argument.StructuredArguments;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,6 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
  * active ops account are refused.
  */
 @Service
+@PreAuthorize("hasRole('OPS')")
 public class OpsUserService {
 
     private static final Logger log = LoggerFactory.getLogger(OpsUserService.class);

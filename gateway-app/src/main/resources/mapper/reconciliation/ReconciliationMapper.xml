@@ -26,9 +26,10 @@
     <where>
       <if test="kind != null">AND kind = #{kind}</if>
       <if test="bizDate != null">AND biz_date = #{bizDate}</if>
+      <if test="beforeId != null">AND id &lt; #{beforeId}</if>
     </where>
-    ORDER BY biz_date DESC, id DESC
-    LIMIT 100
+    ORDER BY id DESC
+    LIMIT #{limit}
   </select>
 
   <insert id="insertItem">

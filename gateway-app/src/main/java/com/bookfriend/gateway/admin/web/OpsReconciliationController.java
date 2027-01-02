@@ -11,7 +11,6 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
-import java.util.List;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -48,15 +47,17 @@ public class OpsReconciliationController {
 
     @GetMapping("/runs")
     @Operation(summary = "查询对账运行记录")
-    public List<ReconciliationRunRow> runs(
+    public com.bookfriend.gateway.reconciliation.service.ReconciliationService.Page<ReconciliationRunRow> runs(
             @RequestParam(required = false) String kind,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate bizDate) {
-        return opsReconciliationService.listRuns(kind, bizDate);
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate bizDate,
+            @RequestParam(required = false) Long beforeId,
+            @RequestParam(required = false) Integer limit) {
+        return opsReconciliationService.listRuns(kind, bizDate, beforeId, limit);
     }
 
     @GetMapping("/items")
     @Operation(summary = "查询对账差异明细（keyset 分页）")
-    public List<ReconciliationItemRow> items(
+    public com.bookfriend.gateway.reconciliation.service.ReconciliationService.Page<ReconciliationItemRow> items(
             @RequestParam(required = false) String kind,
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String type,

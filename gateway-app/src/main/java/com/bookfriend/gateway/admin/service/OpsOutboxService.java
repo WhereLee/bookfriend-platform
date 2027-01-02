@@ -7,11 +7,13 @@ import com.bookfriend.gateway.port.OpsScopeGuard;
 import com.bookfriend.gateway.port.OutboxOpsPort;
 import java.util.Locale;
 import java.util.Set;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /** PAY-NEW-3: ops query and replay of outbox events (dead-letter view + manual retry). */
 @Service
+@PreAuthorize("hasRole('OPS')")
 public class OpsOutboxService {
 
     private static final Set<String> STATUSES = Set.of("PENDING", "SENDING", "PUBLISHED", "FAILED");

@@ -19,6 +19,7 @@ import net.logstash.logback.argument.StructuredArguments;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,6 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
  * its own {@code effective_from}; existing rows and historical request snapshots are never edited.
  */
 @Service
+@PreAuthorize("hasRole('OPS')")
 public class OpsPricingService {
 
     private static final Logger log = LoggerFactory.getLogger(OpsPricingService.class);
@@ -51,8 +53,20 @@ public class OpsPricingService {
     }
 
     public List<RuleView> list(String model) {
+        return list(model, null);
+    }
+
+    /**
+     * OPS-15: the pricing rule list no longer hardcodes LIMIT 500 — callers pass an explicit
+     * bounded limit (default 200, max 500) and an out-of-range value is rejected with 400.
+     */
+    public List<RuleView> list(String model, Integer limit) {
+        int size = limit == null ? 200 : limit;
+        if (size < 1 || size > 500) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "limit 必须在 1 到 500 之间");
+        }
         String filter = model == null || model.isBlank() ? null : model.trim();
-        return pricingRuleMapper.selectAll(filter).stream()
+        return pricingRuleMapper.selectAll(filter, size).stream()
                 .map(OpsPricingService::view)
                 .toList();
     }

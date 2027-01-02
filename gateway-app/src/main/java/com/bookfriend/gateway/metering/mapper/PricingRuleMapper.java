@@ -16,5 +16,5 @@ public interface PricingRuleMapper {
 
     List<PricingRuleRow> selectByModel(@Param("model") String model);
 
-    List<PricingRuleRow> selectAll(@Param("model") String model);
+    List<PricingRuleRow> selectAll(@Param("model") String model, @Param("limit") int limit);
 }

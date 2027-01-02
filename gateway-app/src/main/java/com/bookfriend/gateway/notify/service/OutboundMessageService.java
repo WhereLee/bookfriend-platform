@@ -41,8 +41,13 @@ public class OutboundMessageService {
         return send(CHANNEL_SMS, recipient, template, null, body, code);
     }
 
+    /** OPS-15: out-of-range limits are rejected (400) instead of being silently clamped. */
     public List<OutboundMessageRow> recent(Integer limit) {
-        int size = limit == null || limit <= 0 ? DEFAULT_LIMIT : Math.min(limit, MAX_LIMIT);
+        int size = limit == null ? DEFAULT_LIMIT : limit;
+        if (size < 1 || size > MAX_LIMIT) {
+            throw new com.bookfriend.gateway.common.api.ApiException(
+                    com.bookfriend.gateway.common.api.ErrorCode.INVALID_REQUEST, "limit 必须在 1 到 " + MAX_LIMIT + " 之间");
+        }
         return outboundMessageMapper.selectRecent(size);
     }
 

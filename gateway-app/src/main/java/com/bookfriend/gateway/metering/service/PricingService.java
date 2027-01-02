@@ -72,7 +72,7 @@ public class PricingService {
         Long baseline = metadataCache.getOrLoad(CACHE_PREFIX + cacheVersion + ":baseline", () -> {
             Instant now = clock.instant();
             Map<String, Long> latestPerModel = new HashMap<>();
-            for (PricingRuleRow rule : pricingRuleMapper.selectAll(null)) {
+            for (PricingRuleRow rule : pricingRuleMapper.selectAll(null, 2000)) {
                 if (rule.getEffectiveFrom().isAfter(now) || rule.getInputPriceMicrosPerMillion() <= 0) {
                     continue;
                 }

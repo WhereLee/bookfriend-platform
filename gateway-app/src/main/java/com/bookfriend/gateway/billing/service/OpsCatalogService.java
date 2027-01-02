@@ -28,6 +28,7 @@ import net.logstash.logback.argument.StructuredArguments;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,6 +37,7 @@ import org.springframework.transaction.annotation.Transactional;
  * plan reference; new orders read the updated catalog immediately.
  */
 @Service
+@PreAuthorize("hasRole('OPS')")
 public class OpsCatalogService {
 
     private static final Logger log = LoggerFactory.getLogger(OpsCatalogService.class);

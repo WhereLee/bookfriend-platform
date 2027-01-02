@@ -123,18 +123,21 @@ class OpsReconciliationIntegrationTest {
                 null);
         assertThat(mismatchResponse.statusCode()).isEqualTo(200);
         JsonNode ledgerMismatch = findItem(
-                json(mismatchResponse.body()), "WALLET_LEDGER_MISMATCH", "userId=" + reader.userId() + "; bucket=PACK");
+                json(mismatchResponse.body()).get("items"),
+                "WALLET_LEDGER_MISMATCH",
+                "userId=" + reader.userId() + "; bucket=PACK");
         assertThat(ledgerMismatch).isNotNull();
         assertThat(ledgerMismatch.get("localMicros").asLong()).isEqualTo(1_000_700L);
         assertThat(ledgerMismatch.get("externalMicros").asLong()).isEqualTo(1_000_300L);
         assertThat(ledgerMismatch.get("diffMicros").asLong()).isEqualTo(400L);
         JsonNode holdMismatch = findItem(
                 json(get(
-                                port,
-                                "/api/ops/reconciliation/items?kind=LEDGER&status=OPEN&type=WALLET_HOLD_MISMATCH&limit=200",
-                                ops.token(),
-                                null)
-                        .body()),
+                                        port,
+                                        "/api/ops/reconciliation/items?kind=LEDGER&status=OPEN&type=WALLET_HOLD_MISMATCH&limit=200",
+                                        ops.token(),
+                                        null)
+                                .body())
+                        .get("items"),
                 "WALLET_HOLD_MISMATCH",
                 "userId=" + reader.userId() + "; bucket=PACK");
         assertThat(holdMismatch).isNotNull();
@@ -302,12 +305,13 @@ class OpsReconciliationIntegrationTest {
         assertThat(count("SELECT COUNT(*) FROM holds")).isEqualTo(holdsBefore);
 
         JsonNode ledgerItems = json(get(
-                        port,
-                        "/api/ops/reconciliation/items?kind=USAGE&status=OPEN&requestId=" + reqLedger
-                                + "&type=REQUEST_LEDGER_MISMATCH&limit=50",
-                        ops.token(),
-                        null)
-                .body());
+                                port,
+                                "/api/ops/reconciliation/items?kind=USAGE&status=OPEN&requestId=" + reqLedger
+                                        + "&type=REQUEST_LEDGER_MISMATCH&limit=50",
+                                ops.token(),
+                                null)
+                        .body())
+                .get("items");
         assertThat(ledgerItems.size()).isEqualTo(1);
         JsonNode ledgerMismatch = ledgerItems.get(0);
         assertThat(ledgerMismatch.get("localMicros").asLong()).isEqualTo(500L);
@@ -321,24 +325,27 @@ class OpsReconciliationIntegrationTest {
                                         ops.token(),
                                         null)
                                 .body())
+                        .get("items")
                         .size())
                 .isZero();
         JsonNode holdItems = json(get(
-                        port,
-                        "/api/ops/reconciliation/items?kind=USAGE&status=OPEN&requestId=" + reqHold
-                                + "&type=HOLD_SETTLE_MISMATCH&limit=50",
-                        ops.token(),
-                        null)
-                .body());
+                                port,
+                                "/api/ops/reconciliation/items?kind=USAGE&status=OPEN&requestId=" + reqHold
+                                        + "&type=HOLD_SETTLE_MISMATCH&limit=50",
+                                ops.token(),
+                                null)
+                        .body())
+                .get("items");
         assertThat(holdItems.size()).isEqualTo(1);
         assertThat(holdItems.get(0).get("note").asText()).contains("holdStatus=HELD");
         JsonNode stuckItems = json(get(
-                        port,
-                        "/api/ops/reconciliation/items?kind=USAGE&status=OPEN&requestId=" + stuckReq
-                                + "&type=STUCK_HELD&limit=50",
-                        ops.token(),
-                        null)
-                .body());
+                                port,
+                                "/api/ops/reconciliation/items?kind=USAGE&status=OPEN&requestId=" + stuckReq
+                                        + "&type=STUCK_HELD&limit=50",
+                                ops.token(),
+                                null)
+                        .body())
+                .get("items");
         assertThat(stuckItems.size()).isEqualTo(1);
         JsonNode stuck = stuckItems.get(0);
         assertThat(stuck.get("localMicros").asLong()).isEqualTo(700L);
@@ -373,19 +380,25 @@ class OpsReconciliationIntegrationTest {
                         .statusCode())
                 .isEqualTo(400);
 
+        // OPS-17: future business dates are rejected instead of producing bogus COMPLETED runs.
         LocalDate farDay = LocalDate.of(2030, 1, 1);
         HttpResponse<String> farRun = postJson(
                 port,
                 "/api/ops/reconciliation/runs",
                 ops.token(),
                 "{\"kind\":\"USAGE\",\"bizDate\":\"" + farDay + "\"}");
-        assertThat(farRun.statusCode()).isEqualTo(200);
-        assertThat(json(farRun.body()).get("checked").asInt()).isZero();
-        assertThat(json(farRun.body()).get("created").asInt()).isZero();
-        JsonNode runs = json(get(port, "/api/ops/reconciliation/runs?kind=USAGE&bizDate=" + farDay, ops.token(), null)
+        assertThat(farRun.statusCode()).isEqualTo(400);
+        assertThat(get(port, "/api/ops/reconciliation/runs?kind=USAGE&bizDate=" + farDay, ops.token(), null)
+                        .statusCode())
+                .isEqualTo(400);
+        // OPS-14: run listing is a keyset page {items, nextBeforeId}; limit=1 returns a cursor.
+        JsonNode runs = json(get(port, "/api/ops/reconciliation/runs?limit=200", ops.token(), null)
                 .body());
-        assertThat(runs.size()).isEqualTo(1);
-        assertThat(runs.get(0).get("status").asText()).isEqualTo("COMPLETED");
+        assertThat(runs.has("items")).isTrue();
+        assertThat(runs.has("nextBeforeId")).isTrue();
+        assertThat(get(port, "/api/ops/reconciliation/runs?limit=0", ops.token(), null)
+                        .statusCode())
+                .isEqualTo(400);
 
         // PAYMENT run without reachable channel fails explicitly (503) and the failed attempt is audited.
         HttpResponse<String> paymentRun =

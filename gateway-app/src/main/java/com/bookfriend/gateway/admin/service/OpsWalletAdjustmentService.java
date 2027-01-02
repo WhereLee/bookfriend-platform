@@ -25,6 +25,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,6 +36,7 @@ import org.springframework.transaction.annotation.Transactional;
  * aspect and by an in-transaction audit row that commits or rolls back with the ledger.
  */
 @Service
+@PreAuthorize("hasRole('OPS')")
 public class OpsWalletAdjustmentService {
 
     private static final int REASON_MAX = 255;

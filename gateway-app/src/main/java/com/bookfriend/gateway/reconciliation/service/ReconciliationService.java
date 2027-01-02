@@ -84,12 +84,19 @@ public class ReconciliationService {
         return execute(KIND_LEDGER, bizDate, () -> doRunLedger(bizDate));
     }
 
-    public List<ReconciliationRunRow> listRuns(String kind, LocalDate bizDate) {
+    /** OPS-14: keyset-paginated run list (id descending) with an explicit page shape. */
+    public Page<ReconciliationRunRow> listRuns(String kind, LocalDate bizDate, Long beforeId, Integer limit) {
         String safeKind = kind == null || kind.isBlank() ? null : requireKind(kind);
-        return reconciliationMapper.selectRuns(safeKind, bizDate);
+        int size = normalizeLimit(limit);
+        List<ReconciliationRunRow> rows = reconciliationMapper.selectRuns(safeKind, bizDate, beforeId, size + 1);
+        boolean hasMore = rows.size() > size;
+        List<ReconciliationRunRow> page = hasMore ? rows.subList(0, size) : rows;
+        Long next = hasMore ? page.get(page.size() - 1).getId() : null;
+        return new Page<>(page, next);
     }
 
-    public List<ReconciliationItemRow> listItems(
+    /** OPS-14: keyset-paginated diff list; queries {@code size + 1} to compute {@code nextBeforeId}. */
+    public Page<ReconciliationItemRow> listItems(
             String kind,
             String status,
             String type,
@@ -101,7 +108,7 @@ public class ReconciliationService {
         String safeKind = kind == null || kind.isBlank() ? null : requireKind(kind);
         String safeStatus = status == null || status.isBlank() ? null : requireStatus(status);
         int size = normalizeLimit(limit);
-        return reconciliationMapper.selectItems(
+        List<ReconciliationItemRow> rows = reconciliationMapper.selectItems(
                 safeKind,
                 safeStatus,
                 blankToNull(type),
@@ -109,8 +116,15 @@ public class ReconciliationService {
                 blankToNull(orderNo),
                 runId,
                 beforeId,
-                size);
+                size + 1);
+        boolean hasMore = rows.size() > size;
+        List<ReconciliationItemRow> page = hasMore ? rows.subList(0, size) : rows;
+        Long next = hasMore ? page.get(page.size() - 1).getId() : null;
+        return new Page<>(page, next);
     }
+
+    /** OPS-14: keyset page shape shared by run and item listings. */
+    public record Page<T>(List<T> items, Long nextBeforeId) {}
 
     private static String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
@@ -131,6 +145,7 @@ public class ReconciliationService {
     }
 
     /** Confirms or ignores one OPEN diff item; the resolution note is mandatory and audited. */
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('OPS')")
     @Transactional(rollbackFor = Exception.class)
     @AuditLog(action = "RECON_ITEM_RESOLVE", targetType = "RECON_ITEM", targetId = "#p1")
     public ReconciliationItemRow resolveItem(long operatorId, long itemId, String action, String note) {

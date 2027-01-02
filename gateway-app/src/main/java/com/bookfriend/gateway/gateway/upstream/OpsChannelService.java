@@ -31,6 +31,7 @@ import java.util.Locale;
 import net.logstash.logback.argument.StructuredArguments;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -40,6 +41,7 @@ import org.springframework.transaction.annotation.Transactional;
  * and ciphertext keys are never returned, logged or audited.
  */
 @Service
+@PreAuthorize("hasRole('OPS')")
 public class OpsChannelService {
 
     private static final Logger log = LoggerFactory.getLogger(OpsChannelService.class);
@@ -89,6 +91,19 @@ public class OpsChannelService {
                     channelGuard.breakerState(row.getId())));
         }
         return views;
+    }
+
+    /** OPS-20: read-only health snapshot for one channel (status, weight, breaker state). */
+    public ChannelHealthView healthOf(long channelId) {
+        UpstreamChannelRow row = requireChannel(channelId);
+        return new ChannelHealthView(
+                row.getId(),
+                row.getProvider(),
+                row.getBaseUrl(),
+                row.getStatus(),
+                row.getWeight(),
+                row.getMaxConcurrency(),
+                channelGuard.breakerState(row.getId()));
     }
 
     /** Read-only projection consumed by the ops overview. */
@@ -253,8 +268,15 @@ public class OpsChannelService {
         if (trimmed.isEmpty()) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "apiKey 不能为空");
         }
+        // OPS-18: a real upstream key has a minimum length and is printable ASCII (no spaces).
+        if (trimmed.length() < 8) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "apiKey 长度至少 8 位");
+        }
         if (trimmed.length() > API_KEY_MAX) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "apiKey 过长");
+        }
+        if (!trimmed.matches("^[\\x21-\\x7E]{8,512}$")) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "apiKey 含非法字符");
         }
         return trimmed;
     }
@@ -386,7 +408,8 @@ public class OpsChannelService {
     }
 
     private static String last4(String apiKey) {
-        return apiKey.length() <= 4 ? apiKey : apiKey.substring(apiKey.length() - 4);
+        // OPS-18: short keys never reveal themselves through the "last 4" hint.
+        return apiKey.length() <= 8 ? "****" : apiKey.substring(apiKey.length() - 4);
     }
 
     /** Channel snapshot returned to ops; never contains plaintext or ciphertext key material. */

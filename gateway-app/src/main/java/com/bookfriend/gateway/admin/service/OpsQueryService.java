@@ -8,6 +8,7 @@ import com.bookfriend.gateway.aop.service.AuditQueryService;
 import com.bookfriend.gateway.common.api.ApiException;
 import com.bookfriend.gateway.common.api.ErrorCode;
 import com.bookfriend.gateway.common.time.BusinessCalendar;
+import com.bookfriend.gateway.config.MetadataCache;
 import com.bookfriend.gateway.gateway.upstream.OpsChannelService;
 import com.bookfriend.gateway.payment.service.PaymentOpsQueryService;
 import java.time.Clock;
@@ -16,7 +17,9 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 
 /**
@@ -32,12 +35,18 @@ public class OpsQueryService {
 
     private static final int DEFAULT_LIMIT = 50;
     private static final int MAX_LIMIT = 200;
+    private static final int MAX_QUERY_CHARS = 64;
+    private static final String OVERVIEW_CACHE_KEY = "ops:overview";
+    /** OPS-16: request status whitelist (ADMITTED/STREAMING/terminal outcomes). */
+    private static final Set<String> REQUEST_STATUSES =
+            Set.of("ADMITTED", "STREAMING", "COMPLETED", "UPSTREAM_FAILED", "CLIENT_CANCELLED", "TIMEOUT");
 
     private final OpsQueryMapper opsQueryMapper;
     private final PaymentOpsQueryService paymentOpsQueryService;
     private final AuditQueryService auditQueryService;
     private final OpsChannelService opsChannelService;
     private final BusinessCalendar calendar;
+    private final MetadataCache metadataCache;
     private final Clock clock;
 
     public OpsQueryService(
@@ -46,16 +55,23 @@ public class OpsQueryService {
             AuditQueryService auditQueryService,
             OpsChannelService opsChannelService,
             BusinessCalendar calendar,
+            MetadataCache metadataCache,
             Clock clock) {
         this.opsQueryMapper = opsQueryMapper;
         this.paymentOpsQueryService = paymentOpsQueryService;
         this.auditQueryService = auditQueryService;
         this.opsChannelService = opsChannelService;
         this.calendar = calendar;
+        this.metadataCache = metadataCache;
         this.clock = clock;
     }
 
+    /** OPS-22: the multi-aggregate overview is cached for the metadata TTL (disables when TTL=0). */
     public OverviewView overview() {
+        return metadataCache.getOrLoad(OVERVIEW_CACHE_KEY, this::loadOverview);
+    }
+
+    private OverviewView loadOverview() {
         Instant now = clock.instant();
         LocalDate bizDate = calendar.bizDate(now);
         Instant from = calendar.startOfDay(bizDate);
@@ -80,9 +96,14 @@ public class OpsQueryService {
                     row.maxConcurrency(),
                     row.circuitState()));
         }
+        Instant oldestOpen = opsQueryMapper.oldestOpenReconCreatedAt();
+        Long oldestOpenReconAgeHours = oldestOpen == null
+                ? null
+                : Math.max(0L, java.time.Duration.between(oldestOpen, now).toHours());
         return new OverviewView(
                 bizDate.toString(),
                 opsQueryMapper.countUsers(),
+                opsQueryMapper.countDisabledUsers(),
                 opsQueryMapper.countActiveSubscriptions(),
                 grossPaidFen,
                 refundedFen,
@@ -91,6 +112,7 @@ public class OpsQueryService {
                 opsQueryMapper.countRequestsBetween(from, to),
                 opsQueryMapper.countErrorRequestsBetween(from, to),
                 openReconByKind,
+                oldestOpenReconAgeHours,
                 opsQueryMapper.countOutboxByStatus("PENDING"),
                 opsQueryMapper.countOutboxByStatus("FAILED"),
                 channels);
@@ -141,7 +163,15 @@ public class OpsQueryService {
 
     public Page<AdminUserRow> users(String query, Long beforeId, Integer limit) {
         int size = normalizeLimit(limit);
-        List<AdminUserRow> rows = opsQueryMapper.selectUsers(blankToNull(query), beforeId, size + 1);
+        String cleanQuery = blankToNull(query);
+        if (cleanQuery != null && cleanQuery.length() > MAX_QUERY_CHARS) {
+            // OPS-16: bound the search term and escape LIKE wildcards so "%" cannot scan the table.
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "query 长度不能超过 " + MAX_QUERY_CHARS + " 个字符");
+        }
+        String escapedQuery = cleanQuery == null
+                ? null
+                : cleanQuery.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+        List<AdminUserRow> rows = opsQueryMapper.selectUsers(escapedQuery, beforeId, size + 1);
         boolean hasMore = rows.size() > size;
         List<AdminUserRow> page = hasMore ? rows.subList(0, size) : rows;
         Long next = hasMore ? page.get(page.size() - 1).getId() : null;
@@ -168,19 +198,19 @@ public class OpsQueryService {
         return new Page<>(items, page.nextBeforeId());
     }
 
-    public Page<RequestAdminView> requests(Long userId, String status, String model, Long beforeId, Integer limit) {
-        return requests(userId, status, model, null, beforeId, limit);
-    }
-
     /**
      * Ops request lookup; {@code requestId} is the exact number a reader reads from their usage
      * detail and quotes when disputing a charge, so ops can locate the single request directly.
+     * OPS-16: status is checked against the request state machine and model against a strict
+     * identifier pattern before either reaches SQL.
      */
     public Page<RequestAdminView> requests(
             Long userId, String status, String model, String requestId, Long beforeId, Integer limit) {
         int size = normalizeLimit(limit);
+        String cleanStatus = normalizeRequestStatus(status);
+        String cleanModel = normalizeModel(model);
         List<AdminRequestRow> rows = opsQueryMapper.selectRequests(
-                userId, blankToNull(status), blankToNull(model), blankToNull(requestId), beforeId, size + 1);
+                userId, cleanStatus, cleanModel, blankToNull(requestId), beforeId, size + 1);
         boolean hasMore = rows.size() > size;
         List<AdminRequestRow> page = hasMore ? rows.subList(0, size) : rows;
         List<RequestAdminView> items = page.stream()
@@ -208,6 +238,29 @@ public class OpsQueryService {
         return value == null || value.isBlank() ? null : value.trim();
     }
 
+    private static String normalizeRequestStatus(String raw) {
+        String value = blankToNull(raw);
+        if (value == null) {
+            return null;
+        }
+        String normalized = value.toUpperCase(Locale.ROOT);
+        if (!REQUEST_STATUSES.contains(normalized)) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "status 取值不正确");
+        }
+        return normalized;
+    }
+
+    private static String normalizeModel(String raw) {
+        String value = blankToNull(raw);
+        if (value == null) {
+            return null;
+        }
+        if (value.length() > 64 || !value.matches("^[A-Za-z0-9._:\\-/]{1,64}$")) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "model 格式不正确");
+        }
+        return value;
+    }
+
     private static int normalizeLimit(Integer limit) {
         if (limit == null) {
             return DEFAULT_LIMIT;
@@ -232,6 +285,7 @@ public class OpsQueryService {
     public record OverviewView(
             String bizDate,
             long usersTotal,
+            long disabledUsers,
             long activeSubscriptions,
             long grossPaidFen,
             long refundedFen,
@@ -240,6 +294,7 @@ public class OpsQueryService {
             long requestsToday,
             long errorRequestsToday,
             Map<String, Long> openReconByKind,
+            Long oldestOpenReconAgeHours,
             long outboxPending,
             long outboxFailed,
             List<ChannelHealth> channels) {}

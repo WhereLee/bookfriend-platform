@@ -28,6 +28,12 @@ public interface OpsQueryMapper {
 
     List<KindCountRow> countOpenReconByKind();
 
+    /** OPS-32: accounts that are not ACTIVE (disabled/suspended) for the ops overview KPI. */
+    long countDisabledUsers();
+
+    /** OPS-32: creation time of the oldest still-OPEN reconciliation item, null when none. */
+    java.time.Instant oldestOpenReconCreatedAt();
+
     long countOutboxByStatus(@Param("status") String status);
 
     List<AdminUserRow> selectUsers(

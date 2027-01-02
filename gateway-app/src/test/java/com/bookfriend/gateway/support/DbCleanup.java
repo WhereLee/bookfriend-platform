@@ -7,6 +7,49 @@ public final class DbCleanup {
 
     private DbCleanup() {}
 
+    /** OPS-26: shared cleanup helpers for ops-domain tests (audit, channels, catalog, recon, outbox). */
+    public static void deleteAuditByActor(JdbcTemplate jdbc, long userId) {
+        jdbc.update("DELETE FROM audit_logs WHERE actor_id = ?", Long.toString(userId));
+    }
+
+    public static void deleteAuditByTarget(JdbcTemplate jdbc, String targetType, String targetId) {
+        jdbc.update("DELETE FROM audit_logs WHERE target_type = ? AND target_id = ?", targetType, targetId);
+    }
+
+    public static void deleteChannel(JdbcTemplate jdbc, long channelId) {
+        jdbc.update("DELETE FROM upstream_channels WHERE id = ?", channelId);
+    }
+
+    public static void deletePricingRule(JdbcTemplate jdbc, long ruleId) {
+        jdbc.update("DELETE FROM pricing_rules WHERE id = ?", ruleId);
+    }
+
+    public static void deletePlan(JdbcTemplate jdbc, long planId) {
+        jdbc.update("DELETE FROM plans WHERE id = ?", planId);
+    }
+
+    public static void deletePack(JdbcTemplate jdbc, long packId) {
+        jdbc.update("DELETE FROM credit_packs WHERE id = ?", packId);
+    }
+
+    public static void deleteOrdersByUser(JdbcTemplate jdbc, long userId) {
+        jdbc.update(
+                "DELETE FROM refund_orders WHERE order_no IN (SELECT order_no FROM ("
+                        + "SELECT order_no FROM payment_orders WHERE user_id = ?) orders_to_delete)",
+                userId);
+        jdbc.update("DELETE FROM payment_orders WHERE user_id = ?", userId);
+    }
+
+    public static void deleteOutboxByAggregate(JdbcTemplate jdbc, String aggregateType, String aggregateId) {
+        jdbc.update(
+                "DELETE FROM outbox_events WHERE aggregate_type = ? AND aggregate_id = ?", aggregateType, aggregateId);
+    }
+
+    public static void deleteReconItemsByRun(JdbcTemplate jdbc, long runId) {
+        jdbc.update("DELETE FROM reconciliation_items WHERE run_id = ?", runId);
+        jdbc.update("DELETE FROM reconciliation_runs WHERE id = ?", runId);
+    }
+
     public static void deleteUser(JdbcTemplate jdbc, long userId) {
         jdbc.update("DELETE FROM idempotency_keys WHERE user_id = ?", userId);
         jdbc.update("DELETE FROM kb_votes WHERE user_id = ?", userId);

@@ -52,6 +52,14 @@
     ORDER BY kind
   </select>
 
+  <select id="countDisabledUsers" resultType="long">
+    SELECT COUNT(*) FROM users WHERE status &lt;&gt; 'ACTIVE'
+  </select>
+
+  <select id="oldestOpenReconCreatedAt" resultType="java.time.Instant">
+    SELECT MIN(created_at) FROM reconciliation_items WHERE status = 'OPEN'
+  </select>
+
   <select id="countOutboxByStatus" resultType="long">
     SELECT COUNT(*) FROM outbox_events WHERE status = #{status}
   </select>

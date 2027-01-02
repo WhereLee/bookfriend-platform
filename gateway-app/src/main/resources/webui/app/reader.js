@@ -4,6 +4,11 @@
   var el = BF.el;
   var app = document.getElementById('app');
 
+  // OPS-31: only http(s) checkout URLs may be rendered as links (no javascript:/data: schemes).
+  function safePayUrl(url) {
+    return typeof url === 'string' && /^https?:\/\//i.test(url) ? url : null;
+  }
+
   function refreshHeader() {
     var user = BF.currentUser();
     document.getElementById('who').textContent = user ? user.email + '（' + user.role + '）' : '';
@@ -127,9 +132,9 @@
       try {
         var order = await BF.api('POST', '/api/me/subscription/renew');
         await load();
-        if (order.payUrl) {
+        if (safePayUrl(order.payUrl)) {
           BF.append(actionsBox, el('p', {},
-            el('a', { href: order.payUrl, target: '_blank', rel: 'noopener', text: '前往收银台支付' })));
+            el('a', { href: safePayUrl(order.payUrl), target: '_blank', rel: 'noopener noreferrer', text: '前往收银台支付' })));
         }
         BF.setStatus(status, '续费订单 ' + order.orderNo + ' 已创建，请完成支付。', 'ok');
       } catch (error) {
@@ -321,9 +326,9 @@
         }
         BF.append(ordersBox, BF.buildTable(['订单号', '商品', '金额', '状态', '创建时间', '操作'], data.orders, function (order) {
           var actionCell = el('div', { className: 'row' });
-          if (order.payUrl && (order.status === 'CREATED' || order.status === 'PAYING')) {
+          if (safePayUrl(order.payUrl) && (order.status === 'CREATED' || order.status === 'PAYING')) {
             BF.append(actionCell, el('a', {
-              href: order.payUrl,
+              href: safePayUrl(order.payUrl),
               target: '_blank',
               rel: 'noopener noreferrer',
               text: '去支付'
@@ -410,7 +415,7 @@
       el('div', { className: 'row' },
         el('h2', { text: '最近用量（不含对话正文）' }),
         el('button', { className: 'secondary small', text: '刷新', on: { click: load } }),
-        el('a', { href: '/api/usage/requests.csv', text: '导出 CSV' })
+        el('button', { className: 'secondary small', text: '导出 CSV', on: { click: function () { BF.download('/api/usage/requests.csv', 'usage-requests.csv'); } } })
       ),
       box,
       status
@@ -447,7 +452,7 @@
       el('div', { className: 'row' },
         el('h2', { text: '账本明细' }),
         el('button', { className: 'secondary small', text: '刷新', on: { click: load } }),
-        el('a', { href: '/api/wallet/ledger.csv', text: '导出 CSV' })
+        el('button', { className: 'secondary small', text: '导出 CSV', on: { click: function () { BF.download('/api/wallet/ledger.csv', 'wallet-ledger.csv'); } } })
       ),
       box,
       status

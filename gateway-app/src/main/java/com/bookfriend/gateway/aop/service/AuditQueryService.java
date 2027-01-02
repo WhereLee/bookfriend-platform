@@ -25,13 +25,15 @@ public class AuditQueryService {
     public Page<AuditLogView> auditLogs(
             String actorId, String action, String targetType, String targetId, Long beforeId, Integer limit) {
         int size = normalizeLimit(limit);
+        // OPS-16: action/targetType/actorId filters are validated before reaching SQL equality.
+        String cleanAction = normalizeCode(action, "action", "^[A-Z][A-Z0-9_]{2,39}$", 40);
+        String cleanTargetType = normalizeCode(targetType, "targetType", "^[A-Z][A-Z0-9_]{1,31}$", 32);
+        String cleanActorId = blankToNull(actorId);
+        if (cleanActorId != null && cleanActorId.length() > 64) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "actorId 长度不能超过 64 个字符");
+        }
         List<AuditLogRow> rows = auditMapper.selectPage(
-                blankToNull(actorId),
-                blankToNull(action),
-                blankToNull(targetType),
-                blankToNull(targetId),
-                beforeId,
-                size + 1);
+                cleanActorId, cleanAction, cleanTargetType, blankToNull(targetId), beforeId, size + 1);
         boolean hasMore = rows.size() > size;
         List<AuditLogRow> page = hasMore ? rows.subList(0, size) : rows;
         List<AuditLogView> items = page.stream()
@@ -53,6 +55,17 @@ public class AuditQueryService {
 
     private static String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private static String normalizeCode(String raw, String field, String pattern, int maxLength) {
+        String value = blankToNull(raw);
+        if (value == null) {
+            return null;
+        }
+        if (value.length() > maxLength || !value.matches(pattern)) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, field + " 格式不正确");
+        }
+        return value;
     }
 
     private static int normalizeLimit(Integer limit) {

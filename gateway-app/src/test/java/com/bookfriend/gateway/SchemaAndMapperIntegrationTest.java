@@ -77,7 +77,29 @@ class SchemaAndMapperIntegrationTest {
         String version = jdbc.queryForObject(
                 "SELECT version FROM flyway_schema_history WHERE success = 1 ORDER BY installed_rank DESC LIMIT 1",
                 String.class);
-        assertThat(version).isEqualTo("32");
+        // OPS-27: assert against the newest migration file instead of a hard-coded number.
+        assertThat(version).isEqualTo(latestMigrationVersion());
+        List<String> indexNames = jdbc.queryForList(
+                "SELECT DISTINCT index_name FROM information_schema.statistics "
+                        + "WHERE table_schema = DATABASE() AND table_name IN ('refund_orders', 'chat_requests', 'kb_articles', 'users')",
+                String.class);
+        assertThat(indexNames)
+                .contains(
+                        "idx_refund_orders_status_created",
+                        "idx_chat_requests_created",
+                        "uk_kb_articles_slug",
+                        "uk_users_email");
+        List<String> kbVersionColumns = jdbc.queryForList(
+                "SELECT column_name FROM information_schema.columns "
+                        + "WHERE table_schema = DATABASE() AND table_name = 'kb_articles'",
+                String.class);
+        assertThat(kbVersionColumns).contains("version", "helpful_count", "unhelpful_count");
+        List<String> userSecurityColumns = jdbc.queryForList(
+                "SELECT column_name FROM information_schema.columns "
+                        + "WHERE table_schema = DATABASE() AND table_name = 'users'",
+                String.class);
+        assertThat(userSecurityColumns)
+                .contains("token_version", "must_change_password", "pwd_expires_at", "ops_scope");
         List<String> channelColumns = jdbc.queryForList(
                 "SELECT column_name FROM information_schema.columns "
                         + "WHERE table_schema = DATABASE() AND table_name = 'upstream_channels'",
@@ -309,6 +331,27 @@ class SchemaAndMapperIntegrationTest {
             assertThat(loaded.getUpdatedAt()).isEqualTo(Instant.parse("2026-12-30T05:30:00Z"));
         } finally {
             jdbc.update("DELETE FROM wallets WHERE user_id = ?", userId);
+        }
+    }
+
+    /** Reads the highest {@code V<number>__*.sql} version under {@code db/migration}. */
+    private static String latestMigrationVersion() {
+        try {
+            java.net.URL url =
+                    SchemaAndMapperIntegrationTest.class.getClassLoader().getResource("db/migration");
+            java.nio.file.Path dir = java.nio.file.Path.of(url.toURI());
+            try (java.util.stream.Stream<java.nio.file.Path> files = java.nio.file.Files.list(dir)) {
+                return files.map(path -> path.getFileName().toString())
+                        .map(name -> java.util.regex.Pattern.compile("^V(\\d+)__.*\\.sql$")
+                                .matcher(name))
+                        .filter(java.util.regex.Matcher::matches)
+                        .map(matcher -> Integer.parseInt(matcher.group(1)))
+                        .max(Integer::compareTo)
+                        .map(String::valueOf)
+                        .orElseThrow(() -> new IllegalStateException("no migration files found"));
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException("cannot determine latest migration version", e);
         }
     }
 }

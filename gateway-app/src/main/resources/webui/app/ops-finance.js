@@ -13,7 +13,8 @@
     var bizDate = el('input', { type: 'date' });
     async function loadRuns() {
       try {
-        var runs = await BF.api('GET', '/api/ops/reconciliation/runs');
+        var runsPage = await BF.api('GET', '/api/ops/reconciliation/runs?limit=100');
+        var runs = runsPage.items || [];
         BF.clear(runsBox);
         BF.append(runsBox, BF.buildTable(['运行 ID', 'Kind', '业务日', '状态', '开始', '完成'], runs, function (run) {
           return [run.id, run.kind, run.bizDate, run.status, BF.formatTime(run.startedAt), BF.formatTime(run.finishedAt)];
@@ -25,7 +26,8 @@
     async function load() {
       try {
         await loadRuns();
-        var items = await BF.api('GET', '/api/ops/reconciliation/items?status=OPEN&limit=100');
+        var itemsPage = await BF.api('GET', '/api/ops/reconciliation/items?status=OPEN&limit=100');
+        var items = itemsPage.items || [];
         BF.clear(itemsBox);
         if (!items.length) {
           BF.append(itemsBox, el('p', { className: 'muted', text: '没有待处置差异。' }));

@@ -36,7 +36,7 @@
       <if test="model != null and model != ''">AND model = #{model}</if>
     </where>
     ORDER BY model, effective_from DESC, id DESC
-    LIMIT 500
+    LIMIT #{limit}
   </select>
 
 </mapper>

@@ -12,7 +12,11 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 
-/** Reads active upstream channels and resolves model -> channels. */
+/**
+ * Reads active upstream channels and resolves model -> channels. The runtime projection excludes
+ * API key ciphertext columns (OPS-21); results are cached for the metadata TTL and evicted on
+ * every ops channel write so disabling a channel takes effect immediately.
+ */
 @Service
 public class ChannelCatalog {
 

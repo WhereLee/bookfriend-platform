@@ -357,6 +357,34 @@ class ArchitectureTest {
                 .isEmpty();
     }
 
+    /**
+     * OPS-30: every audited method of an ops service must be protected by a method/class level
+     * {@code @PreAuthorize}, so the high-privilege write lives behind role security even if another
+     * bean injects the service directly.
+     */
+    @Test
+    void opsServicesDeclarePreAuthorizeOnAuditedMethods() {
+        java.util.List<String> violations = new java.util.ArrayList<>();
+        for (com.tngtech.archunit.core.domain.JavaClass javaClass : productionClasses) {
+            if (!javaClass.getSimpleName().matches("Ops.*Service")) {
+                continue;
+            }
+            boolean classProtected =
+                    javaClass.isAnnotatedWith(org.springframework.security.access.prepost.PreAuthorize.class);
+            for (com.tngtech.archunit.core.domain.JavaMethod method : javaClass.getMethods()) {
+                boolean audited = method.isAnnotatedWith(com.bookfriend.gateway.aop.AuditLog.class);
+                boolean methodProtected =
+                        method.isAnnotatedWith(org.springframework.security.access.prepost.PreAuthorize.class);
+                if (audited && !classProtected && !methodProtected) {
+                    violations.add(javaClass.getName() + "#" + method.getName());
+                }
+            }
+        }
+        org.assertj.core.api.Assertions.assertThat(violations)
+                .as("audited Ops*Service methods must be protected by @PreAuthorize")
+                .isEmpty();
+    }
+
     @Test
     void webControllersNeverTouchPersistenceOrJdbcDirectly() {
         noClasses()

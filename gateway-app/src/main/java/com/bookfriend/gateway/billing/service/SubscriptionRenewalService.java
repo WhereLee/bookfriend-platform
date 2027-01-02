@@ -262,6 +262,7 @@ public class SubscriptionRenewalService {
      * the stored result instead of debiting the reader's agreement twice.
      */
     @AuditLog(action = "SUBSCRIPTION_RENEW_NOW", targetType = "USER", targetId = "#p1")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('OPS')")
     @Idempotent(scope = "ops_renew", key = "#idempotencyKey", userId = "#operatorId")
     public String renewNowByOpsIdempotent(long operatorId, long userId, String idempotencyKey) {
         return doRenewNowByOps(operatorId, userId);

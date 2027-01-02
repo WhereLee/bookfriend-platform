@@ -7,6 +7,8 @@ import com.bookfriend.gateway.common.security.AuthPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import java.nio.charset.StandardCharsets;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -54,6 +56,73 @@ public class OpsQueryController {
             @PathVariable long id,
             @Valid @RequestBody OpsUserService.UpdateStatusRequest request) {
         return userService.updateStatus(principal.userId(), id, request);
+    }
+
+    @GetMapping(value = "/audit-logs.csv", produces = "text/csv")
+    @Operation(summary = "导出审计日志（最多 5000 行，before/after 已脱敏，供取证离线分析）")
+    public ResponseEntity<String> auditLogsCsv(
+            @RequestParam(required = false) String actorId,
+            @RequestParam(required = false) String action,
+            @RequestParam(required = false) String targetType,
+            @RequestParam(required = false) String targetId) {
+        StringBuilder csv = new StringBuilder(
+                "id,actor_type,actor_id,action,target_type,target_id,trace_id,created_at,before_json,after_json\n");
+        Long before = null;
+        int rows = 0;
+        while (rows < 5000) {
+            OpsQueryService.Page<OpsQueryService.AuditLogView> page =
+                    queryService.auditLogs(actorId, action, targetType, targetId, before, 200);
+            if (page.items().isEmpty()) {
+                break;
+            }
+            for (OpsQueryService.AuditLogView row : page.items()) {
+                if (rows++ >= 5000) {
+                    break;
+                }
+                csv.append(row.id())
+                        .append(',')
+                        .append(csvCell(row.actorType()))
+                        .append(',')
+                        .append(csvCell(row.actorId()))
+                        .append(',')
+                        .append(csvCell(row.action()))
+                        .append(',')
+                        .append(csvCell(row.targetType()))
+                        .append(',')
+                        .append(csvCell(row.targetId()))
+                        .append(',')
+                        .append(csvCell(row.traceId()))
+                        .append(',')
+                        .append(row.createdAt())
+                        .append(',')
+                        .append(csvCell(row.beforeJson()))
+                        .append(',')
+                        .append(csvCell(row.afterJson()))
+                        .append('\n');
+            }
+            before = page.nextBeforeId();
+            if (before == null) {
+                break;
+            }
+        }
+        return ResponseEntity.ok()
+                .contentType(new org.springframework.http.MediaType("text", "csv", StandardCharsets.UTF_8))
+                .header("Content-Disposition", "attachment; filename=\"audit-logs.csv\"")
+                .body(csv.toString());
+    }
+
+    /** Formula-injection safe CSV cell (prefixes =+-@ with an apostrophe and quotes per RFC 4180). */
+    private static String csvCell(String value) {
+        if (value == null) {
+            return "";
+        }
+        if (!value.isEmpty() && "=+-@\t\r".indexOf(value.charAt(0)) >= 0) {
+            value = "'" + value;
+        }
+        if (value.indexOf(',') < 0 && value.indexOf('"') < 0 && value.indexOf('\n') < 0 && value.indexOf('\r') < 0) {
+            return value;
+        }
+        return '"' + value.replace("\"", "\"\"") + '"';
     }
 
     @GetMapping("/audit-logs")

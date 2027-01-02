@@ -43,6 +43,12 @@ public class OpsChannelController {
         return channelService.get(id);
     }
 
+    @GetMapping("/{id}/health")
+    @Operation(summary = "查看单个通道的健康快照（状态/权重/并发/熔断态，只读）")
+    public OpsChannelService.ChannelHealthView health(@PathVariable long id) {
+        return channelService.healthOf(id);
+    }
+
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "创建上游通道（baseUrl 需命中域名白名单，API Key 加密存储）")

@@ -10,11 +10,12 @@ import com.bookfriend.gateway.reconciliation.model.ReconciliationRunRow;
 import com.bookfriend.gateway.reconciliation.service.ReconciliationService;
 import java.time.Clock;
 import java.time.LocalDate;
-import java.util.List;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 
 /** Ops entrypoints for running reconciliations (USAGE/LEDGER/PAYMENT) and reading runs/items. */
 @Service
+@PreAuthorize("hasRole('OPS')")
 public class OpsReconciliationService {
 
     private final ReconciliationService reconciliationService;
@@ -42,8 +43,15 @@ public class OpsReconciliationService {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "kind 不能为空");
         }
         String normalizedKind = kind.trim();
-        LocalDate targetDate =
-                bizDate == null ? calendar.bizDate(clock.instant()).minusDays(1) : bizDate;
+        LocalDate today = calendar.bizDate(clock.instant());
+        LocalDate targetDate = bizDate == null ? today.minusDays(1) : bizDate;
+        // OPS-17: bizDate must be a real past/current business day (within the last 365 days).
+        if (targetDate.isAfter(today)) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "bizDate 不能晚于今天（" + today + "）");
+        }
+        if (targetDate.isBefore(today.minusDays(365))) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "bizDate 不能早于 365 天前");
+        }
         if (ReconciliationService.KIND_PAYMENT.equals(normalizedKind)) {
             int created = paymentReconciliationService.run(targetDate);
             return new RunResponse(normalizedKind, targetDate, null, created);
@@ -59,11 +67,12 @@ public class OpsReconciliationService {
         throw new ApiException(ErrorCode.INVALID_REQUEST, "kind 仅支持 USAGE、LEDGER 或 PAYMENT");
     }
 
-    public List<ReconciliationRunRow> listRuns(String kind, LocalDate bizDate) {
-        return reconciliationService.listRuns(kind, bizDate);
+    public ReconciliationService.Page<ReconciliationRunRow> listRuns(
+            String kind, LocalDate bizDate, Long beforeId, Integer limit) {
+        return reconciliationService.listRuns(kind, bizDate, beforeId, limit);
     }
 
-    public List<ReconciliationItemRow> listItems(
+    public ReconciliationService.Page<ReconciliationItemRow> listItems(
             String kind,
             String status,
             String type,
